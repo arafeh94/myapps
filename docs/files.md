@@ -159,7 +159,7 @@ cluster's secret `cloud`, and its addresses are never logged. To change it, run 
 - Open to everybody, ten accounts can still fill the server, each with its fair part. A list is what really keeps strangers out.
 
 **Is it on?** `curl https://ocivm0.tail663633.ts.net:10000/v1/files/00000000000000000000000000000000/data` needs no key. `ticket`: Files is on. `files-off`: the
-folder or the database rights are missing. `signed-out`: the server is from before Files.
+folder or the database rights are missing. `Not found`: the server is from before Files.
 
 **Memory:** files hardly add anything at rest, and about 1.5 MB for each one on its way. With every place of sync, AI and Files taken at once
 (`ONLY=three node cloud/test/load-ai.js`) it was 415 MB at most of the pod's 512. `kubectl top` can show more after big files: that is the disk's cache, which is given back.
