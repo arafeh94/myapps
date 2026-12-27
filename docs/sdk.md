@@ -1,6 +1,8 @@
 # My Apps SDK: design
 
-Status: being designed with the user since 2026-12-27. Nothing is built.
+Status, 2026-12-27: the server (`cloud/`) and the Windows SDK (`sdk/windows/`) are built and tested on the user's PC with a
+stand-in for Google. Not live yet, and never tried with the real Google. Not built: the account screens in My Apps, asking
+My Apps for a key instead of signing in per app, ClipVault's use of it, Android.
 
     APPS  ->  SDK (Android, Windows)  ->  OCIVM0, one door  ->  SERVICES
 

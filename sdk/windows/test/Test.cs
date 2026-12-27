@@ -1,0 +1,80 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using MyAppsSdk;
+
+/// <summary>A pretend app on a pretend PC: a list of things, kept the way ClipVault keeps its own.</summary>
+sealed class Pc : IDisposable
+{
+    public readonly Dictionary<string, KeyValuePair<DateTime, string>> Things = new Dictionary<string, KeyValuePair<DateTime, string>>(); public readonly string Folder; public Cloud Cloud; public int SentAll, Out, Got; public bool Trip; public string Who; readonly string name;
+    public readonly List<Exception> Problems = new List<Exception>();
+    public Pc(string name, string who) { this.name = name; Who = who; Folder = Path.Combine(T.Root, name); Open(); }
+    public void Open()
+    {
+        Cloud = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Folder, Server = T.Server, GoogleClient = "windows", DeviceName = name, Machine = "machine-of-" + name + "-000000", Log = e => { lock (Problems) Problems.Add(e); },
+            OpenBrowser = url => Task.Run(() => T.Control("/browser?who=" + Who + "&url=" + Uri.EscapeDataString(url))) });
+        Cloud.SendEverything += () => { SentAll++; List<CloudChange> all; lock (Things) all = Things.Select(t => new CloudChange { Id = t.Key, Text = t.Value.Value, ChangedAt = t.Value.Key }).ToList(); Cloud.Save(all); };
+        Cloud.Changed += list => { if (Trip) { Trip = false; throw new InvalidOperationException("the app tripped"); } lock (Things) foreach (var c in list) { Got++; if (c.Deleted) Things.Remove(c.Id); else Things[c.Id] = new KeyValuePair<DateTime, string>(c.ChangedAt, c.Text); } };
+        Cloud.SignedOut += () => Out++; Cloud.Start();
+    }
+    public void Put(string id, string text) { lock (Things) Things[id] = new KeyValuePair<DateTime, string>(DateTime.UtcNow, text); Cloud.Save(id, text); }
+    public void Drop(string id) { lock (Things) Things.Remove(id); Cloud.Delete(id); }
+    public string this[string id] { get { lock (Things) return Things.ContainsKey(id) ? Things[id].Value : null; } }
+    public int Count { get { lock (Things) return Things.Count; } }
+    public void SignIn() { if (!Cloud.SignIn().Wait(20000)) throw new Exception("signing in hangs"); }
+    public bool Settled { get { return Cloud.Status == CloudStatus.UpToDate && Cloud.NotSent == 0; } }
+    public void Dispose() { Cloud.Dispose(); }
+}
+
+static class T
+{
+    public static string Root, Server, control; static int passed;
+    public static string Control(string path) { using (var w = new WebClient { Encoding = Encoding.UTF8 }) return w.DownloadString(control + path); }
+    static void Check(string what, bool ok) { if (!ok) throw new Exception("FAILED: " + what); passed++; Console.WriteLine("ok " + what); }
+    static void Until(string what, Func<bool> f, int seconds = 20) { var end = DateTime.UtcNow.AddSeconds(seconds); while (!f()) { if (DateTime.UtcNow > end) throw new Exception("Waited for: " + what); Thread.Sleep(20); } Check(what, true); }
+    static string Code(Task t) { try { t.Wait(20000); return "none"; } catch (AggregateException e) { var c = e.InnerException as CloudException; return c == null ? e.InnerException.GetType().Name : c.Code; } }
+
+    static int Main(string[] a)
+    {
+        Root = a[0]; Server = a[1]; control = a[2]; ServicePointManager.DefaultConnectionLimit = 20;
+        try { Run(); Console.WriteLine(passed + " checks pass"); return 0; } catch (Exception e) { Console.WriteLine(e); return 1; }
+    }
+    static void Run()
+    {
+        var a = new Pc("pc", "ann"); var b = new Pc("laptop", "ann");
+        a.Put("early", "made before signing in"); Check("without an account nothing waits to be sent", a.Cloud.NotSent == 0 && !a.Cloud.IsSignedIn);
+        a.Who = "nobody"; Check("cancelling at Google is told", Code(a.Cloud.SignIn()) == "cancelled"); a.Who = "ann";
+        var stop = new CancellationTokenSource(); a.Cloud.ToString(); var quiet = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "quiet"), Server = Server, OpenBrowser = u => { } }); var going = quiet.SignIn(stop.Token); Thread.Sleep(300); stop.Cancel(); Check("signing in can be stopped", Code(going) == "TaskCanceledException"); quiet.Dispose();
+        a.SignIn(); Check("signed in, with name and address", a.Cloud.IsSignedIn && a.Cloud.Name == "ann Lee" && a.Cloud.Email == "ann@example.com");
+        Until("what was there before is sent", () => a.Settled && a.SentAll == 1);
+        lock (b.Things) { b.Things["early"] = new KeyValuePair<DateTime, string>(DateTime.UtcNow.AddDays(-2), "older text"); b.Things["only-here"] = new KeyValuePair<DateTime, string>(DateTime.UtcNow.AddDays(-1), "from the laptop"); }
+        b.SignIn(); Until("a second PC gets it, and the newer text wins", () => b["early"] == "made before signing in"); Until("and its own things reach the first", () => a["only-here"] == "from the laptop");
+
+        Until("both are quiet", () => a.Settled && b.Settled); Thread.Sleep(1200); var from = DateTime.UtcNow; a.Put("x", "one \u0645\u0631\u062d\u0628\u0627 \ud83d\ude00"); Until("a change arrives by itself", () => b["x"] == "one \u0645\u0631\u062d\u0628\u0627 \ud83d\ude00", 5); Console.WriteLine("   it took " + (int)(DateTime.UtcNow - from).TotalMilliseconds + " ms");
+        b.Put("x", "two"); Until("and back", () => a["x"] == "two"); a.Drop("x"); Until("a deletion arrives", () => b["x"] == null);
+        for (var i = 0; i < 900; i++) a.Put("m" + i, new string((char)('a' + i % 26), 3000)); Until("900 things in many pieces", () => b.Count == a.Count && b["m899"] != null, 60);
+
+        Until("quiet again", () => a.Settled && b.Settled); Control("/down"); a.Put("off", "written offline"); b.Put("off2", "also offline"); a.Drop("m0"); Until("it notices the server is away", () => a.Cloud.Status == CloudStatus.Offline);
+        a.Dispose(); Check("changes wait on the PC", File.Exists(Path.Combine(a.Folder, "cloud-waiting.dat"))); a.Open(); Check("also after a restart, still signed in", a.Cloud.NotSent == 2 && a.Cloud.Email == "ann@example.com");
+        Control("/up"); Until("and are sent when it is back", () => b["off"] == "written offline" && b["m0"] == null && a["off2"] == "also offline", 40); Check("a restart does not send everything again", a.SentAll == 1);
+
+        b.Trip = true; a.Put("trip", "again"); Until("when the app trips over a change it comes again", () => b["trip"] == "again"); Check("and the problem is in the log", b.Problems.Any(e => e.Message == "the app tripped"));
+        foreach (var f in Directory.GetFiles(a.Folder)) { var raw = File.ReadAllText(f, Encoding.GetEncoding(28591)); Check("the file " + Path.GetFileName(f) + " is encrypted", !raw.Contains("ann@") && !raw.Contains("ma_")); }
+        try { a.Cloud.Save("big", new string('x', Cloud.MaxItemBytes + 1)); Check("too big is refused", false); } catch (ArgumentException) { Check("too big is refused", true); }
+        try { a.Cloud.Save("a/b", ""); Check("a wrong id is refused", false); } catch (ArgumentException) { Check("a wrong id is refused", true); }
+
+        var had = a.Count; Control("/remove-app?who=ann"); Until("removing the app from the account signs it out everywhere", () => a.Out == 1 && b.Out == 1 && !a.Cloud.IsSignedIn); Check("what the app has stays", a.Count == had);
+        a.SignIn(); Until("signing in again sends everything", () => a.SentAll == 2 && a.Settled); b.Things.Clear(); b.SignIn(); Until("and an empty PC gets it all", () => b.Count == had, 40);
+        Control("/sign-out-others?who=ann"); Until("a lost PC can be signed out from another device", () => a.Out == 2 && b.Out == 2);
+        a.SignIn(); Until("in again", () => a.Settled); a.Cloud.SignOut().Wait(); Check("signing out here", a.Out == 3 && a.Cloud.Status == CloudStatus.SignedOut);
+        var c = new Pc("other", "bob"); c.SignIn(); Until("another person sees nothing of it", () => c.Settled && c.Count == 0);
+        from = DateTime.UtcNow; a.Dispose(); b.Dispose(); c.Dispose(); Check("closing is quick", (DateTime.UtcNow - from).TotalSeconds < 5);
+        Check("no surprises in the server", Control("/errors") == "none");
+        var odd = a.Problems.Concat(b.Problems).Concat(c.Problems).Where(e => !(e is CloudException) && e.Message != "the app tripped").ToList(); foreach (var e in odd) Console.WriteLine(e); Check("no surprises in the SDK", odd.Count == 0);
+    }
+}

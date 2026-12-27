@@ -1,0 +1,32 @@
+// The real server for the SDK's test, with a stand-in for Google and the browser. Run by run.py.
+import { createServer } from 'node:http';
+import { start, STORE, CLIP } from '../../../cloud/test/people.js';
+
+const s = await start(), stores = new Map(); let down = false;
+const control = createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://x'), who = u.searchParams.get('who'); let out = 'ok';
+  try {
+    if (u.pathname === '/browser') { // what the person does: pick an account, and Google sends the browser back
+      const g = new URL(u.searchParams.get('url')), p = g.searchParams, back = p.get('redirect_uri');
+      if (g.origin !== 'https://accounts.google.com' || p.get('code_challenge_method') !== 'S256') throw new Error('wrong sign-in page');
+      await fetch(`${back}favicon.ico`).then(r => r.text()); await fetch(`${back}?code=stolen&state=wrong`).then(r => r.text());
+      out = await (await fetch(back + (who === 'nobody' ? `?error=access_denied&state=${p.get('state')}` : `?code=${s.google.code(who, p.get('code_challenge'), back)}&state=${p.get('state')}`))).text();
+    }
+    if (u.pathname === '/remove-app' || u.pathname === '/sign-out-others') {
+      if (!stores.has(who)) stores.set(who, (await s.signIn(who, 'phone')).key); const key = stores.get(who);
+      if (u.pathname === '/remove-app') await s.call('DELETE', `/v1/apps/${CLIP}`, null, key);
+      else for (const d of (await s.call('GET', '/v1/account', null, key)).devices) if (!d.thisOne) await s.call('DELETE', `/v1/devices/${d.id}`, null, key);
+    }
+    if (u.pathname === '/down') down = true; if (u.pathname === '/up') down = false;
+    if (u.pathname === '/errors') out = s.errors.map(e => e.stack).join('\n') || 'none';
+    res.end(out);
+  } catch (e) { res.writeHead(500).end(String(e.stack)); }
+  if (u.pathname === '/quit') { await door.close(); await s.stop(); process.exit(0); }
+});
+// The SDK talks to this door, so the server can "go away" and come back at the same address.
+const open = new Set();
+import { connect, createServer as createDoor } from 'node:net';
+const door = createDoor(c => { c.on('error', () => {}); if (down) return c.destroy(); const t = connect(new URL(s.base).port, '127.0.0.1'); open.add(c); c.on('close', () => { open.delete(c); t.destroy(); }); t.on('error', () => {}); t.on('close', () => c.destroy()); c.pipe(t).pipe(c); });
+setInterval(() => { if (down) for (const c of open) c.destroy(); }, 20);
+await new Promise(r => door.listen(0, '127.0.0.1', r)); await new Promise(r => control.listen(0, '127.0.0.1', r));
+console.log(JSON.stringify({ server: `http://127.0.0.1:${door.address().port}`, control: `http://127.0.0.1:${control.address().port}`, STORE }));
