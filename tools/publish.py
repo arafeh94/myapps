@@ -16,6 +16,9 @@ A Windows app's store.json also has "package" and "windows": {"build": "command,
   "install": "folder", "folder": "dist/App",      "path": "App/App.exe"      a whole folder with App.exe at its top; the store does everything
   "install": "setup",  "exe": "out/AppSetup.exe", "path": "ProgramFiles/App/App.exe", "version": "1.2", "arguments": "/VERYSILENT", "uninstall": "App_is1"
   "install": "msi",    "exe": "out/App.msi",      "path": "ProgramFiles/App/App.exe"
+  "install": "package", "path": "App.exe", "family": "App_mapw9x6gtp3hc", "app": "App", "get": "https://github.com/me/app/releases", "version": "1.2.3"
+      an MSIX that people get from that page and that updates itself. Nothing is uploaded: the store lists it, opens it, and lets it sign in
+      however it was installed. path is the program inside the package, app the Application Id in its manifest. No need to publish every version.
 path: the program Open starts, inside %LOCALAPPDATA%\\Programs. For setup and msi it begins with Programs, LocalAppData, ProgramFiles or ProgramFiles32.
 version: only when the .exe has no file version (folder), and always for setup. With both platforms in one project, add --platform.
 """
@@ -144,7 +147,8 @@ def windows_app(project, info, work):
     w = info["windows"]
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+", info.get("package") or ""): fail('store.json needs "package"')
     how = w.get("install"); setup = how in ("setup", "msi"); more = ""; ext = {"folder": "zip", "msi": "msi"}.get(how, "exe")
-    if how not in ("self", "copy", "folder", "setup", "msi"): fail('windows.install must be "copy", "self", "folder", "setup" or "msi"')
+    if how not in ("self", "copy", "folder", "setup", "msi", "package"): fail('windows.install must be "copy", "self", "folder", "setup", "msi" or "package"')
+    if how == "package": return package_app(info, w, work)
     if setup:
         if not re.fullmatch(r"(Programs|LocalAppData|ProgramFiles|ProgramFiles32)(/[\w-]([\w .+()-]*[\w)+-])?){1,6}\.exe", w.get("path") or "", re.A): fail('windows.path must look like "ProgramFiles/App/App.exe"')
         for k in ("arguments", "uninstall"):
@@ -166,8 +170,22 @@ def windows_app(project, info, work):
         code, name = said_version(version); more = f"arguments={w.get('arguments', '')}\nuninstall={uninstall}\n"
         if how == "setup" and not w.get("arguments"): print('No "arguments": the installer shows its own window, and updates wait until the person starts them')
     else: body = exe; code, name = read_exe(exe)
+    return sign_windows(info, w, work, body, ext, code, name, 2 if setup else 1, more)
+
+def package_app(info, w, work):
+    """Only what the store on the PC needs to know the app: the same checks are in windows/src/Trust.cs."""
+    for k, like, example in (("path", r"([\w-]([\w .+-]*[\w+-])?/){0,5}[\w-]([\w .+-]*[\w+-])?\.exe", "App.exe"), ("family", r"[A-Za-z0-9][A-Za-z0-9.-]{2,49}_[a-hjkmnp-tv-z0-9]{13}", "App_mapw9x6gtp3hc"),
+                             ("app", r"[A-Za-z][A-Za-z0-9.]{0,63}", "App"), ("get", r"https://[a-z0-9-]+(\.[a-z0-9-]+)+(/[A-Za-z0-9._~#/-]*)?", "https://github.com/me/app/releases")):
+        if not isinstance(w.get(k), str) or not re.fullmatch(like, w[k], re.A): fail(f'windows.{k} must look like "{example}"')
+    if not isinstance(w.get("minOs"), int): fail("windows.minOs must be a Windows build number, such as 22000")
+    if not w.get("version"): fail('windows.version is missing: the version people get now, such as "1.2.3"')
+    # The store keeps a file for each release. Here it is a link to the page.
+    body = work / "app.url"; body.write_text(f"[InternetShortcut]\nURL={w['get']}\n", encoding="ascii", newline="\r\n"); code, name = said_version(w["version"])
+    return sign_windows(info, w, work, body, "url", code, name, 3, f"family={w['family']}\napp={w['app']}\nget={w['get']}\n")
+
+def sign_windows(info, w, work, body, ext, code, name, kind, more):
     sha = sum_of(body)
-    signed = f"myapps-release {2 if setup else 1}\npackage={info['package']}\nplatform=windows\nversionCode={code}\nsha256={sha}\ninstall={how}\npath={w['path']}\n{more}"
+    signed = f"myapps-release {kind}\npackage={info['package']}\nplatform=windows\nversionCode={code}\nsha256={sha}\ninstall={w['install']}\npath={w['path']}\n{more}"
     text = work / "signed.txt"; text.write_text(signed, encoding="utf-8", newline="\n")
     cert, signature = run([JAVA / "bin/java", SIGNER, KEYSTORE, SECRET, ALIAS, text]).split()
     return body, dict(package=info["package"], versionCode=code, versionName=name, minOs=w["minOs"], platform="windows", ext=ext, cert=cert, sha256=sha, signed=signed, signature=signature)

@@ -35,7 +35,7 @@ static class Installing
     public static bool Any(List<Process> l) { l.ForEach(p => p.Dispose()); return l.Count > 0; }
     static List<Process> RunningOf(SignedRelease p) => p.Mode == InstallMode.Folder ? RunningIn(Path.GetDirectoryName(p.Path)!) : Running(p.Path);
 
-    public static Installed? Read(StoreApp a) => a.Latest.Proof! switch { { Mode: InstallMode.Folder } p => FolderApp.Read(p.Path), { HasInstaller: true } => SetupApp.Read(a), var p => Read(p.Path) };
+    public static Installed? Read(StoreApp a) => a.Latest.Proof! switch { { Mode: InstallMode.Folder } p => FolderApp.Read(p.Path), { HasInstaller: true } => SetupApp.Read(a), { Mode: InstallMode.Package } p => PackageApp.Read(p.Family), var p => Read(p.Path) };
 
     public static bool HasWindow(SignedRelease a) { var l = RunningOf(a); try { return l.Any(p => p.MainWindowHandle != IntPtr.Zero); } finally { l.ForEach(p => p.Dispose()); } }
 
@@ -102,6 +102,7 @@ static class Installing
         if (wasRunning) Open(target);
     }
 
+    public static void Open(SignedRelease a) { if (a.Mode == InstallMode.Package) PackageApp.Open(a); else Open(a.Path); }
     public static void Open(string exe) { using (Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! })) { } }
 
     /// <summary>Takes the program away and everything that would start it. What the person made with it stays.</summary>

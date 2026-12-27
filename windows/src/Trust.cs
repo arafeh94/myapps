@@ -10,17 +10,19 @@ using System.Text.RegularExpressions;
 
 namespace MyApps;
 
-/// <summary>Self: the download installs itself. Copy: one file, put in place. Folder: a zip, unpacked in place. Setup and Msi: the app's own installer.</summary>
-enum InstallMode { Self, Copy, Folder, Setup, Msi }
+/// <summary>Self: the download installs itself. Copy: one file, put in place. Folder: a zip, unpacked in place. Setup and Msi: the app's own installer. Package: an MSIX that comes from its own page and updates itself.</summary>
+enum InstallMode { Self, Copy, Folder, Setup, Msi, Package }
 
 /// <summary>What tools/publish.py signed: which file this is, and where and how it may be installed.</summary>
-sealed class SignedRelease(InstallMode mode, string path, string arguments = "", string uninstall = "", bool perUser = true)
+sealed class SignedRelease(InstallMode mode, string path, string arguments = "", string uninstall = "", bool perUser = true, string family = "", string app = "", string get = "")
 {
     public readonly InstallMode Mode = mode;
-    /// <summary>The program that Open starts.</summary>
+    /// <summary>The program that Open starts. For a package: which program inside it is the app.</summary>
     public readonly string Path = path;
     /// <summary>Only for an installer: what makes it work without questions, and its key in Windows' list of apps.</summary>
     public readonly string Arguments = arguments, Uninstall = uninstall;
+    /// <summary>Only for a package: its family, the name of the app in its manifest, and the page to get it from.</summary>
+    public readonly string Family = family, App = app, Get = get;
     public bool HasInstaller => Mode is InstallMode.Setup or InstallMode.Msi;
     /// <summary>An installer that could open a window or ask for admin rights waits for the person.</summary>
     public bool MayRunAlone => !HasInstaller || perUser && (Mode == InstallMode.Msi || Arguments != "");
@@ -59,16 +61,21 @@ sealed class Trust(X509Certificate2 key)
         using (var rsa = key.GetRSAPublicKey())
             if (!rsa.VerifyData(Encoding.UTF8.GetBytes(r.Signed), Convert.FromBase64String(r.Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) throw new Problem("the signature is wrong");
         var lines = r.Signed.Split('\n');
-        var second = lines[0] == "myapps-release 2"; // with an installer
-        if (lines[0] != "myapps-release 1" && !second || lines.Length != (second ? 10 : 8) || lines[lines.Length - 1] != "") throw new Problem("unknown kind of signature");
+        bool second = lines[0] == "myapps-release 2", third = lines[0] == "myapps-release 3"; // with an installer, and a package
+        if (lines[0] != "myapps-release 1" && !second && !third || lines.Length != (second ? 10 : third ? 11 : 8) || lines[lines.Length - 1] != "") throw new Problem("unknown kind of signature");
         string Value(int i, string name) => lines[i].StartsWith(name + "=", StringComparison.Ordinal) ? lines[i].Substring(name.Length + 1) : throw new Problem($"{name} is not signed");
         if (Value(1, "package") != a.Id || Value(2, "platform") != "windows" || Value(3, "versionCode") != r.Code.ToString() || Value(4, "sha256") != r.Sha256)
             throw new Problem("signed for something else");
-        var mode = Value(5, "install") switch { "self" => InstallMode.Self, "copy" => InstallMode.Copy, "folder" => InstallMode.Folder, "setup" => InstallMode.Setup, "msi" => InstallMode.Msi, _ => throw new Problem("unknown way to install") };
+        var mode = Value(5, "install") switch { "self" => InstallMode.Self, "copy" => InstallMode.Copy, "folder" => InstallMode.Folder, "setup" => InstallMode.Setup, "msi" => InstallMode.Msi, "package" => InstallMode.Package, _ => throw new Problem("unknown way to install") };
         if (second != mode is InstallMode.Setup or InstallMode.Msi) throw new Problem("unknown way to install");
+        if (third != (mode == InstallMode.Package)) throw new Problem("unknown way to install");
+        if (third) return new SignedRelease(mode, Like(Value(6, "path"), @"([A-Za-z0-9_-]([A-Za-z0-9_ .+-]*[A-Za-z0-9_+-])?/){0,5}[A-Za-z0-9_-]([A-Za-z0-9_ .+-]*[A-Za-z0-9_+-])?\.exe").Replace('/', '\\'),
+            family: Like(Value(7, "family"), "[A-Za-z0-9][A-Za-z0-9.-]{2,49}_[a-hjkmnp-tv-z0-9]{13}"), app: Like(Value(8, "app"), "[A-Za-z][A-Za-z0-9.]{0,63}"), get: Like(Value(9, "get"), "https://[a-z0-9-]+(\\.[a-z0-9-]+)+(/[A-Za-z0-9._~#/-]*)?"));
         if (!second) return new SignedRelease(mode, FullPath(Value(6, "path")));
         var path = SetupPath(Value(6, "path"), out var perUser); return new SignedRelease(mode, path, Value(7, "arguments"), Value(8, "uninstall"), perUser);
     }
+
+    static string Like(string value, string what) => Regex.IsMatch(value, @"\A(" + what + @")\z") ? value : throw new Problem($"\"{value}\" is not allowed");
 
     /// <summary>"App/App.exe" inside the user's Programs folder, and nothing that can point anywhere else.</summary>
     static string FullPath(string path)

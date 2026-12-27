@@ -98,7 +98,7 @@ try:
     server = subprocess.Popen(["node", str(HERE / "server.mjs"), str(work)], stdout=subprocess.PIPE, text=True); at = json.loads(server.stdout.readline())
     env["MYAPPS_TEST_SERVER"], env["MYAPPS_TEST_CONTROL"] = at["server"], at["control"]
 
-    codes = work / "codes"; codes.mkdir(); t = store("unit", codes); check("unit tests", t.count("ok") == 4, t)
+    codes = work / "codes"; codes.mkdir(); t = store("unit", codes); check("unit tests", t.count("ok") == 5, t); print("  ", [l for l in t.splitlines() if "packages" in l][0])
     if (jsqr := os.environ.get("JSQR")): # the folder of the npm package jsqr
         print(run(["node", HERE / "read-codes.cjs", jsqr, codes]).strip()); passed += 1
     else: print("-- scan codes not decoded: set JSQR to the folder of the npm package jsqr")
@@ -212,6 +212,19 @@ try:
         if o.shots: o.shots.mkdir(parents=True, exist_ok=True); [shutil.copy(f, o.shots) for f in pictures_to.iterdir()]
     check("the account screens", t.count("ok") == 5, t)
 
+    # An app in a Windows package, from its own page. Making a real one here needs admin rights: packaged.txt stands in for what Windows would say.
+    K, family = "com.arafeh.crew", "Packed_mapw9x6gtp3hc"; shown = lambda: (root / "shown.txt").read_text().split("\n") if (root / "shown.txt").exists() else []
+    n += 1; p = work / f"project-{n}"; (p / "store").mkdir(parents=True); pictures(p / "store", None, "#2B2F47")
+    about = dict(name="Packed", tagline="A sample", description="Packed is a sample.", category="Tools", color="#2B2F47", package=K, windows=dict(install="package", path="ClipVault.exe", family=family, app="App", get="https://github.com/me/packed#get", version="1.2.360", minOs=18362))
+    (p / "store/store.json").write_text(json.dumps(about), encoding="utf-8"); keep = work / f"sent-{n}"; run([sys.executable, REPO / "tools/publish.py", p, "--notes", "First.", "--check", "--keep", keep]); tell("publish", **{"from": keep, "day": 0})
+    check("nothing but a link is sent", (keep / "app.url").read_text() == "[InternetShortcut]\nURL=https://github.com/me/packed#get\n", (keep / "app.url").read_text())
+    for k, bad in (("family", "Packed"), ("get", "http://x.y"), ("path", "../x.exe"), ("app", "a b"), ("version", None)):
+        (p / "store/store.json").write_text(json.dumps({**about, "windows": {**about["windows"], k: bad}}), encoding="utf-8"); r = subprocess.run([sys.executable, REPO / "tools/publish.py", p, "--notes", "x", "--check"], capture_output=True, text=True, env=env); check(f"a wrong {k} stops the publish", r.returncode and f"windows.{k}" in r.stderr, r.stderr)
+    t = do("list", K); check("a package that is not here", "NotInstalled" in t, t); t = do("install", K); check("the store never installs one", "NotInstalled" in t and "said" not in t and not shown(), t); do("get", K); check("Get opens its signed page", shown()[-2:] == ["https://github.com/me/packed#get", ""], shown())
+    packed = work / "WindowsApps/Packed_1.0.5.7_x64__mapw9x6gtp3hc"; (packed / "sub").mkdir(parents=True); [shutil.copy(client, d) for d in (packed, packed / "sub")]; helper = work / "Helper.exe"; shutil.copy(client, helper)
+    (root / "packaged.txt").write_text("\n".join(f"{f}|{family}|{packed}|1.0.5.7" for f in (packed / "ClipVault.exe", packed / "sub/ClipVault.exe", helper)).replace("/", "\\"))
+    t = do("list", K); check("installed from its own page, an older version: known, and never an update", "UpToDate 1000005" in t, t); do("open", K); check("Open starts it by its family", shown()[-2] == rf"shell:AppsFolder\{family}!App", shown()); t = do("uninstall", K); check("and the store never removes one", "UpToDate 1000005" in t, t)
+
     # My Apps installs, updates and removes itself
     me = programs / "MyApps/MyApps.exe"; M = "com.arafeh.myapps"; start(tests, "--background"); wait("My Apps installs itself and starts", lambda: started(me)); first = started(me)
     check("it starts with Windows", value(r"\Run", "MyApps") == f'"{me}" --background'); check("it is in the list of apps", value(r"\Uninstall\MyApps", "DisplayVersion") == "1.0"); check("it has a shortcut", (root / "StartMenu/My Apps.lnk").exists())
@@ -223,7 +236,9 @@ try:
         (root / "play.txt").write_text("\n".join(play)); out = work / "client.txt"; out.unlink(missing_ok=True); subprocess.run([str(exe), str(out), package, how], env=env, timeout=60); return out.read_text() if out.exists() else "no answer"
     t = ask(client, "sign-in", "cat", "Continue with Google", "Allow"); check("a copy from somewhere else gets no key", t.startswith("unknown-app"), t); t = ask(clip, "sign-in", "cat", "Continue with Google", "Allow", package="com.stackfall.game"); check("an app can't say it is another one", t.startswith("unknown-app"), t)
     t = ask(clip, "sign-in", "cat", "Continue with Google", "Don't allow"); check("not allowed", t.startswith("cancelled"), t); t = ask(clip, "stop", "cat"); check("the app can give up", "Cancel" in t, t)
-    t = ask(clip, "sign-in", "cat", "Allow"); check("allowed: it has the account and syncs", t == "cat Lee cat@example.com UpToDate 0", t)
+    t = ask(helper, "sign-in", "cat", "Allow", package=K); check("a program with the identity of the package but from elsewhere gets no key", t.startswith("unknown-app: My Apps does not know this copy of Packed"), t); t = ask(packed / "sub/ClipVault.exe", "sign-in", "cat", "Allow", package=K); check("nor does another program inside it", t.startswith("unknown-app"), t); t = ask(client, "sign-in", "cat", "Allow", package=K); check("nor one from no package", t.startswith("unknown-app"), t); t = ask(packed / "ClipVault.exe", "sign-in", "cat", "Allow", package=C); check("and it can't say it is another app", t.startswith("unknown-app"), t)
+    t = ask(clip, "sign-in", "cat", "Allow"); check("allowed: it has the account and syncs", t == "cat Lee cat@example.com UpToDate 0", t); shutil.rmtree(work / "client", ignore_errors=True)
+    t = ask(packed / "ClipVault.exe", "sign-in", "cat", "Allow", package=K); check("a packaged app signs in, though the store did not install it", t == "cat Lee cat@example.com UpToDate 0", t); shutil.rmtree(work / "client", ignore_errors=True)
     (root / "play.txt").write_text("cat\nSign it out"); urllib.request.urlopen(env["MYAPPS_TEST_CLOUD_CONTROL"] + "/phone?who=cat&name=Laptop").read(); time.sleep(.2)
     def out():
         try: return "devices" not in json.loads(urllib.request.urlopen(f"{env['MYAPPS_TEST_CLOUD_CONTROL']}/account?who=cat").read())

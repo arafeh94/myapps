@@ -19,17 +19,17 @@ namespace MyApps;
 sealed class Broker(Broker.Handler answer)
 {
     /// <summary>Runs on the window's thread. `left` ends when the app that asked gives up.</summary>
-    public delegate Task<Dictionary<string, object>> Handler(string want, string package, string program, CancellationToken left);
+    public delegate Task<Dictionary<string, object>> Handler(string want, string package, Caller who, CancellationToken left);
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint process);
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder name, ref int size);
     /// <summary>The program at the other end, also when it runs as administrator and My Apps does not.</summary>
-    static string Program(NamedPipeServerStream p)
+    static Caller Who(NamedPipeServerStream p)
     {
         var name = new StringBuilder(1024); var size = name.Capacity; if (!GetNamedPipeClientProcessId(p.SafePipeHandle.DangerousGetHandle(), out var id)) throw new IOException("Who is asking?");
-        using var who = OpenProcess(0x1000, false, id); if (who.IsInvalid || !QueryFullProcessImageName(who, 0, name, ref size)) throw new IOException("Who is asking?"); return name.ToString();
+        using var who = OpenProcess(0x1000, false, id); if (who.IsInvalid || !QueryFullProcessImageName(who, 0, name, ref size)) throw new IOException("Who is asking?"); return Caller.Of(who, name.ToString());
     }
 
     public static string PipeName { get { using var me = WindowsIdentity.GetCurrent(); return "MyApps." + me.User + Places.PipeEnd; } }
@@ -62,9 +62,9 @@ sealed class Broker(Broker.Handler answer)
                 Dictionary<string, object> said;
                 try
                 {
-                    var ask = Account.Parse(Encoding.UTF8.GetString(line.ToArray())); var program = Program(p);
+                    var ask = Account.Parse(Encoding.UTF8.GetString(line.ToArray())); var who = Who(p);
                     _ = p.ReadAsync(new byte[1], 0, 1).ContinueWith(t => { _ = t.Exception; try { left.Cancel(); } catch (ObjectDisposedException) { } }); // says nothing more: this ends when it hangs up
-                    said = await answer(ask["want"] as string ?? "", ask.TryGetValue("app", out var a) ? a as string ?? "" : "", program, left.Token);
+                    said = await answer(ask["want"] as string ?? "", ask.TryGetValue("app", out var a) ? a as string ?? "" : "", who, left.Token);
                 }
                 catch (Refusal e) { said = new() { ["error"] = e.Code, ["message"] = e.Message }; }
                 catch (OperationCanceledException) { said = new() { ["error"] = "cancelled", ["message"] = "You did not sign in." }; }

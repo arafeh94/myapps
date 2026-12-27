@@ -106,12 +106,12 @@ sealed class StoreProgram : Application
     async Task SignIn() { try { if (await Asked(null)) window?.GoAccount(); } catch (Refusal) { } }
 
     /// <summary>What other apps on this PC may ask. Only the store's own copy of an app is believed to be that app.</summary>
-    async Task<Dictionary<string, object>> Answer(string want, string package, string program, CancellationToken left)
+    async Task<Dictionary<string, object>> Answer(string want, string package, Caller who, CancellationToken left)
     {
         if (want == "open") { Show(); if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
         if (want != "key") throw new Refusal("not-understood", "My Apps does not know that yet. Update it, then try again.");
         if (store.Apps?.Any(a => a.Id == package) != true && !await store.Refresh()) throw new Refusal("offline", "Can't reach My Apps. Check your connection, then try again.");
-        var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.IsStore || !Places.Same(app.Latest.Proof!.Path, program)) { Log.Write($"{program} says it is {package}"); throw new Refusal("unknown-app", "My Apps does not know this app. Install it from My Apps."); }
+        var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.IsStore || !who.Is(app.Latest.Proof!)) { Log.Write($"{who.Program} {who.Family} says it is {package}"); throw new Refusal("unknown-app", app?.Latest.Proof!.Mode == InstallMode.Package ? $"My Apps does not know this copy of {app.Name}." : "My Apps does not know this app. Install it from My Apps."); }
         answering++;
         try { if (!await Asked(app, left)) throw new Refusal("cancelled", "You did not sign in."); left.ThrowIfCancellationRequested(); return new() { ["key"] = await account.KeyFor(package), ["name"] = account.Name, ["email"] = account.Email }; }
         finally { answering--; }

@@ -24,7 +24,8 @@ sealed class Device(string id, string platform, string name, string os, DateTime
 {
     public readonly string Id = id, Platform = platform, Name = name, Os = os; public readonly DateTime Seen = seen; public readonly bool ThisOne = thisOne;
 }
-sealed class AccountApp(string id, long used) { public readonly string Id = id; public readonly long Used = used; }
+/// <summary>Limit: what it may save in the account, or 0 when the server is from before that.</summary>
+sealed class AccountApp(string id, long used, long limit = 0) { public readonly string Id = id; public readonly long Used = used, Limit = limit; }
 /// <summary>The server or Google said no. Code is for the program, the message for the person.</summary>
 sealed class Refusal(string code, string text) : Exception(text) { public readonly string Code = code; }
 
@@ -147,7 +148,7 @@ sealed class Account
             var asked = key; var a = await Send(HttpMethod.Get, "/v1/account", null, asked, default); if (key != asked) return;
             Name = (string)a["name"]; Email = (string)a["email"]; Used = Number(a["used"]); Limit = Number(a["limit"]);
             Devices = Each(a["devices"]).Select(d => new Device((string)d["id"], (string)d["platform"], (string)d["name"], (string)d["os"], DateTime.Parse((string)d["seen"], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal), (bool)d["thisOne"])).OrderByDescending(d => d.ThisOne).ToList();
-            Apps = Each(a["apps"]).Select(x => new AccountApp((string)x["package"], Number(x["used"]))).ToList(); Offline = false;
+            Apps = Each(a["apps"]).Select(x => new AccountApp((string)x["package"], Number(x["used"]), x.TryGetValue("limit", out var most) ? Number(most) : 0)).ToList(); Offline = false;
             // The first list after signing in is what already was; after that, one that was not there is news.
             var news = known.Count == 0 ? [] : Devices.Where(d => !d.ThisOne && !known.Contains(d.Id)).ToList(); known = Devices.Select(d => d.Id).ToList(); Save(); Changed?.Invoke(); foreach (var d in news) DeviceAdded?.Invoke(d);
         }
