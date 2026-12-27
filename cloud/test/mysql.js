@@ -11,7 +11,7 @@ export async function startMysql() {
   const port = await new Promise(ok => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const made = spawnSync(mysqld, ['--no-defaults', '--initialize-insecure', `--datadir=${data}`], { encoding: 'utf8' });
   if (made.error || made.status) throw new Error(`mysqld did not start: ${made.error ?? made.stderr}`);
-  const p = spawn(mysqld, ['--no-defaults', `--datadir=${data}`, `--port=${port}`, '--bind-address=127.0.0.1', '--no-monitor', '--mysqlx=OFF', '--skip-log-bin', '--console'], { stdio: 'ignore' });
+  const p = spawn(mysqld, ['--no-defaults', `--datadir=${data}`, `--port=${port}`, '--bind-address=127.0.0.1', '--no-monitor', '--mysqlx=OFF', '--skip-log-bin', '--console', ...(process.env.MYSQL_FLAGS?.split(' ') ?? [])], { stdio: 'ignore' });
   const env = { DB_HOST: '127.0.0.1', DB_PORT: port, DB_USER: 'root', DB_PASSWORD: '', DB_NAME: 'apps', DB_TLS: 'off' };
   for (let i = 0; ; i++) {
     try { const c = await mysql.createConnection({ host: '127.0.0.1', port, user: 'root' }); await c.query('CREATE DATABASE apps'); await c.end(); break; }

@@ -91,6 +91,13 @@ class SdkTest {
         a.phone.most = 25 * MB; a.put("z", "z"); until("My Apps was updated") { a.cloud.itemLimit == 4 * MB }
     }
 
+    @Test fun aServerThatIsFull() {
+        val a = app("tess", "p1"); val b = app("tess", "p2"); a.signIn(); b.signIn(); until("in") { a.quiet && b.quiet }
+        tell("/trouble"); val item = buildString { var i = 0; while (length < 4_000_000) append(i++).append(' ') }; a.put("full", item); a.put("small", "s")
+        until("4 MB arrives whole: refused, cut off half-way, saved without hearing it", 120) { b["full"] == item && b["small"] == "s" && a.quiet && b.quiet }
+        assertEquals("0", tell("/trouble-left")); assertTrue(a["full"] == item && b.has.size == 2); tell("/calm")
+    }
+
     @Test fun anOlderServer() {
         val a = app("pia", "p1"); val b = app("pia", "p2"); a.signIn(); b.signIn(); until("in") { a.quiet && b.quiet }
         tell("/old"); a.put("huge", "h".repeat(3 * MB)); a.put("tiny", "t"); until("what is too big waits, the rest goes on", 60) { b["tiny"] == "t" && a.cloud.notSent == 1 && a.cloud.itemLimit == Cloud.MAX_ITEM }

@@ -1,34 +1,53 @@
 // How much memory the server needs when everything that AI may take is taken, while sync is as busy as in load.js, and whether it comes back:
 //   node test/load-ai.js [people] [seconds for each busy part] [seconds to rest at the end]
+// ONLY=three: sync and AI together, then the same with every place of Files taken too, by 20 others who send and get, a third of what they get slowly. FILES_PACE=6: with that many MB/s for all of it. MYSQL_FLAGS=--innodb-flush-log-at-trx-commit=0: the
+// database doesn't wait for the disk, which it shares with Files here and not in the real place.
 // 300 people: a PC with its line and its account's listener, and a phone that listens. The questions and answers are the biggest that are allowed.
 // The server runs apart, with the heap that Node gives itself in the pod (256 MB of its 512). What it says is all of its memory, looked at 50 times a second.
 import { fork } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { getHeapSpaceStatistics } from 'node:v8';
 const MB = 1024 * 1024, me = fileURLToPath(import.meta.url), sleep = ms => new Promise(r => setTimeout(r, ms));
 
 if (process.argv[2] === 'server') {
-  const { start } = await import('./people.js'), s = await start(); let most = 0, room = 0, open = 0, top = null;
-  const look = () => { const m = process.memoryUsage.rss(); if (m > most) { most = m; top = process.memoryUsage(); } const h = s.server.ai.held; room = Math.max(room, h.letters); open = Math.max(open, h.open); }; setInterval(look, 20);
+  const { APPS, start, VID } = await import('./people.js'), s = await start({ apps: [...APPS, { package: VID, filesMegabytes: 10240 }], limits: { files: { free: 0, fair: 1, sent: 1e15, got: 1e15 } } }); let most = 0, room = 0, open = 0, top = null, cpu = process.cpuUsage(), since = performance.now(); const late = monitorEventLoopDelay({ resolution: 10 }); late.enable();
+  const look = () => { const m = process.memoryUsage.rss(); if (m > most) { most = m; top = process.memoryUsage(); top.young = getHeapSpaceStatistics().filter(x => /new/.test(x.space_name)).reduce((n, x) => n + x.space_size, 0); } const h = s.server.ai.held; room = Math.max(room, h.letters); open = Math.max(open, h.open); }; setInterval(look, 20);
   process.on('message', async ({ n, what, who, nonce }) => {
     let out = null;
     if (what === 'token') out = s.google.token(who, { nonce });
-    if (what === 'look') { look(); const m = process.memoryUsage(); out = { most, top, now: m.rss, heap: m.heapUsed, buffers: m.arrayBuffers, room, open, held: s.server.ai.held, sockets: await new Promise(r => s.server.getConnections((e, c) => r(c))), errors: s.errors.map(e => e.stack), max: process.resourceUsage().maxRSS * 1024 }; most = room = open = 0; }
+    if (what === 'look') { look(); const m = process.memoryUsage(); out = { most, top, now: m.rss, heap: m.heapUsed, buffers: m.arrayBuffers, room, open, held: s.server.ai.held, sockets: await new Promise(r => s.server.getConnections((e, c) => r(c))), errors: s.errors.map(e => e.stack), max: process.resourceUsage().maxRSS * 1024, cpu: (process.cpuUsage(cpu).user + process.cpuUsage(cpu).system) / 10 / (performance.now() - since), late: [50, 99, 100].map(x => Math.round(late.percentile(x) / 1e6)) }; cpu = process.cpuUsage(); since = performance.now(); late.reset(); most = room = open = 0; }
     if (what === 'clean') { for (let i = 0; i < 3; i++) { globalThis.gc(); await sleep(50); } }
     if (what === 'quit') { process.removeAllListeners('disconnect'); await s.stop(); return process.exit(0); }
     process.send({ n, out });
   });
   process.on('disconnect', () => s.stop().finally(() => process.exit(1))); // never stays behind with its database
   process.send({ base: s.base });
+} else if (process.argv[2] === 'files') { // 2 up and 3 down for each of 20 people, which is all 40 and all 60 places. FILES_PACE: how many MB/s all of them get together, as the way from the internet allows
+  process.on('disconnect', () => process.exit()); const { port, keys, seconds } = await new Promise(ok => process.once('message', ok)), base = `http://127.0.0.1:${port}/v1/files`, PART = 8 * MB, SIZE = 24 * MB, bytes = randomBytes(PART), h = createHash('sha256'); for (let i = 0; i < SIZE / PART; i++) h.update(bytes); const right = h.digest('hex');
+  const pace = Number(process.env.FILES_PACE ?? 0) * MB, problems = new Map(), count = k => problems.set(k, (problems.get(k) ?? 0) + 1); let up = 0, down = 0, longest = 0, address = 0, free = Date.now();
+  const from = () => ({ 'x-forwarded-for': `10.9.${address >> 8 & 255}.${address++ & 255}` }), turn = async n => { if (!pace) return; free = Math.max(free, Date.now()) + n / pace * 1000; await sleep(Math.max(1, free - Date.now())); };
+  const json = async (at, k, body = {}) => (await fetch(base + at, { method: 'POST', headers: { ...from(), authorization: `Bearer ${k}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  /** Sends a part in small steps, as a line does. */
+  const part = (id, ticket, at, paced) => new Promise((ok, no) => { const t = Date.now(), r = http.request(`${base}/${id}/data`, { method: 'PUT', agent: false, headers: { ...from(), authorization: `Bearer ${ticket}`, 'upload-offset': at, 'content-length': PART } }, a => { let s = ''; a.on('data', d => { s += d; }); a.on('end', () => { longest = Math.max(longest, Date.now() - t); ok(JSON.parse(s)); }); }); r.on('error', no);
+    (async () => { for (let i = 0; i < PART && !r.destroyed; i += 256 * 1024) { if (paced) await turn(256 * 1024); if (!r.write(bytes.subarray(i, i + 256 * 1024))) await new Promise(x => { const go = () => { r.off('drain', go); r.off('close', go); x(); }; r.on('drain', go); r.on('close', go); }); up += 256 * 1024; } r.end(); })(); });
+  const send = async (k, on = () => true, paced = false) => { const id = randomBytes(16).toString('hex'), m = await json('', k, { id, size: SIZE, type: 'video/mp4', days: 1 }); if (!m.ticket) { count(m.code); await sleep(1000); return id; }
+    for (let at = 0; at < SIZE && on();) { const r = await part(id, m.ticket, at, paced); if (!r.file) { count(`part ${r.code}`); return id; } at = r.file.received; } return id; };
+  const get = async (k, id, slow) => { const g = await json(`/${id}/get`, k); if (!g.ticket) { count(g.code); return sleep(1000); }
+    await new Promise(ok => http.get(`${base}/${id}/data`, { agent: false, headers: { ...from(), authorization: `Bearer ${g.ticket}` } }, async r => { const h = createHash('sha256'); let n = 0; if (slow) await sleep(8000); try { for await (const d of r) { h.update(d); n += d.length; down += d.length; await turn(d.length); } } catch (e) { count(e.message); } if (n !== SIZE || h.digest('hex') !== right) count('A FILE CAME WRONG'); ok(); }).on('error', e => { count(e.message); ok(); })); };
+  const own = await Promise.all(keys.map(async k => [await send(k), await send(k), await send(k)])); up = longest = 0; process.send('ready'); await new Promise(ok => process.once('message', ok));
+  const t = Date.now(), on = () => Date.now() - t < seconds * 1000, cpu = process.cpuUsage(); setTimeout(() => { const c = process.cpuUsage(cpu); process.send(`sent ${Math.round(up / MB / seconds)} MB/s, got ${Math.round(down / MB / seconds)} MB/s, their processor ${Math.round((c.user + c.system) / 10000 / seconds)}%, longest part ${longest} ms${[...problems].map(([k, v]) => `; ${k}: ${v}`).join('')}`); }, seconds * 1000);
+  await Promise.all(keys.flatMap((k, i) => [0, 1, 2, 3, 4].map(async j => { while (on()) { if (j < 2) { const id = await send(k, on, true); await json(`/${id}/delete`, k); } else await get(k, own[i][j - 2], j === 2); } }))); // each its own file: the same one again ends the line before it
 } else {
   const people = Number(process.argv[2] ?? 300), seconds = Number(process.argv[3] ?? 40), rest = Number(process.argv[4] ?? 330);
-  const child = fork(me, ['server'], { execArgv: ['--max-old-space-size=256', '--expose-gc'] }), asked = new Map(); let n = 0;
+  const child = fork(me, ['server'], { execArgv: [...(process.env.FLAGS ?? '--max-old-space-size=256 --max-semi-space-size=4').split(' '), '--expose-gc'] }), asked = new Map(); let n = 0;
   const base = await new Promise((ok, no) => { child.on('exit', c => no(new Error(`The server stopped: ${c}`))); child.on('message', m => { if (m.base) ok(m.base); else { asked.get(m.n)(m.out); asked.delete(m.n); } }); }), port = Number(new URL(base).port);
   child.on('exit', c => { if (c) { console.log(`THE SERVER FELL OVER: ${c}`); process.exit(1); } });
   const tell = (what, more) => new Promise(ok => { asked.set(++n, ok); child.send({ n, what, ...more }); }), mb = x => Math.round(x / MB), problems = new Map(), count = k => problems.set(k, (problems.get(k) ?? 0) + 1);
-  const show = async what => { const r = await tell('look'); console.log(`${what.padEnd(58)} most ${String(mb(r.most)).padStart(3)} MB (heap ${mb(r.top.heapTotal)}, buffers ${mb(r.top.external)}), now ${String(mb(r.now)).padStart(3)} (heap ${mb(r.heap)}, buffers ${mb(r.buffers)}); boxes ${(r.room / MB).toFixed(1)} MB, open ${r.open}, names ${r.held.questions}, lines ${r.held.lines}, sockets ${r.sockets}`); return r; };
+  const show = async what => { const r = await tell('look'); console.log(`${what.padEnd(58)} most ${String(mb(r.most)).padStart(3)} MB (heap ${mb(r.top.heapTotal)}, of it young ${mb(r.top.young)}, buffers ${mb(r.top.external)}), now ${String(mb(r.now)).padStart(3)} (heap ${mb(r.heap)}, buffers ${mb(r.buffers)}); boxes ${(r.room / MB).toFixed(1)} MB, open ${r.open}, names ${r.held.questions}, lines ${r.held.lines}, sockets ${r.sockets}, processor ${Math.round(r.cpu)}%, turns late by ${r.late.join('/')} ms (half, 1 in 100, most)`); return r; };
 
   // ---- the people. Everyone has an address of their own, as on the internet
   const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity }); let address = 0;
@@ -80,6 +99,14 @@ if (process.argv[2] === 'server') {
   const report = what => { console.log(`   ${what}: ${syncs} syncs (slowest ${slowest} ms), ${asks} questions, ${got} answers fetched of ${answers} given (longest ${longest} ms)${[...problems].map(([k, v]) => `; ${k}: ${v}`).join('')}`); problems.clear(); syncs = slowest = asks = got = answers = longest = 0; };
   const during = s => Date.now() + s * 1000;
 
+  if (process.env.ONLY === 'three') { // Files' people are in a process of their own, so this one being busy doesn't look like a slow server
+    const keys = []; for (const p of folk.slice(-20)) keys.push((await json('POST', '/v1/apps', p.phone, { app: 'com.arafeh.downloader' })).key);
+    const others = fork(me, ['files']), said = () => new Promise(ok => others.once('message', ok)), mine = () => { const c = process.cpuUsage(), t = performance.now(); return () => Math.round((process.cpuUsage(c).user + process.cpuUsage(c).system) / 10 / (performance.now() - t)); };
+    const ready = said(); others.send({ port, keys, seconds }); await ready; await tell('look'); slowPc = 5000; const pace = process.env.FILES_PACE ? `, at most ${process.env.FILES_PACE} MB/s` : '';
+    for (const three of [false, true]) { const until = during(seconds), used = mine(), over = three && said(); if (three) others.send('go'); await Promise.all([sync(until), phones(until, 0.5)]); const busy = used(), f = await over; await show(three ? `SYNC, AI AND FILES TOGETHER${pace}` : 'sync and AI together'); report(`together (this side's processor ${busy}%)`); if (f) console.log(`   Files: ${f}`); }
+    others.kill(); const r = await tell('look'); console.log(`most ever ${mb(r.max)} MB; problems in the server: ${r.errors.join('\n') || 'none'}`); child.removeAllListeners('exit'); child.send({ n: 0, what: 'quit' }); await new Promise(r => child.on('exit', r)); process.exit(0);
+  }
+  if (process.env.ONLY === 'both') { slowPc = 5000; sync(during(seconds)); phones(during(seconds), 0.5); await sleep(seconds * 1000); await show('SYNC AND AI TOGETHER'); report('both'); child.removeAllListeners('exit'); child.send({ n: 0, what: 'quit' }); await new Promise(r => child.on('exit', r)); process.exit(0); }
   await sync(during(seconds)); const only = await show('sync alone, 40 at once'); report('sync');
   await phones(during(seconds), 0); const asking = await show('AI alone: biggest questions and answers'); report('AI');
   slowPc = 5000; await phones(during(seconds), 0.7); const full = await show('AI alone, slow PCs, and phones that leave their answer'); report('AI');

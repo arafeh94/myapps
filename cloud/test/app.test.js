@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import { openVault } from '../vault.js';
 import { openGate } from '../app.js';
@@ -41,6 +42,11 @@ test('two devices: one saves, the other hears it and gets only what is new', asy
   const got = await pull(b); assert.deepEqual(got.changes, [{ id: 'x', at: T, mine: false, data: 'hello \u0645\u0631\u062d\u0628\u0627' }, { id: 'y', at: T, mine: false, data: 'two' }]);
   await push(a, [{ id: 'x', at: T + 5, data: null }]); const next = await pull(b, got.last, got.epoch); assert.deepEqual(next.changes, [{ id: 'x', at: T + 5, mine: false, data: null }]);
   assert.deepEqual((await pull(b, next.last, got.epoch)).changes, []); ears.stop(); own.stop();
+});
+
+test('many new people signing in at the same moment all get in, and one person on many devices is still one', async () => {
+  const were = (await s.db.q('SELECT id FROM account_users')).map(u => u.id); for (let round = 0; round < 5; round++) { const r = await Promise.all([...Array(8)].map((_, i) => s.signIn(`new${round}x${i}`, 'pc'))); assert.deepEqual(r.map(x => x.status), Array(8).fill(200)); await s.db.q('DELETE FROM account_users WHERE id NOT IN (?)', [were]); }
+  const r = await Promise.all([1, 2, 3, 4].map(i => s.signIn('new-one', `pc${i}`))); assert.deepEqual(r.map(x => x.status), [200, 200, 200, 200]); assert.equal((await s.call('GET', '/v1/account', null, r[0].key)).devices.length, 4); await s.db.q('DELETE FROM account_users WHERE id NOT IN (?)', [were]);
 });
 
 test('the newer change wins, and sending the same thing twice changes nothing', async () => {
@@ -116,6 +122,16 @@ test('big questions wait for each other, small ones do not, and nobody waits for
   const enter = openGate(1e6, 60), a = await enter(6e5), done = []; const b = enter(6e5).then(f => { done.push('b'); return f; }), c = enter(3e5).then(f => { done.push('c'); return f; });
   (await enter(1000))(); await new Promise(r => setTimeout(r, 10)); assert.deepEqual(done, []); a(); a(); (await b)(); (await c)(); assert.deepEqual(done, ['b', 'c']);
   const all = await enter(5e9); await assert.rejects(enter(1e5), e => e.status === 503 && e.code === 'busy'); all(); (await enter(1e6))(); // more than there is room for goes alone
+});
+
+test('what a device was still sending when it was signed out is not saved', async () => {
+  const pc = await s.signIn('meg', 'pc'), phone = await s.signIn('meg', 'phone'), k = await app(phone.key), other = await app(pc.key), saved = async () => (await pull(other)).changes.map(c => c.id); await push(k, [{ id: 'before', at: T, data: 'x' }]);
+  const send = async (id, meanwhile) => {
+    const body = JSON.stringify({ changes: [{ id, at: T, data: 'y' }] }), c = connect(new URL(s.base).port, '127.0.0.1'); let got = ''; c.on('data', d => { got += d; }); c.on('error', () => {});
+    c.write(`POST /v1/sync HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${k}\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n${body.slice(0, 9)}`); await new Promise(r => setTimeout(r, 200)); await meanwhile(); c.write(body.slice(9));
+    for (let i = 0; i < 100 && !got; i++) await new Promise(r => setTimeout(r, 20)); c.destroy(); return got;
+  };
+  assert.match(await send('still-in', () => {}), /^HTTP\/1.1 200/); assert.match(await send('too-late', () => s.call('DELETE', `/v1/devices/${phone.device}`, null, pc.key)), /^HTTP\/1.1 401[^]*signed-out/); assert.deepEqual(await saved(), ['before', 'still-in']);
 });
 
 test('a copy of the database says nothing, and pieces cannot be swapped', async () => {
