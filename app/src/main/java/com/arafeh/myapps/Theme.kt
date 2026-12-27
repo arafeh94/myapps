@@ -19,7 +19,7 @@ data class Palette(
 val Light = Palette(Color(0xFFD9E6DF), Color(0xFFBCD6C9), Color(0xFFEEF5F1), Color(0xFF17211C), Color(0xFF47534D), Color(0xFFC3D3CA),
     Color(0xFF00654A), Color.White, Color(0xFFBFDDCF), Color(0xFF00452F), Color(0xFFC9DBD1), Color(0xFF9CCBB4))
 val Dark = Palette(Color(0xFF131415), Color(0xFF131415), Color(0xFF232627), Color(0xFFE8EAED), Color(0xFFA5AAB0), Color(0xFF303336),
-    Color(0xFF5BD0A5), Color(0xFF00301F), Color(0xFF204438), Color(0xFFB5EED8), Color(0xFF1B1E1E), Color(0xFF2A5A48))
+    Color(0xFF5BD0A5), Color(0xFF00301F), Color(0xFF204438), Color(0xFFB5EED8), Color(0xFF1B1E1E), Color(0xFF2A5A48), Color(0xFFF2B8B5))
 
 /** The top of an app page: the app's own dark colour, with light text on it. */
 fun headerPalette(color: Color) = Dark.copy(background = color, header = color, card = Color.White.copy(alpha = .1f).compositeOver(color),
