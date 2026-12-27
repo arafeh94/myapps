@@ -52,6 +52,15 @@ Everything is for one user, in `%LOCALAPPDATA%\Programs`, without admin rights. 
 (`windows/art/release.pem`). It hides releases whose signature is wrong and checks the file before running or copying it, so a
 break-in on the server can't put a program on a PC. The installed version is read from the .exe itself.
 
+A Windows app can be sent in three shapes, and the person sees no difference:
+
+- **One .exe.** The store puts it in place (`copy`), or it installs itself (`self`).
+- **A folder** (`folder`), packed as one zip. The store unpacks the new version beside the old one, closes the app, and swaps the two folders in
+  one step. A list in the app's folder (`.myapps`) says which files are the app's. Everything else is the person's: it moves along with an
+  update and stays after an uninstall. If the PC is switched off in the middle, the next start puts it right.
+- **An installer** (`setup` or `msi`), for apps that need one. The store starts it, checks that the app is there, and later starts the app's
+  own uninstaller. It can't undo what an installer did, so prefer a folder.
+
 It updates apps after five minutes without mouse or keyboard, and never one whose window is open.
 A raised `<Version>` in `windows/MyApps.csproj` is a new version of the store. Settings, log: `%LOCALAPPDATA%\MyApps`.
 

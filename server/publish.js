@@ -1,5 +1,5 @@
 // Runs on the server, started over SSH by tools/publish.py:  node publish.js <folder>
-// The folder holds manifest.json, the app itself (app.apk, app.exe ...), and optionally icon.png, banner.png
+// The folder holds manifest.json, the app itself (app.apk, app.exe, app.zip ...), and optionally icon.png, banner.png
 // and shot-0.png ... shot-9.png, which belong to the platform being published.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';

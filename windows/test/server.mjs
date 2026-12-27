@@ -11,7 +11,7 @@ const filesDir = await mkdtemp(path.join(process.argv[2] ?? tmpdir(), 'files-'))
 const front = createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   if (slow && req.url.startsWith('/api/')) await new Promise(r => setTimeout(r, 700));
-  if (!slow || !req.url.endsWith('.exe')) return app.emit('request', req, res);
+  if (!slow || !/\.(exe|zip)$/.test(req.url)) return app.emit('request', req, res);
   const [, , p, f] = req.url.split('/'), b = await readFile(path.join(filesDir, p, f)); res.writeHead(200, { 'content-length': b.length });
   const step = Math.ceil(b.length / 40); for (let i = 0; i < b.length && !res.destroyed; i += step) { res.write(b.subarray(i, i + step)); await new Promise(r => setTimeout(r, 60)); } res.end();
 });

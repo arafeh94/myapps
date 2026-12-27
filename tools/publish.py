@@ -10,12 +10,16 @@ The project needs store/store.json (name, tagline, description, category Games|T
 store/icon.png, and optionally store/banner.png and store/shot-0.png ... shot-9.png
 (store/windows-shot-0.png ... for Windows).
 
-A Windows app is one .exe with a file version. Its store.json also has "package" and
-  "windows": {"build": "command, optional", "exe": "bin/App.exe", "install": "self" or "copy", "path": "App/App.exe", "minOs": 18362}
-install: "self" when running the .exe installs or updates it, "copy" when the store should put it in place.
-path: where it ends up, inside %LOCALAPPDATA%\\Programs. With both platforms in one project, add --platform.
+A Windows app's store.json also has "package" and "windows": {"build": "command, optional", "install": ..., "path": ..., "minOs": 18362, ...}
+  "install": "copy",   "exe": "bin/App.exe",      "path": "App/App.exe"      one file; the store puts it in place
+  "install": "self",   "exe": "bin/App.exe",      "path": "App/App.exe"      one file; running it installs or updates it
+  "install": "folder", "folder": "dist/App",      "path": "App/App.exe"      a whole folder with App.exe at its top; the store does everything
+  "install": "setup",  "exe": "out/AppSetup.exe", "path": "ProgramFiles/App/App.exe", "version": "1.2", "arguments": "/VERYSILENT", "uninstall": "App_is1"
+  "install": "msi",    "exe": "out/App.msi",      "path": "ProgramFiles/App/App.exe"
+path: the program Open starts, inside %LOCALAPPDATA%\\Programs. For setup and msi it begins with Programs, LocalAppData, ProgramFiles or ProgramFiles32.
+version: only when the .exe has no file version (folder), and always for setup. With both platforms in one project, add --platform.
 """
-import argparse, hashlib, io, json, os, re, secrets, subprocess, sys, tarfile, tempfile
+import argparse, ctypes, hashlib, json, os, re, secrets, shutil, subprocess, sys, tarfile, tempfile, zipfile
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
@@ -79,39 +83,98 @@ def read_apk(apk):
     if not p or not s: fail("can't read the APK's name and version")
     return dict(package=p[1], versionCode=int(p[2]), versionName=p[3], minOs=int(s[1]), platform="android", ext="apk")
 
+def sum_of(f):
+    with f.open("rb") as s: return hashlib.file_digest(s, "sha256").hexdigest()
+
+def version_code(major, minor, patch):
+    if minor > 999 or patch > 999 or major > 2000: fail("the version is too high: the store counts minor and patch up to 999")
+    code = major * 1000000 + minor * 1000 + patch
+    if not code: fail("the version is 0")
+    return code, f"{major}.{minor}" + (f".{patch}" if patch else "")
+
+def said_version(text):
+    m = re.fullmatch(r"(\d{1,4})\.(\d+)(?:\.(\d+))?(?:\.\d+)?", str(text), re.A)
+    return version_code(int(m[1]), int(m[2]), int(m[3] or 0)) if m else fail('windows.version must look like "1.2" or "1.2.3"')
+
 def read_exe(exe):
     """The file version of an .exe, from its own resources: what the store on the PC reads too."""
     b = exe.read_bytes(); i = b.find(bytes.fromhex("bd04effe00000100"))
     if b[:2] != b"MZ": fail(f"{exe} is not a Windows program")
     if i < 0: fail(f"{exe} has no file version")
     ms, ls = int.from_bytes(b[i + 8:i + 12], "little"), int.from_bytes(b[i + 12:i + 16], "little")
-    major, minor, patch = ms >> 16, ms & 0xFFFF, ls >> 16
-    if minor > 999 or patch > 999 or major > 2000: fail("the file version is too high: the store counts minor and patch up to 999")
-    code = major * 1000000 + minor * 1000 + patch
-    if not code: fail(f"{exe} has file version 0")
-    return code, f"{major}.{minor}" + (f".{patch}" if patch else "")
+    return version_code(ms >> 16, ms & 0xFFFF, ls >> 16)
+
+def read_msi(msi):
+    """ProductVersion and ProductCode, asked from Windows' own installer library."""
+    lib = ctypes.WinDLL("msi"); db, view, row = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_ulong(); found = {}
+    if lib.MsiOpenDatabaseW(str(msi), None, ctypes.byref(db)): fail(f"{msi} is not a Windows installer file")
+    try:
+        lib.MsiDatabaseOpenViewW(db, "SELECT `Property`, `Value` FROM `Property`", ctypes.byref(view)); lib.MsiViewExecute(view, 0)
+        while not lib.MsiViewFetch(view, ctypes.byref(row)):
+            pair = []
+            for i in (1, 2):
+                n = ctypes.c_ulong(2048); text = ctypes.create_unicode_buffer(2048); lib.MsiRecordGetStringW(row, i, text, ctypes.byref(n)); pair.append(text.value)
+            found[pair[0]] = pair[1]; lib.MsiCloseHandle(row)
+    finally: lib.MsiCloseHandle(view); lib.MsiCloseHandle(db)
+    if not found.get("ProductVersion") or not found.get("ProductCode"): fail(f"{msi} has no version")
+    return found["ProductVersion"], found["ProductCode"]
+
+PRIVATE = re.compile(r"(^|/)(\.git|\.env[^/]*|\.ssh|id_rsa|id_ed25519)(/|$)|\.(jks|pfx|p12|keystore|password)$", re.I)
+
+def pack(folder, main, out):
+    """One zip of everything in the folder. Anyone can download it, so files that look private stop the publish."""
+    files = []
+    for d, subs, names in os.walk(folder):
+        for n in subs + names:
+            if (Path(d) / n).is_symlink() or os.path.isjunction(Path(d) / n): fail(f"{Path(d) / n} is a link: put the real files in the folder")
+        files += [Path(d) / n for n in names]
+    files = sorted((f.relative_to(folder).as_posix(), f) for f in files)
+    if main.lower() not in (n.lower() for n, _ in files): fail(f"{main} must be at the top of {folder}")
+    for n, _ in files:
+        if PRIVATE.search(n): fail(f"{n} looks private. Take it out of the folder")
+        if n.lower() == ".myapps": fail(".myapps is a name the store uses itself")
+        if len(n) > 150: fail(f"this name is too long for Windows once it is installed: {n}")
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for n, f in files: z.write(f, n)
+    print(f"Packed {len(files)} files, {sum(f.stat().st_size for _, f in files) / 1e6:.1f} MB")
 
 SIGNER = Path(__file__).with_name("Sign.java")
 
 def windows_app(project, info, work):
     w = info["windows"]
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+", info.get("package") or ""): fail('store.json needs "package"')
-    if w.get("install") not in ("self", "copy"): fail('windows.install must be "self" or "copy"')
-    if not re.fullmatch(r"[\w-]([\w .-]*[\w-])?/[\w-]([\w .-]*[\w-])?\.exe", w.get("path") or "", re.A): fail('windows.path must look like "App/App.exe"')
+    how = w.get("install"); setup = how in ("setup", "msi"); more = ""; ext = {"folder": "zip", "msi": "msi"}.get(how, "exe")
+    if how not in ("self", "copy", "folder", "setup", "msi"): fail('windows.install must be "copy", "self", "folder", "setup" or "msi"')
+    if setup:
+        if not re.fullmatch(r"(Programs|LocalAppData|ProgramFiles|ProgramFiles32)(/[\w-]([\w .+()-]*[\w)+-])?){1,6}\.exe", w.get("path") or "", re.A): fail('windows.path must look like "ProgramFiles/App/App.exe"')
+        for k in ("arguments", "uninstall"):
+            if not isinstance(w.get(k, ""), str) or re.search(r"[\r\n]", w.get(k, "")) or len(w.get(k, "")) > 300: fail(f"windows.{k} must be one short line")
+    elif not re.fullmatch(r"[\w-]([\w .-]*[\w-])?/[\w-]([\w .-]*[\w-])?\.exe", w.get("path") or "", re.A): fail('windows.path must look like "App/App.exe"')
     if not isinstance(w.get("minOs"), int): fail("windows.minOs must be a Windows build number, such as 18362")
-    exe = project / (w.get("exe") or fail("windows.exe is missing"))
+    key = "folder" if how == "folder" else "exe"; exe = project / (w.get(key) or fail(f"windows.{key} is missing"))
     if w.get("build"):
         print("Building the release"); run(["cmd", "/d", "/c", w["build"]], cwd=project)
-    if not exe.is_file(): fail(f"{exe} is missing")
-    code, name = read_exe(exe); body = exe.read_bytes(); sha = hashlib.sha256(body).hexdigest()
-    signed = f"myapps-release 1\npackage={info['package']}\nplatform=windows\nversionCode={code}\nsha256={sha}\ninstall={w['install']}\npath={w['path']}\n"
+    if not (exe.is_dir() if how == "folder" else exe.is_file()): fail(f"{exe} is missing")
+    if how == "folder":
+        main = w["path"].split("/")[1]; body = work / "app.zip"; pack(exe, main, body)
+        code, name = said_version(w["version"]) if w.get("version") else read_exe(exe / main)
+    elif setup:
+        body = exe; uninstall = w.get("uninstall", ""); version = w.get("version")
+        if how == "msi": found, product = read_msi(exe); version = version or found; uninstall = uninstall or product
+        elif exe.read_bytes()[:2] != b"MZ": fail(f"{exe} is not a Windows program")
+        if not version: fail('windows.version is missing: the version the installed app shows, such as "1.2.3"')
+        code, name = said_version(version); more = f"arguments={w.get('arguments', '')}\nuninstall={uninstall}\n"
+        if how == "setup" and not w.get("arguments"): print('No "arguments": the installer shows its own window, and updates wait until the person starts them')
+    else: body = exe; code, name = read_exe(exe)
+    sha = sum_of(body)
+    signed = f"myapps-release {2 if setup else 1}\npackage={info['package']}\nplatform=windows\nversionCode={code}\nsha256={sha}\ninstall={how}\npath={w['path']}\n{more}"
     text = work / "signed.txt"; text.write_text(signed, encoding="utf-8", newline="\n")
     cert, signature = run([JAVA / "bin/java", SIGNER, KEYSTORE, SECRET, ALIAS, text]).split()
-    return body, dict(package=info["package"], versionCode=code, versionName=name, minOs=w["minOs"], platform="windows", ext="exe", cert=cert, sha256=sha, signed=signed, signature=signature)
+    return body, dict(package=info["package"], versionCode=code, versionName=name, minOs=w["minOs"], platform="windows", ext=ext, cert=cert, sha256=sha, signed=signed, signature=signature)
 
 def android_app(project, info, work):
-    apk, cert = sign(build(project), work); body = apk.read_bytes()
-    m = {**read_apk(apk), "cert": cert, "sha256": hashlib.sha256(body).hexdigest()}
+    body, cert = sign(build(project), work)
+    m = {**read_apk(body), "cert": cert, "sha256": sum_of(body)}
     if info.get("package") not in (None, m["package"]): fail(f"store.json says {info['package']}, the APK is {m['package']}")
     return body, m
 
@@ -168,19 +231,24 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         body, about = (android_app if platform == "android" else windows_app)(project, info, Path(t))
         m = {**{k: info[k] for k in ("name", "tagline", "description", "category", "color")}, **about, "notes": o.notes.strip()}
-        print(f"{m['name']} {m['versionName']} (version code {m['versionCode']}), {len(body) / 1e6:.1f} MB, {m['package']} for {platform}")
-        parts = {"manifest.json": json.dumps(m, ensure_ascii=False).encode(), f"app.{m['ext']}": body, **{n: f.read_bytes() for n, f in files.items()}}
+        print(f"{m['name']} {m['versionName']} (version code {m['versionCode']}), {body.stat().st_size / 1e6:.1f} MB, {m['package']} for {platform}")
+        about = Path(t) / "manifest.json"; about.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+        parts = {"manifest.json": about, f"app.{m['ext']}": body, **files}
         if o.check:
             if o.keep:
                 o.keep.mkdir(parents=True, exist_ok=True)
                 if any(o.keep.iterdir()): fail(f"{o.keep} is not empty")
-                for n, b in parts.items(): (o.keep / n).write_bytes(b)
+                for n, f in parts.items(): shutil.copyfile(f, o.keep / n)
             print("Checked. Nothing was sent."); return
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tar:
-            for n, b in parts.items(): i = tarfile.TarInfo(n); i.size = len(b); tar.addfile(i, io.BytesIO(b))
-        print(f"Sending to {HOST} over SSH")
-        r = subprocess.run(["ssh", "-o", "BatchMode=yes", HOST, IN_POD.format(flags="-i") + "sh -c " + RECEIVE], input=buf.getvalue())
-        if r.returncode: sys.exit("Not published: see the message above.")
+        print(f"Sending to {HOST} over SSH", flush=True)
+        r = subprocess.Popen(["ssh", "-o", "BatchMode=yes", HOST, IN_POD.format(flags="-i") + "sh -c " + RECEIVE], stdin=subprocess.PIPE)
+        try:
+            with tarfile.open(fileobj=r.stdin, mode="w|", bufsize=1 << 20) as tar: # straight from the disk: an app can be bigger than the memory
+                for n, f in parts.items():
+                    i = tarfile.TarInfo(n); i.size = f.stat().st_size
+                    with f.open("rb") as s: tar.addfile(i, s)
+            r.stdin.close()
+        except OSError: pass # it ended early, and says why itself
+        if r.wait(): sys.exit("Not published: see the message above.")
 
 if __name__ == "__main__": main()

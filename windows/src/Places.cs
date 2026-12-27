@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Microsoft.Win32;
 
 namespace MyApps;
 
@@ -13,7 +14,8 @@ static class Places
     public static readonly string PipeEnd = ".test." + Path.GetFileName(Root);
     public static readonly string RegistryRoot = @"Software\MyAppsTest\" + Path.GetFileName(Root);
     public static readonly string Instance = @"Local\MyApps.Test." + Path.GetFileName(Root) + ".";
-    static readonly string Local = Path.Combine(Root, "Local");
+    public static readonly string Local = Path.Combine(Root, "Local"), ProgramFiles = Path.Combine(Root, "ProgramFiles"), ProgramFiles32 = Path.Combine(Root, "ProgramFiles32");
+    public static readonly (RegistryHive, RegistryView)[] UninstallLists = [(RegistryHive.CurrentUser, RegistryView.Default)];
     public static readonly string StartMenu = Path.Combine(Root, "StartMenu");
 #else
     public const string Server = "https://ocivm0.tail663633.ts.net:10000";
@@ -21,7 +23,10 @@ static class Places
     public const string PipeEnd = "";
     public const string RegistryRoot = @"Software\Microsoft\Windows\CurrentVersion";
     public const string Instance = @"Local\MyApps.Store.";
-    static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    public static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    public static readonly string ProgramFiles = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), ProgramFiles32 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+    /// <summary>Where Windows keeps its list of apps: this person's, and the PC's two.</summary>
+    public static readonly (RegistryHive, RegistryView)[] UninstallLists = [(RegistryHive.CurrentUser, RegistryView.Default), (RegistryHive.LocalMachine, RegistryView.Registry64), (RegistryHive.LocalMachine, RegistryView.Registry32)];
     public static readonly string StartMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
 #endif
     public const string ShareLink = "https://is.gd/appstor";

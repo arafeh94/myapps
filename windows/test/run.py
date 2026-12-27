@@ -46,15 +46,17 @@ def sample(name, version, kind=""):
     run([CSC, "/nologo", "/target:winexe", f"/out:{d / (name + '.exe')}", *(["/define:" + kind] if kind else []), HERE / "Sample.cs", d / "v.cs"]); return d / f"{name}.exe"
 
 n = 0
-def publish(package, name, exe, install, path, notes="Small fixes.", color="#2B2F47", tagline="A sample", category="Tools", art=None, minOs=18362, day=0, description=None):
+def publish(package, name, exe, install, path, notes="Small fixes.", color="#2B2F47", tagline="A sample", category="Tools", art=None, minOs=18362, day=0, description=None, only_pack=False, **more):
     """Through the real publish.py, up to the point where it would send."""
-    global n; n += 1; p = work / f"project-{n}"; (p / "store").mkdir(parents=True); shutil.copy(exe, p / exe.name)
+    global n; n += 1; p = work / f"project-{n}"; (p / "store").mkdir(parents=True); (shutil.copytree if exe.is_dir() else shutil.copy)(exe, p / exe.name)
     (p / "store/store.json").write_text(json.dumps({"name": name, "tagline": tagline, "description": description or f"{name} is a sample.", "category": category, "color": color, "package": package,
-        "windows": {"exe": exe.name, "install": install, "path": path, "minOs": minOs}}), encoding="utf-8")
+        "windows": {"folder" if exe.is_dir() else "exe": exe.name, **more, "install": install, "path": path, "minOs": minOs}}), encoding="utf-8")
     pictures(p / "store", art, color)
     if art == "clipvault": [Image.new("RGB", (1200, 780), c).save(p / f"store/windows-shot-{i}.png") for i, c in enumerate(("#BACDEB", "#9CCBB4"))]
     keep = work / f"sent-{n}"
-    run([sys.executable, REPO / "tools/publish.py", p, "--notes", notes, "--check", "--keep", keep]); return tell("publish", **{"from": keep, "day": day})
+    run([sys.executable, REPO / "tools/publish.py", p, "--notes", notes, "--check", "--keep", keep])
+    if only_pack: return keep
+    return tell("publish", **{"from": keep, "day": day})
 def pictures(d, art, color):
     for f, size in (("icon", (512, 512)), ("banner", (876, 492))):
         src = ART / f"{f}-{art}.png"
@@ -133,6 +135,59 @@ try:
     t = do("install", S); check("an app that installs itself", "UpToDate 1000000" in t and (root / "selfie.txt").read_text() == "1.0.0.0\n", t)
     publish(S, "Selfie", sample("Selfie", "1.2.3", "SELF"), "self", "Selfie/Selfie.exe")
     tell("file", p=S, how="change"); t = do("install", S); check("a tampered installer never runs", "damaged" in t and (root / "selfie.txt").read_text() == "1.0.0.0\n", t); tell("file", p=S, how="restore")
+
+    # folder: the store unpacks a whole folder and swaps it
+    def folder(version, **files):
+        d = work / "folders" / version; (d / "lib/deep").mkdir(parents=True); shutil.copy(sample("Folda", version), d); shutil.copy(sample("Helper", version), d / "lib"); (d / "lib/deep/größe.txt").write_text(version, encoding="utf-8")
+        for name, text in files.items(): (d / name.replace("__", ".")).write_text(text)
+        return d
+    F = "com.test.folda"; home = programs / "Folda"; folda = home / "Folda.exe"; tree = lambda: sorted(f.relative_to(home).as_posix() for f in home.rglob("*") if f.is_file()); beside = lambda: [f.name for f in programs.glob("~*")]
+    f1 = folder("1.0.0", old__dll="gone later", readonly__txt="1"); os.chmod(f1 / "readonly.txt", 0o444); publish(F, "Folda", f1, "folder", "Folda/Folda.exe")
+    t = do("install", F); base = [".myapps", "Folda.exe", "lib/Helper.exe", "lib/deep/größe.txt"]
+    check("a folder app", "UpToDate 1000000" in t and tree() == sorted(base + ["old.dll", "readonly.txt"]) and "left 0" in t and not beside() and (root / "StartMenu/Folda.lnk").exists(), (t, tree()))
+    (home / "saves").mkdir(); (home / "saves/one.sav").write_text("mine"); (home / "lib/mine.cfg").write_text("mine"); (home / "new.txt").write_text("mine"); outside = work / "outside"; outside.mkdir(); (outside / "far.txt").write_text("far")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(home / "link"), str(outside)], capture_output=True, check=True)
+    subprocess.Popen([str(folda)], env=env); subprocess.Popen([str(home / "lib/Helper.exe")], env=env); wait("it and its helper run", lambda: started(folda) and started(home / "lib/Helper.exe")); was = started(folda)
+    publish(F, "Folda", folder("1.1.0", new__txt="the app's"), "folder", "Folda/Folda.exe"); same = tree()
+    tell("file", p=F, how="change"); t = do("install", F); check("a tampered zip is refused, and nothing changed", "damaged" in t and tree() == same and started(folda) == was and not beside(), t); tell("file", p=F, how="restore")
+    t = do("install", F); check("a folder app updates, and files the new version dropped are gone", "UpToDate 1001000" in t and "said" not in t and not (home / "old.dll").exists() and not (home / "readonly.txt").exists() and (home / "lib/deep/größe.txt").read_text() == "1.1.0" and not beside(), (t, tree(), beside()))
+    check("what the person made is still there", (home / "saves/one.sav").read_text() == (home / "lib/mine.cfg").read_text() == (home / "new.txt.mine").read_text() == "mine" and (home / "new.txt").read_text() == "the app's" and (home / "link/far.txt").read_text() == "far", tree())
+    check("it runs again, the old helper does not", len(started(folda)) == 1 and started(folda) != was and not started(home / "lib/Helper.exe"))
+    os.rename(home / "lib/Helper.exe", work / "taken.exe"); t = do("list", F); check("a missing program file: Install is offered", "NotInstalled" in t, t); t = do("install", F); check("and it repairs the app", "UpToDate 1001000" in t and (home / "lib/Helper.exe").exists() and (home / "saves/one.sav").exists(), t)
+    publish(F, "Folda", folder("1.2.0"), "folder", "Folda/Folda.exe"); held = open(home / "lib/deep/größe.txt"); t = do("install", F); check("a file held open by another program: the old version stays whole", "said Close Folda, then try again." in t and "UpdateReady 1001000" in t and (home / "saves/one.sav").exists() and not beside(), (t, beside())); held.close()
+    # The PC was switched off in the middle: first before the new folder was in place, then before the person's files were moved.
+    os.rename(home, programs / "~Folda.myapps-old"); (programs / "~Folda.myapps-new").mkdir(); (programs / "~Folda.myapps-new/half.txt").write_text(""); t = do("list", F); check("after a stop in the middle the old version is back", "UpdateReady 1001000" in t and (home / "saves/one.sav").exists() and not beside(), (t, beside()))
+    os.rename(home, programs / "~Folda.myapps-old"); shutil.copytree(work / "folders/1.2.0", home); (home / ".myapps").write_text("myapps 1\n1001500\n1.1.500\n9\nFolda.exe\nlib\\Helper.exe\nlib\\deep\\größe.txt\n", encoding="utf-8"); t = do("list", F); check("a stop at the end is finished", (home / "saves/one.sav").exists() and (home / "lib/mine.cfg").exists() and not beside() and (outside / "far.txt").exists(), (t, tree(), beside()))
+    t = do("install", F); check("and it still updates", "UpToDate 1002000" in t, t)
+    t = do("uninstall", F); check("uninstall leaves only what the person made", "NotInstalled" in t and set(tree()) >= {"saves/one.sav", "lib/mine.cfg"} and not folda.exists() and not (home / "lib/deep").exists() and not (home / ".myapps").exists() and (outside / "far.txt").exists() and not (root / "StartMenu/Folda.lnk").exists(), (t, tree()))
+    publish(A, "Alpha: one?", (lambda d: (d.mkdir(), shutil.copy(sample("Alpha", "1.2.0"), d), d)[2])(work / "alpha-folder"), "folder", "Alpha/Alpha.exe")
+    t = do("install", A); check("an app that was one file becomes a folder", "UpToDate 1002000" in t and (alpha.parent / "mine.txt").read_text() == "keep" and not beside(), t)
+    for bad in ("../escaped.txt", "a/../../escaped.txt", "C:/escaped.txt", "/escaped.txt", "a:b.txt", ".myapps"): # signed, so only the publisher could do this; refused all the same
+        import zipfile
+        k = publish(F, "Folda", folder(f"9.{n}.0"), "folder", "Folda/Folda.exe", only_pack=True); z = k / "app.zip"
+        with zipfile.ZipFile(z, "a") as q: q.writestr(bad, "x")
+        m = json.loads((k / "manifest.json").read_text(encoding="utf-8")); import hashlib; sha = hashlib.sha256(z.read_bytes()).hexdigest(); m["signed"] = m["signed"].replace(m["sha256"], sha); m["sha256"] = sha; (work / "s.txt").write_text(m["signed"], encoding="utf-8", newline="\n")
+        m["signature"] = run([JBR / "bin/java", REPO / "tools/Sign.java", work / "keys/myapps-release.jks", work / "keys/myapps-release.password", "myapps", work / "s.txt"]).split()[1]; (k / "manifest.json").write_text(json.dumps(m), encoding="utf-8"); tell("publish", **{"from": k, "day": 0})
+        t = do("install", F); check(f"a zip with {bad} is refused", "damaged" in t and not list(work.rglob("escaped.txt")) and not beside() and not folda.exists(), t)
+        tell("drop", p=F)
+    secret = work / "secret"; secret.mkdir(); shutil.copy(sample("Folda", "8.0.0"), secret); (secret / ".env").write_text("x")
+    try: publish(F, "Folda", secret, "folder", "Folda/Folda.exe"); private = "it was sent"
+    except SystemExit as e: private = str(e)
+    check("a private file stops the publish", ".env looks private" in private, private)
+
+    # setup: the app's own installer
+    T = "com.test.tool"; tool = root / "ProgramFiles/Tool/bin/Tool.exe"; kw = dict(uninstall="Tool_is1", arguments="/quiet"); said = lambda: (root / "tool.txt").read_text().split("\n")
+    publish(T, "Tool", sample("Tool", "1.0.0", "SETUP"), "setup", "ProgramFiles/Tool/bin/Tool.exe", version="1.0", **kw); t = do("install", T); check("an app with an installer", "UpToDate 1000000" in t and "said" not in t and tool.exists() and "left 0" in t, t)
+    subprocess.Popen([str(tool)], env=env); wait("it runs", lambda: started(tool)); was = started(tool); publish(T, "Tool", sample("Tool", "1.1.0", "SETUP"), "setup", "ProgramFiles/Tool/bin/Tool.exe", version="1.1", **kw)
+    tell("file", p=T, how="change"); k = len(said()); t = do("install", T); check("a tampered setup never runs", "damaged" in t and len(said()) == k and started(tool) == was, t); tell("file", p=T, how="restore")
+    t = do("install", T); check("its update closes it and starts it again", "UpToDate 1001000" in t and len(started(tool)) == 1 and started(tool) != was, t)
+    publish(T, "Tool", sample("Tool", "1.2.0", "SETUP"), "setup", "ProgramFiles/Tool/bin/Tool.exe", version="1.2", uninstall="Tool_is1", arguments="/no"); t = do("install", T); check("an installer that gives up is reported", "said Tool was not installed." in t and "UpdateReady 1001000" in t, t); tell("drop", p=T)
+    t = do("uninstall", T); check("its own uninstaller removes it", "NotInstalled" in t and "said" not in t and not tool.exists(), t); wait("and takes itself off Windows' list", lambda: value(r"\Uninstall\Tool_is1", "DisplayVersion") is None)
+    msis = sorted((Path(os.environ["WINDIR"]) / "Installer").glob("*.msi"), key=lambda f: f.stat().st_size)[:1]
+    if msis: # only read, never run
+        import importlib.util; spec = importlib.util.spec_from_file_location("publish_tool", REPO / "tools/publish.py"); tool_py = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool_py); v, c = tool_py.read_msi(msis[0]); check("the version and code of an .msi", v[0].isdigit() and c.startswith("{") and len(c) == 38, (v, c))
+    for p in (F, F, F, T, T): tell("drop", p=p)
+    do("uninstall", A); tell("drop", p=A); publish(A, "Alpha: one?", sample("Alpha", "1.3.0"), "copy", "Alpha/Alpha.exe"); do("install", A)
 
     G = "com.test.gone"; publish(G, "Gone", sample("Gone", "1.0.0"), "self", "Gone/Gone.exe", minOs=99999); t = do("list", G); check("an app for a newer Windows is not offered", "NeedsNewerWindows" in t, t); tell("drop", p=G)
     tell("slow"); G = "com.test.slow"; publish(G, "Slow", sample("Slow", "1.0.0"), "copy", "Slow/Slow.exe"); t = do("cancel", G); check("cancel stops the download", "NotInstalled" in t and "left 0" in t and "said" not in t and not (programs / "Slow").exists(), t); tell("fast"); tell("drop", p=G)

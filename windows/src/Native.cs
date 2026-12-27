@@ -11,6 +11,17 @@ static class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool DeleteFile(string path);
     [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
 
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, uint flags, System.Text.StringBuilder name, ref int size);
+
+    /// <summary>The file a process runs, also when it runs as admin. Null when Windows does not tell.</summary>
+    public static string? ProgramOf(int process)
+    {
+        var h = OpenProcess(0x1000, false, process); if (h == IntPtr.Zero) return null;
+        try { var name = new System.Text.StringBuilder(1024); var size = name.Capacity; return QueryFullProcessImageName(h, 0, name, ref size) ? name.ToString() : null; } finally { CloseHandle(h); }
+    }
+
     /// <summary>How long nobody has touched the keyboard or mouse.</summary>
     public static TimeSpan Idle()
     {

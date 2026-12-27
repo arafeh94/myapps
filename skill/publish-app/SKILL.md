@@ -47,7 +47,14 @@ Look at `Stackfall/store` and `MyApps/store`, and make new ones in FigCraft (the
 
 ## Windows apps
 
-One `.exe` that needs nothing else beside it, for one user, without admin rights. `store.json` also needs:
+For one person, without admin rights. Choose the first that fits, and put it in `store.json`:
+
+| `install` | When | Fields |
+|---|---|---|
+| `copy` | one `.exe` that needs nothing beside it | `"exe": "bin/App.exe"`, `"path": "App/App.exe"` |
+| `self` | one `.exe` that installs or updates itself when opened (My Apps, ClipVault) | the same |
+| `folder` | an `.exe` with DLLs or data beside it (Electron, games) | `"folder": "dist/App"`, `"path": "App/App.exe"` |
+| `setup`, `msi` | only when the app really needs its installer | see below |
 
 ```json
 "package": "com.arafeh.clipvault",
@@ -56,10 +63,16 @@ One `.exe` that needs nothing else beside it, for one user, without admin rights
 
 - `package`: a name that never changes. Use the same one as the Android app, if there is one.
 - `build`: optional, runs in the project folder. `exe`: the file it leaves.
-- `install`: `self` when opening the .exe installs or updates it (My Apps, ClipVault). `copy` when the store should close it,
-  put it in place, make the Start menu shortcut and start it again. If unsure, `copy`.
 - `path`: where it ends up, inside `%LOCALAPPDATA%\Programs`: one folder and one .exe. With `self` it must be exactly where the app
   installs itself, because the store reads the installed version from that file. Never change it later.
+- **Folder apps:** point `folder` at the finished app, with the `.exe` of `path` at its top. The command makes the zip: never zip it
+  yourself. The store replaces the app's files on every update and keeps all others, but the app should still save its settings in
+  `%APPDATA%` or `%LOCALAPPDATA%`. If the `.exe` has no file version, add `"version": "1.2"` and raise it for every release.
+- **Installers:** `path` starts with `Programs`, `LocalAppData`, `ProgramFiles` or `ProgramFiles32`, such as `ProgramFiles/App/App.exe`.
+  `setup` also needs `"version"` (what the installed app shows), `"arguments"` (what makes it run without questions: `/S` or `/VERYSILENT`)
+  and, when known, `"uninstall"` (its key in Windows' list of apps, such as `App_is1`). An `.msi` brings its own version and key.
+  Installers in Program Files ask for admin rights, so those updates wait until the person starts them.
+- Only publish apps the user may share: their own, or ones whose license allows it.
 - `minOs`: the Windows build it needs: 18362 is Windows 10 (1903), 22000 is Windows 11.
 
 The signature covers the file, version, install mode and path. The Windows store refuses anything signed with another key.

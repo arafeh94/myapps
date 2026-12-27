@@ -109,9 +109,17 @@ static class Hooks
         void Refused(string what, Func<object> f) { try { f(); } catch (Exception e) when (e is Problem or FormatException or CryptographicException) { return; } throw new Exception("Accepted: " + what); }
         Is(Try().Path, Path.Combine(Places.Programs, @"Clip Vault\ClipVault.exe"), "path"); Is(Try(mode: "copy").Mode, InstallMode.Copy, "mode");
         Refused("another key", () => Try(by: other)); Refused("another app", () => Try(app: "x.y")); Refused("another version", () => Try(code: 1005000)); Refused("another file", () => Try(listed: new string('b', 64))); Refused("Android", () => Try(platform: "android"));
+        Is(Try(mode: "folder").Mode, InstallMode.Folder, "mode");
         Refused("unknown mode", () => Try(mode: "run")); Refused("no signature", () => trust.Check(a, new Release { Code = 1004000, Sha256 = sha }));
         Refused("an extra line", () => Try(textIs: $"myapps-release 1\npackage=a.b\nplatform=windows\nversionCode=1004000\nsha256={sha}\ninstall=self\npath=A/A.exe\nmore=1\n"));
         foreach (var p in new[] { "../A.exe", "../../A/A.exe", "A.exe", "A/B/C.exe", "A/../../B.exe", @"A\..\..\B.exe", "C:/A.exe", "/A.exe", "//server/A.exe", "A/A.bat", "A/A.exe:x.exe", "A/ .exe", "./A.exe", "A/A.exe\n", ".../A.exe", "A./A.exe", "A /A.exe", "" }) Refused("path " + p.Replace("\n", "\\n"), () => Try(p));
+        string Second(string path, string mode = "setup", string first = "myapps-release 2") => $"{first}\npackage=a.b\nplatform=windows\nversionCode=1004000\nsha256={sha}\ninstall={mode}\npath={path}\narguments=/S /D=x\nuninstall=Tool_is1\n";
+        var tool = Try(textIs: Second("ProgramFiles/My Tool (x)/bin/Tool.exe")); Is((tool.Mode, tool.Path, tool.Arguments, tool.Uninstall, tool.MayRunAlone), (InstallMode.Setup, Path.Combine(Places.ProgramFiles, @"My Tool (x)\bin\Tool.exe"), "/S /D=x", "Tool_is1", false), "installer");
+        Is(Try(textIs: Second("LocalAppData/Tool/Tool.exe", "msi")).MayRunAlone, true, "for one person, without questions");
+        foreach (var p in new[] { "Windows/A/A.exe", "ProgramFiles/../A.exe", "ProgramFiles/A/../../B.exe", "ProgramFiles/A.exe/", "C:/A/A.exe", "/A/A.exe", "ProgramFiles//A.exe", "ProgramFiles/A./A.exe", "ProgramFiles/A/A.exe\nx=1", "ProgramFiles.exe", @"ProgramFiles/A\..\B.exe" }) Refused("installer path " + p, () => Try(textIs: Second(p)));
+        Refused("an installer in the old form", () => Try(mode: "setup")); Refused("a copy in the new form", () => Try(textIs: Second("Programs/A/A.exe", "copy"))); Refused("a mix", () => Try(textIs: Second("ProgramFiles/A/A.exe", first: "myapps-release 1")));
+        Is(SetupApp.Split("\"C:\\A b\\un.exe\" /S"), (@"C:\A b\un.exe", "/S"), "quoted"); Is(SetupApp.Split("MsiExec.exe /X{1}"), ("MsiExec.exe", "/X{1}"), "plain");
+        var spaced = Path.Combine(folder, "a b.exe"); File.WriteAllText(spaced, ""); Is(SetupApp.Split(spaced + " /S /x"), (spaced, "/S /x"), "spaces without quotes"); File.Delete(spaced);
         var changed = Try; var good = new Release { Code = 1004000, Sha256 = sha, Signed = "x", Signature = Convert.ToBase64String(key.SignData([1], HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) }; Refused("changed text", () => trust.Check(a, good));
         a.Releases[0].Signed = "x"; a.Releases[0].Signature = "!!"; Is(trust.Keep([a]).Count, 0, "an app without a good signature is not shown"); text.AppendLine("ok trust");
 

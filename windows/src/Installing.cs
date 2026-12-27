@@ -23,24 +23,25 @@ static class Installing
         catch (IOException) { return null; }
     }
 
-    public static List<Process> Running(string exe)
+    public static List<Process> Running(string exe) => Those(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)), f => Places.Same(f, exe));
+    /// <summary>Every program inside the folder: many apps start helpers of their own.</summary>
+    public static List<Process> RunningIn(string folder) => Those(Process.GetProcesses(), f => f.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase));
+    static List<Process> Those(Process[] all, Func<string, bool> wanted)
     {
         var found = new List<Process>();
-        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
-        {
-            try { if (Places.Same(p.MainModule!.FileName, exe)) { found.Add(p); continue; } }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // ended, or not ours to look at
-            p.Dispose();
-        }
+        foreach (var p in all) if (Native.ProgramOf(p.Id) is { } f && wanted(f)) found.Add(p); else p.Dispose();
         return found;
     }
+    public static bool Any(List<Process> l) { l.ForEach(p => p.Dispose()); return l.Count > 0; }
+    static List<Process> RunningOf(SignedRelease p) => p.Mode == InstallMode.Folder ? RunningIn(Path.GetDirectoryName(p.Path)!) : Running(p.Path);
 
-    public static bool HasWindow(string exe) { var l = Running(exe); try { return l.Any(p => p.MainWindowHandle != IntPtr.Zero); } finally { l.ForEach(p => p.Dispose()); } }
+    public static Installed? Read(StoreApp a) => a.Latest.Proof! switch { { Mode: InstallMode.Folder } p => FolderApp.Read(p.Path), { HasInstaller: true } => SetupApp.Read(a), var p => Read(p.Path) };
+
+    public static bool HasWindow(SignedRelease a) { var l = RunningOf(a); try { return l.Any(p => p.MainWindowHandle != IntPtr.Zero); } finally { l.ForEach(p => p.Dispose()); } }
 
     /// <summary>Asks the app to close. One that keeps its window open may be asking to save something, so it is left alone.</summary>
-    static bool Close(StoreApp a, string exe)
+    public static bool Close(StoreApp a, List<Process> all)
     {
-        var all = Running(exe);
         try
         {
             foreach (var p in all) if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow();
@@ -63,8 +64,14 @@ static class Installing
     public static void Install(StoreApp a, string download, string? arguments)
     {
         var proof = a.Latest.Proof!;
-        if (proof.Mode == InstallMode.Copy) CopyInPlace(a, download, proof.Path); else RunItself(a, download, proof.Path, arguments);
-        if (Read(proof.Path)?.Code != a.Latest.Code) throw new Problem($"{a.Name} was not installed.");
+        switch (proof.Mode)
+        {
+            case InstallMode.Self: RunItself(a, download, proof.Path, arguments); break;
+            case InstallMode.Copy: CopyInPlace(a, download, proof.Path); break;
+            case InstallMode.Folder: FolderApp.Install(a, download, proof.Path); break;
+            default: SetupApp.Install(a, download); break;
+        }
+        var now = Read(a)?.Code; if (proof.HasInstaller ? !(now >= a.Latest.Code) : now != a.Latest.Code) throw new Problem($"{a.Name} was not installed.");
     }
 
     static void RunItself(StoreApp a, string download, string target, string? arguments)
@@ -82,7 +89,7 @@ static class Installing
 
     static void CopyInPlace(StoreApp a, string download, string target)
     {
-        var wasRunning = Close(a, target);
+        var wasRunning = Close(a, Running(target));
         string next = target + ".new", old = target + ".old";
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         File.Copy(download, next, true);
@@ -100,20 +107,21 @@ static class Installing
     /// <summary>Takes the program away and everything that would start it. What the person made with it stays.</summary>
     public static void Uninstall(StoreApp a)
     {
-        var exe = a.Latest.Proof!.Path; Close(a, exe);
-        var folder = Path.GetDirectoryName(exe)!;
-        for (var i = 0; Directory.Exists(folder); i++) // Windows lets go of a closed program a moment later
+        var proof = a.Latest.Proof!; var exe = proof.Path; if (proof.HasInstaller) { SetupApp.Uninstall(a); return; }
+        if (proof.Mode == InstallMode.Folder) FolderApp.Uninstall(a, exe);
+        else
         {
-            try { File.Delete(exe); break; }
-            catch (Exception e) when (i < 20 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(100); }
+            Close(a, Running(exe)); var folder = Path.GetDirectoryName(exe)!; if (Directory.Exists(folder)) Patiently(() => File.Delete(exe));
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
         }
-        if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
         Shortcut.RemoveAll(exe);
         using (var run = Registry.CurrentUser.OpenSubKey(Places.RunKey, true))
             if (run != null) foreach (var n in run.GetValueNames()) if (Mentions(run.GetValue(n), exe)) run.DeleteValue(n, false);
         using var list = Registry.CurrentUser.OpenSubKey(Places.UninstallKey, true);
         if (list != null) foreach (var n in list.GetSubKeyNames()) { bool ours; using (var k = list.OpenSubKey(n)) ours = Mentions(k?.GetValue("UninstallString"), exe); if (ours) list.DeleteSubKeyTree(n, false); }
     }
+    /// <summary>Windows lets go of a closed program a moment later.</summary>
+    public static void Patiently(Action delete) { for (var i = 0; ; i++) try { delete(); return; } catch (Exception e) when (i < 20 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(100); } }
     static bool Mentions(object? value, string exe) => value is string s && s.IndexOf(exe, StringComparison.OrdinalIgnoreCase) >= 0;
 }
 

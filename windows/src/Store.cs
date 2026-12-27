@@ -36,6 +36,7 @@ sealed class Store
     {
         this.trust = trust; Settings = settings;
         try { if (Directory.Exists(Places.Downloads)) Directory.Delete(Places.Downloads, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write(e); }
+        FolderApp.Recover();
     }
 
     public bool Busy => jobs.Count > 0;
@@ -65,7 +66,7 @@ sealed class Store
 
     public void ReadInstalled()
     {
-        installed = (Apps ?? []).Select(a => (a.Id, Found: Installing.Read(a.Latest.Proof!.Path))).Where(x => x.Found != null).ToDictionary(x => x.Id, x => x.Found!);
+        installed = (Apps ?? []).Select(a => (a.Id, Found: Installing.Read(a))).Where(x => x.Found != null).ToDictionary(x => x.Id, x => x.Found!);
         Changed?.Invoke();
     }
 
@@ -97,7 +98,7 @@ sealed class Store
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Problem e) { Log.Write(e.Message); problem = e.Message; }
         catch (HttpRequestException e) { Log.Write(e); problem = "The download stopped. Check your connection, then try again."; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or OperationCanceledException) { Log.Write(e); problem = $"{a.Name} was not installed. Try again."; }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or OperationCanceledException) { Log.Write(e); problem = $"{a.Name} was not installed. Try again."; }
         finally { jobs.Remove(a.Id); stop.Dispose(); work.Remove(a.Id); ReadInstalled(); }
         if (problem != null) Said?.Invoke(problem);
     }
@@ -110,7 +111,7 @@ sealed class Store
     {
         var r = a.Latest; Directory.CreateDirectory(Places.Downloads);
         var folder = Path.Combine(Places.Downloads, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, Path.GetFileName(r.Proof!.Path)); var good = false;
+        var file = Path.Combine(folder, r.Proof!.Mode switch { InstallMode.Folder => "app.zip", InstallMode.Setup => "Setup.exe", InstallMode.Msi => "Setup.msi", _ => Path.GetFileName(r.Proof.Path) }); var good = false;
         try
         {
             Set(a, new Work(Stage.Downloading));
@@ -168,7 +169,7 @@ sealed class Store
         }
         if (!Settings.AutoUpdate || idle < TimeSpan.FromMinutes(5) || jobs.Count > 0) return;
         // Not an app whose window is open, and one try for each version: a second would most likely fail the same way.
-        var now = Updates.Where(a => !tried.Contains(Mark(a)) && (a.IsStore || !Installing.HasWindow(a.Latest.Proof!.Path))).ToList();
+        var now = Updates.Where(a => !tried.Contains(Mark(a)) && a.Latest.Proof!.MayRunAlone && (a.IsStore || !Installing.HasWindow(a.Latest.Proof))).ToList();
         foreach (var a in now) tried.Add(Mark(a));
         await InstallAll(now);
     }
