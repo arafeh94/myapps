@@ -39,11 +39,11 @@ export async function start({ port = 0, limits, apps = APPS } = {}) {
     return call('POST', '/v1/sign-in', { app, device: { platform: 'android', name: machine, os: 'Android 16', machine: `machine-of-${machine}-0000` }, nonce, idToken: google.token(who, { nonce }), ...more });
   }
   /** Collects what a listener hears. */
-  async function hear(key) {
-    const stop = new AbortController(), r = await fetch(`${base}/v1/listen`, { headers: { authorization: `Bearer ${key}` }, signal: stop.signal }), heard = []; let ended = false;
+  async function hear(key, more = '') {
+    const stop = new AbortController(), r = await fetch(`${base}/v1/listen${more}`, { headers: { authorization: `Bearer ${key}` }, signal: stop.signal }), heard = []; let ended = false;
     (async () => { let s = ''; for await (const p of r.body.pipeThrough(new TextDecoderStream())) { s += p; let i; while ((i = s.indexOf('\n\n')) >= 0) { const m = /^event: (.+)\ndata: (.+)$/.exec(s.slice(0, i)); s = s.slice(i + 2); if (m) heard.push([m[1], JSON.parse(m[2])]); } } })().catch(() => {}).finally(() => { ended = true; });
     const until = async f => { for (let i = 0; i < 100; i++) { if (f()) return; await new Promise(x => setTimeout(x, 30)); } throw new Error(`Never heard it: ${JSON.stringify(heard)}`); };
     await until(() => heard.length); return { heard, until, stop: () => stop.abort(), get ended() { return ended; } };
   }
-  return { base, db, google, make, call, signIn, hear, errors, master, stop: async () => { server.hangUp(); server.closeAllConnections(); await new Promise(r => server.close(r)); await db.close(); await sql.stop(); } };
+  return { base, server, db, google, make, call, signIn, hear, errors, master, stop: async () => { server.hangUp(); server.closeAllConnections(); await new Promise(r => server.close(r)); await db.close(); await sql.stop(); } };
 }

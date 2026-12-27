@@ -119,7 +119,7 @@ The same `id` again from the same app never makes a second question: it waits fo
 
 **`GET /v1/ai/questions/<id>`** waits the same way, 25 seconds at most. A second one takes the place of the first, which hears `working`. 404 `gone`, 410 `given`.
 
-**`DELETE /v1/ai/questions/<id>`** cancels. Always `{}`, also when it is over or never arrived; one that arrives after it was cancelled is not asked.
+**`DELETE /v1/ai/questions/<id>`** cancels. Always `{}`, also when it is over or never arrived; one that arrives after it was cancelled is not asked. (Of ids the server doesn't know it takes 40 a minute.)
 
 **`POST /v1/ai/allow`** `{}` the person pressed Allow in the app: the ready PCs hear `wants`. Answers `{ "state": ... }`; 3 in 10 minutes.
 

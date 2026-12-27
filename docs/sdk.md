@@ -4,6 +4,7 @@ Status, 2026-12-27: live, for Windows and Android. Built: the server (`cloud/`),
 project, github.com/arafeh94/myapps-sdk), sign-in and the account page in My Apps for Windows and Android, the Android SDK, and ClipVault's
 sync on both. The Android sign-in was tested with a stand-in for Google only. On Android there is no Google push yet: apps listen while they are on
 the screen, through `CloudProvider` in My Apps. Not built: push, Notify, Files, services that apps add themselves.
+Being built: AI for apps, answered by the person's own PC. Its contract is `docs/ai.md`; the server's part is `cloud/ai.js`.
 
     APPS  ->  SDK (Android, Windows)  ->  OCIVM0, one door  ->  SERVICES
 

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { createAi } from './ai.js';
 import { Refused, need } from './refused.js';
 import { hashToken, newId, newToken, open, seal } from './vault.js';
 
@@ -49,7 +50,11 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   // ---- who is listening right now
   const listeners = new Set();
   const tell = (wanted, event, data) => { for (const l of listeners) if (wanted(l)) l.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
-  const hangUp = wanted => { for (const l of [...listeners]) if (wanted(l)) { l.res.end('event: signed-out\ndata: {}\n\n'); listeners.delete(l); } };
+  const hangUp = wanted => { for (const l of [...listeners]) if (wanted(l)) { l.res.end('event: signed-out\ndata: {}\n\n'); listeners.delete(l); } ai.hangUp(wanted); };
+
+  // ---- questions for the AI on the person's PC: ai.js. Only listeners that asked for it hear its states, so apps from before never do.
+  const sayAi = (l, state) => { if (l.ai !== state) { l.ai = state; l.res.write(`event: ai\ndata: ${JSON.stringify({ state })}\n\n`); } };
+  const ai = createAi({ store: STORE, allow, limits: limits.ai, tell: (user, stateOf) => { for (const l of listeners) if (l.ai && l.user === user) sayAi(l, stateOf(l.package)); } });
 
   // ---- helpers
   const text = (v, max, what) => { need(typeof v === 'string' && v.trim() && v.length <= max, `${what} is missing or too long`); return v.trim(); };
@@ -194,10 +199,10 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   }
 
   /** Stays open and says that something changed, never what. Whoever was away asks with the last number it has. */
-  function listen(me, req, res) {
+  function listen(me, params, res) {
     const same = [...listeners].filter(l => l.hash.equals(me.hash)); if (same.length >= L.listeners) { same[0].res.end(); listeners.delete(same[0]); }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' }); res.write('event: ready\ndata: {}\n\n');
-    const l = { ...me, res }; listeners.add(l);
+    const l = { ...me, res }; listeners.add(l); if (params.get('ai') === '1' && me.package !== STORE) { l.ai = 'new'; sayAi(l, ai.stateOf(me.user, me.package)); }
     const beat = setInterval(() => res.write(': still here\n\n'), 25000);
     res.on('close', () => { clearInterval(beat); listeners.delete(l); }); res.on('error', () => {});
   }
@@ -216,27 +221,46 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   async function readBig(req, res) {
     until(res, await enter(Math.min(L.body, Number(req.headers['content-length'] ?? L.body)))); return read(req, L.body);
   }
+  /** Boxes for the AI: a place while they come in, and not while their answer is waited for. */
+  async function readBox(req, max) { const leave = await enter(Math.min(max, Number(req.headers['content-length'] ?? max))); try { return await read(req, max); } finally { leave(); } }
   async function keyFrom(req) {
     const t = /^Bearer (ma_[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1]; need(t, 'Sign in first', 401, 'signed-out');
-    const hash = hashToken(t), [k] = await db.q('SELECT k.user_id, k.device_id, k.package_name, d.used_at < NOW() - INTERVAL 1 HOUR AS stale FROM account_keys k JOIN account_devices d ON d.id = k.device_id WHERE k.hash = ?', [hash]);
+    const hash = hashToken(t), [k] = await db.q('SELECT k.user_id, k.device_id, k.package_name, d.platform, d.used_at < NOW() - INTERVAL 1 HOUR AS stale FROM account_keys k JOIN account_devices d ON d.id = k.device_id WHERE k.hash = ?', [hash]);
     need(k, 'This device was signed out', 401, 'signed-out'); allow(`key ${hash.toString('hex')}`, 240, 60);
     if (k.stale) await db.q('UPDATE account_devices SET used_at = NOW() WHERE id = ?', [k.device_id]);
-    return { user: k.user_id, device: k.device_id, package: k.package_name, hash };
+    return { user: k.user_id, device: k.device_id, package: k.package_name, platform: k.platform, hash };
   }
+
+  /** Everything under /v1/ai. Gives nothing back when the answer goes out by itself, now or later. */
+  async function askAi(me, req, res, path) {
+    const at = `${req.method} ${path}`, [, id, what] = /^questions\/([0-9a-f]{32})(?:\/(take|answer))?$/.exec(path) ?? [];
+    if (at === 'GET ') return ai.state(me);
+    if (at === 'POST work') { ai.answerer(me); const b = await read(req); return ai.work(await keyFrom(req), b, res); } // looked up again: signed out while it was sending, it must not stay
+    if (at === 'POST apps') { ai.answerer(me); return ai.setApps(me, await read(req)); }
+    if (at === 'POST allow') return ai.wants(me);
+    if (at === 'POST questions') { ai.asker(me); return ai.ask(me, await readBox(req, ai.most.question), res); }
+    if (id && !what && req.method === 'GET') return ai.get(me, id, res);
+    if (id && !what && req.method === 'DELETE') return ai.cancel(me, id);
+    if (what === 'take' && req.method === 'POST') return ai.take(me, id);
+    if (what === 'answer' && req.method === 'POST') { ai.answerer(me); return ai.answer(me, id, await readBox(req, ai.most.answer)); }
+    throw new Refused(404, 'Not found');
+  }
+  /** Where it went wrong, without the message: that could have a piece of what somebody asked. */
+  const bare = e => { const b = new Error('In the questions for the AI'); b.stack = `${b.message}: ${e?.name} ${e?.code ?? ''}\n${String(e?.stack).split('\n').filter(l => /^\s+at /.test(l)).join('\n')}`; return b; };
 
   const server = createServer(async (req, res) => {
     res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
     const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
-      const url = new URL(req.url, 'http://x'), [v, a, b, more] = url.pathname.split('/').filter(Boolean), is = (m, path) => req.method === m && url.pathname === path;
+      const url = new URL(req.url, 'http://x'), [v, a, b, c, d, more] = url.pathname.split('/').filter(Boolean), is = (m, path) => req.method === m && url.pathname === path;
       if (is('GET', '/healthz')) { await db.q('SELECT 1'); return json(200, { ok: true }); }
       const ip = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim() || req.socket.remoteAddress; allow(`ip ${ip}`, 600, 60);
       if (is('POST', '/v1/nonce')) { allow(`nonce ${ip}`, 30, 600); need(nonces.size < 10000, 'Busy. Try again in a moment.', 503); const n = randomBytes(24).toString('base64url'); nonces.set(n, Date.now() + 600000); return json(200, { nonce: n }); }
       if (is('POST', '/v1/sign-in')) { allow(`sign-in ${ip}`, 20, 600); return json(200, await signIn(await read(req))); }
-      need(v === 'v1' && !more, 'Not found', 404);
+      need(v === 'v1' && !more && (!c || (a === 'ai' && b === 'questions')), 'Not found', 404);
       const me = await keyFrom(req), store = () => need(me.package === STORE, 'Only My Apps can do that', 403, 'store-only');
       if (is('GET', '/v1/account')) return json(200, await account(me));
-      if (is('GET', '/v1/listen')) return listen(me, req, res);
+      if (is('GET', '/v1/listen')) return listen(me, url.searchParams, res);
       if (is('GET', '/v1/sync')) return json(200, await pull(me, url.searchParams, res));
       if (is('POST', '/v1/sync')) return json(200, await push(me, await readBig(req, res)));
       if (is('POST', '/v1/sign-out')) return json(200, await signOut(me));
@@ -245,9 +269,10 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       if (req.method === 'DELETE' && a === 'apps' && b) { store(); return json(200, await removeApp(me, b)); }
       if (req.method === 'DELETE' && a === 'devices' && b) { store(); return json(200, await removeDevice(me, b)); }
       if (is('POST', '/v1/delete-account')) { store(); allow(`sign-in ${ip}`, 20, 600); return json(200, await removeAccount(me, await read(req))); }
+      if (a === 'ai') { const said = await askAi(me, req, res, [b, c, d].filter(Boolean).join('/')); return said && json(200, said); }
       throw new Refused(404, 'Not found');
     } catch (e) {
-      if (!(e instanceof Refused)) log(e);
+      if (!(e instanceof Refused)) log(/^\/v1\/ai\b/.test(req.url) ? bare(e) : e);
       if (res.headersSent) return res.destroy();
       // The rest of what was being sent is let through and thrown away; hanging up on it could lose this answer on its way.
       if (!req.complete && !(Number(req.headers['content-length']) <= L.body)) res.setHeader('connection', 'close');
@@ -256,6 +281,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   });
   server.requestTimeout = 5 * 60000; // 4 MB from a slow phone
   server.on('close', () => clearInterval(sweep));
-  server.hangUp = () => { for (const l of listeners) l.res.end(); };
+  server.ai = ai; // for tests
+  server.hangUp = () => { ai.stop(); for (const l of listeners) l.res.end(); };
   return server;
 }

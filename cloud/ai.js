@@ -1,0 +1,162 @@
+import { need } from './refused.js';
+
+const KB = 1024, SECOND = 1000, box64 = n => Math.ceil(n / 3) * 4; // how long n bytes are in base64
+/**
+ * docs/ai.md, "Limits". question, answer: bytes of JSON inside a box. room: letters of all boxes held at once; a letter of base64 takes one byte.
+ * With everything full that is 8 MB, next to the 20 MB of text that sync may work on.
+ */
+export const AI = { question: 64 * KB, answer: 256 * KB, life: 120 * SECOND, take: 8 * SECOND, silent: 30 * SECOND, keep: 60 * SECOND, remember: 300 * SECOND, wait: 25 * SECOND, quiet: 660 * SECOND, beat: 25 * SECOND, open: 4, all: 200, room: 8 * KB * KB, app: 20, person: 40, remembered: 20000 };
+const ID = /^[0-9a-f]{32}$/, NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/, BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const RANK = ['ready', 'limit', 'needs-allow', 'not-declared'], FAILED = ['off', 'needs-allow', 'not-declared', 'limit', 'failed', 'unreadable', 'answer-too-big'];
+const NO = { off: [409, 'No PC is ready'], 'needs-allow': [403, 'The person has not allowed this app on the PC'], 'not-declared': [403, 'This app does not declare that it uses AI'], limit: [429, 'This app has asked enough for today'] };
+
+/**
+ * Passes locked questions from a phone to one PC of the same person, and the answer back. All of it is in memory only, and gone after a restart.
+ * Nothing in here may write a box to the log or put it in an error. `tell` says a new state to the listeners that asked for it.
+ */
+export function createAi({ store, allow, tell, limits = {} }) {
+  const L = { ...AI, ...limits }, most = { question: box64(1 + 384 + 16 + L.question + 16 + 32), answer: box64(1 + 16 + L.answer + 16 + 32) };
+  /** One for each PC that is ready: { user, device, package, key, apps, res, at }. In the order they came. */
+  const lines = new Map();
+  /** By id: { id, user, device, package (who asked), pc, box, state: sent, taken, answered or over, code, waiting }. One that is over keeps only its name for a while, so nothing is asked or given twice. */
+  const questions = new Map(); let held = 0;
+  const later = (ms, f) => { const t = setTimeout(f, ms); t.unref(); return t; };
+  const told = { limits: { question: L.question, answer: L.answer, seconds: Math.floor(L.life / SECOND) } };
+
+  // ---- who may ask, and who may answer
+  const asker = me => { need(me.package !== store, 'My Apps itself does not ask', 403, 'not-an-app'); need(me.platform === 'android', 'On a PC an app asks My Apps there', 403, 'use-my-apps'); };
+  const answerer = me => { need(me.package === store, 'Only My Apps can do that', 403, 'store-only'); need(me.platform === 'windows', 'Only a PC answers', 403, 'not-a-pc'); };
+  const mine = (me, id) => { const q = questions.get(id); need(q && q.user === me.user && q.device === me.device && q.package === me.package, 'No such question', 404, 'gone'); return q; };
+  const given = (me, id) => { const q = questions.get(id); need(q && q.user === me.user && q.pc === me.device, 'No such question', 404, 'gone'); return q; };
+  const isOpen = q => q.state === 'sent' || q.state === 'taken';
+
+  // ---- lines
+  const say = (l, event, data) => { if (!l.res.destroyed) l.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  const of = (l, pkg) => l.apps.get(pkg) ?? 'not-declared';
+  function stateOf(user, pkg) {
+    const all = [...lines.values()].filter(l => l.user === user), state = RANK.find(s => all.some(l => of(l, pkg) === s)) ?? 'off';
+    return { state, pcs: all.filter(l => of(l, pkg) === state).map(l => ({ id: l.device, key: l.key })) };
+  }
+  const news = user => tell(user, pkg => stateOf(user, pkg).state);
+  function drop(l, event) {
+    if (lines.get(l.device) !== l) return;
+    lines.delete(l.device); clearInterval(l.beat); l.res.end(event && `event: ${event}\ndata: {}\n\n`); news(l.user);
+  }
+  function appsFrom(v) {
+    need(v && typeof v === 'object' && !Array.isArray(v), 'apps is missing'); const list = Object.entries(v); need(list.length <= 100, 'Too many apps');
+    for (const [p, s] of list) need(p.length <= 190 && NAME.test(p) && RANK.includes(s), 'An app or its state is wrong');
+    return new Map(list);
+  }
+
+  /** The PC is ready for as long as this answer stays open. */
+  function work(me, b, res) {
+    answerer(me); need(b.v === 1, 'Unknown version'); const raw = typeof b.key === 'string' && b.key.length === 512 && BASE64.test(b.key) ? Buffer.from(b.key, 'base64') : null;
+    need(raw?.length === 384 && raw[0] > 127 && raw[383] % 2, 'The key is wrong'); const apps = appsFrom(b.apps); if (res.destroyed) return;
+    const old = lines.get(me.device); if (old) { lines.delete(me.device); clearInterval(old.beat); old.res.end('event: replaced\ndata: {}\n\n'); }
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    const l = { user: me.user, device: me.device, package: me.package, key: b.key, apps, res, at: Date.now() }; lines.set(me.device, l);
+    l.beat = setInterval(() => { if (Date.now() - l.at > L.quiet) drop(l); else res.write(': still here\n\n'); }, L.beat); l.beat.unref();
+    res.on('close', () => drop(l)); res.on('error', () => {});
+    say(l, 'ready', {}); for (const q of questions.values()) if (q.pc === l.device && q.state === 'sent') hand(q, l); // what it did not take before its line broke
+    news(me.user);
+  }
+  function setApps(me, b) {
+    answerer(me); const apps = appsFrom(b.apps), l = lines.get(me.device); need(l, 'This PC is not ready', 409, 'off');
+    l.apps = apps; l.at = Date.now(); news(me.user); return {};
+  }
+
+  // ---- questions
+  function hand(q, l) {
+    clearTimeout(q.quiet); q.quiet = later(L.take, () => { fail(q, 'off'); drop(l); }); // it sleeps or is gone, and nobody told us
+    say(l, 'question', { id: q.id, app: q.package, left: q.until - Date.now(), box: q.box });
+  }
+  const letGo = q => { held -= q.box?.length ?? 0; q.box = null; };
+  function over(q, code) {
+    letGo(q); clearTimeout(q.quiet); clearTimeout(q.end); q.state = 'over'; q.code = code;
+    clearTimeout(q.forget); q.forget = later(L.remember, () => questions.delete(q.id)); const w = q.waiting; if (w) { q.waiting = null; w.now(); }
+  }
+  /** Ends it without an answer. */
+  function fail(q, code, tellPc) {
+    if (q.state === 'over') return;
+    const l = isOpen(q) && tellPc && lines.get(q.pc); over(q, code); if (l) say(l, 'cancelled', { id: q.id });
+  }
+
+  function ask(me, b, res) {
+    asker(me); need(typeof b.id === 'string' && ID.test(b.id), 'id must be 32 hex digits');
+    const old = questions.get(b.id); if (old) { need(old.user === me.user && old.device === me.device && old.package === me.package, 'This id is used', 409, 'id-used'); return hold(old, res); }
+    need(typeof b.box === 'string' && b.box.length % 4 === 0 && BASE64.test(b.box), 'box is missing'); need(b.box.length <= most.question, 'The question is too big', 413, 'question-too-big');
+    allow(`ai ${me.user}|${me.package}`, L.app, 60); allow(`ai ${me.user}`, L.person, 60);
+    const l = typeof b.to === 'string' ? lines.get(b.to) : null, state = l?.user === me.user ? of(l, me.package) : 'off'; if (state !== 'ready') need(false, NO[state][1], NO[state][0], state);
+    let all = 0, own = 0; for (const q of questions.values()) if (isOpen(q)) { all++; if (q.user === me.user) own++; }
+    need(own < L.open, 'Too many questions at once', 429, 'too-many'); need(all < L.all && held + b.box.length <= L.room && questions.size < L.remembered, 'Busy. Try again in a moment.', 503, 'busy');
+    const q = { id: b.id, user: me.user, device: me.device, package: me.package, pc: l.device, box: b.box, state: 'sent', until: Date.now() + L.life };
+    questions.set(q.id, q); held += q.box.length; q.end = later(L.life, () => fail(q, 'expired', true)); hand(q, l); hold(q, res);
+  }
+
+  /** Answers when there is something to say, or that the PC still works on it. Only the newest one waits. */
+  function hold(q, res) {
+    const send = (body, status = 200) => { if (res.destroyed) return; res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+    const w = { res, now() {
+      clearTimeout(w.timer); if (res.destroyed) return;
+      if (q.state === 'over') return q.code === 'given' ? send({ error: 'The answer was given already', code: 'given' }, 410) : send({ state: 'failed', code: q.code });
+      // Given once: it is over when all of it has left. When the phone went away before that, the next one gets it.
+      q.giving = true; res.on('finish', () => { q.giving = false; if (q.state === 'answered') over(q, 'given'); });
+      res.on('close', () => { if (!q.giving) return; q.giving = false; const next = q.waiting; if (next && q.state === 'answered') { q.waiting = null; next.now(); } });
+      send({ state: 'answered', box: q.box });
+    }, still() { clearTimeout(w.timer); send({ state: 'working' }); } };
+    if (res.destroyed) return;
+    if (q.state === 'over' || (q.state === 'answered' && !q.giving)) return w.now();
+    q.waiting?.still(); q.waiting = w; const leave = () => { if (q.waiting === w) q.waiting = null; };
+    w.timer = later(L.wait, () => { leave(); w.still(); }); res.on('close', () => { clearTimeout(w.timer); leave(); });
+  }
+
+  function cancel(me, id) {
+    asker(me); need(ID.test(id), 'id must be 32 hex digits'); const q = questions.get(id);
+    if (!q) { // it can overtake its question
+      allow(`ai-cancel ${me.user}`, L.person, 60);
+      if (questions.size < L.remembered) { const gone = { id, user: me.user, device: me.device, package: me.package, pc: null, box: null }; questions.set(id, gone); over(gone, 'cancelled'); }
+    } else if (q.user === me.user && q.device === me.device && q.package === me.package) fail(q, 'cancelled', true);
+    return {};
+  }
+
+  // ---- what the PC says about one
+  const end = q => need(q.state !== 'over', 'That question is over', 410, q.code);
+  const heard = me => { const l = lines.get(me.device); if (l) l.at = Date.now(); };
+  function take(me, id) {
+    answerer(me); heard(me); const q = given(me, id); end(q); need(isOpen(q), 'It was answered already', 409, 'answered');
+    if (q.state === 'sent') { q.state = 'taken'; letGo(q); } // the PC has it now
+    clearTimeout(q.quiet); q.quiet = later(L.silent, () => { const l = lines.get(q.pc); fail(q, 'off'); if (l) drop(l); }); return { left: Math.max(0, q.until - Date.now()) };
+  }
+  function answer(me, id, b) {
+    answerer(me); heard(me); const q = given(me, id); end(q); need(isOpen(q), 'It was answered already', 409, 'answered');
+    if (b.failed !== undefined) { need(FAILED.includes(b.failed), 'failed is unknown'); fail(q, b.failed); return {}; }
+    need(typeof b.box === 'string' && b.box.length % 4 === 0 && BASE64.test(b.box), 'box is missing'); need(b.box.length <= most.answer, 'The answer is too big', 413, 'answer-too-big');
+    need(held - (q.box?.length ?? 0) + b.box.length <= L.room, 'Busy. Try again in a moment.', 503, 'busy');
+    letGo(q); q.box = b.box; held += q.box.length; q.state = 'answered'; clearTimeout(q.quiet); clearTimeout(q.end); q.end = later(L.keep, () => fail(q, 'expired'));
+    const w = q.waiting; if (w) { q.waiting = null; w.now(); } return {};
+  }
+
+  return {
+    /** The most a body may have, in bytes: the box, and room for the slashes that Android writes as two letters. */
+    most: { question: most.question + most.question / 16 + 4 * KB, answer: most.answer + most.answer / 16 + 4 * KB },
+    work, setApps, ask, cancel, take, answer, answerer, asker,
+    stateOf: (user, pkg) => stateOf(user, pkg).state,
+    state(me) { if (me.package === store) return { pcs: [...lines.values()].filter(l => l.user === me.user).map(l => ({ id: l.device, key: l.key })) }; asker(me); return { ...stateOf(me.user, me.package), ...told }; },
+    get(me, id, res) { asker(me); hold(mine(me, id), res); },
+    /** The person pressed Allow on the phone: the PC asks there. */
+    wants(me) {
+      asker(me); allow(`ai-allow ${me.user}|${me.package}`, 3, 600);
+      for (const l of lines.values()) if (l.user === me.user && of(l, me.package) === 'needs-allow') say(l, 'wants', { app: me.package });
+      return { state: stateOf(me.user, me.package).state };
+    },
+    /** Somebody was signed out: `wanted` says for a { user, device, package } if it is one of them. */
+    hangUp(wanted) {
+      for (const q of questions.values()) if (wanted(q)) fail(q, 'cancelled', true); else if (wanted({ user: q.user, device: q.pc, package: store })) fail(q, 'off');
+      for (const l of [...lines.values()]) if (wanted(l)) drop(l, 'signed-out');
+    },
+    /** The server stops: who waits asks again, and hears that nothing is known. */
+    stop() { for (const q of questions.values()) { q.waiting?.still(); q.waiting = null; } for (const l of [...lines.values()]) drop(l); },
+    /** For tests. */
+    get held() { return { letters: held, questions: questions.size, lines: lines.size }; },
+  };
+}
