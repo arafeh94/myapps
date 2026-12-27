@@ -49,6 +49,14 @@ class Main : Activity(), CloudListener {
             "prepare" -> { next = i; say("prepared") } // and then the button
             "cancel" -> { open[i.getStringExtra("tag")]?.cancel(); say("cancelled") }
             "overlay" -> overlay(i.getIntExtra("on", 1) == 1)
+            "closing" -> thread { // the SDK ends a line by closing a pipe that another thread reads: does that always wake it?
+                val slow = (1..2000).count { n ->
+                    val (read, write) = ParcelFileDescriptor.createReliablePipe(); val from = java.io.FileInputStream(read.fileDescriptor); val t = thread { try { from.read(ByteArray(100)) } catch (_: java.io.IOException) { } }
+                    Thread.sleep(n % 4L); read.close(); t.join(1000); val still = t.isAlive; write.close(); still
+                }
+                say("closed") { put("slow", slow) }
+            }
+            "threads" -> Thread.getAllStackTraces().filter { it.key.name.startsWith("My Apps") }.forEach { (t, s) -> Log.i("JOINT-threads", "${t.name}: ${s.joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }}") }
             "stall" -> { stall("nothing", false); stall("drops", true) }
             "field" -> field(i)
             "allow" -> cloud.allowAi { say("allowed") { put("state", it.state.name) } }

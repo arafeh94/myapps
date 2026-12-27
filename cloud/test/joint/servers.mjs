@@ -14,7 +14,7 @@ function pass(to, what) {
     const r = request({ host: '127.0.0.1', port: to(q), path: q.url, method: q.method, headers: q.headers, agent: false }, b => {
       n.status = b.statusCode; a.writeHead(b.statusCode, b.headers); a.flushHeaders(); b.on('data', d => { n.down += d.length; if (q.url === '/v1/ai/work') for (const m of d.toString().matchAll(/^event: (question|cancelled|wants)$/gm)) notes.push({ what: `to the PC: ${m[1]}`, from: clock() }); }); b.on('end', () => { n.to = clock(); }); b.on('error', () => a.destroy()); b.on('close', () => { if (!b.complete) a.destroy(); }); b.pipe(a);
     });
-    r.on('error', () => a.destroy()); a.on('close', () => r.destroy()); const late = q.url.endsWith('/answer') ? hold : 0; if (late) { q.pause(); setTimeout(() => q.pipe(r), late); } else q.pipe(r);
+    r.on('error', () => a.destroy()); a.on('close', () => { n.gone = clock(); r.destroy(); }); const late = q.url.endsWith('/answer') ? hold : 0; if (late) { q.pause(); setTimeout(() => q.pipe(r), late); } else q.pipe(r);
   });
 }
 const front = pass(q => q.url.startsWith('/v1/') ? now.address().port : new URL(shop.server).port, 'server'); let relayAt = 0; const relay = pass(() => relayAt, 'relay');
