@@ -38,7 +38,8 @@ import java.net.URL
 import java.time.Instant
 
 data class Device(val id: String, val platform: String, val name: String, val os: String, val seen: Instant, val thisOne: Boolean)
-data class AccountApp(val id: String, val used: Long)
+/** [limit] is what this app may save in the account, or 0 when the server is from before that. */
+data class AccountApp(val id: String, val used: Long, val limit: Long = 0)
 data class Account(val devices: List<Device>, val apps: List<AccountApp>)
 /** Who is signed in on this phone. [account] is null until the server told more. */
 data class AccountState(val signedIn: Boolean = false, val name: String = "", val email: String = "", val account: Account? = null, val offline: Boolean = false, val busy: Boolean = false, val problem: String? = null)
@@ -50,7 +51,7 @@ fun parseAccount(j: JSONObject): Account {
     val d = j.getJSONArray("devices"); val a = j.getJSONArray("apps")
     return Account(
         List(d.length()) { i -> d.getJSONObject(i).run { Device(getString("id"), getString("platform"), getString("name"), getString("os"), Instant.parse(getString("seen")), getBoolean("thisOne")) } }.sortedByDescending { it.thisOne },
-        List(a.length()) { i -> a.getJSONObject(i).run { AccountApp(getString("package"), getLong("used")) } },
+        List(a.length()) { i -> a.getJSONObject(i).run { AccountApp(getString("package"), getLong("used"), optLong("limit")) } },
     )
 }
 

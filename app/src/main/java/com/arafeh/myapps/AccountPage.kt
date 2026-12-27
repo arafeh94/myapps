@@ -48,7 +48,8 @@ private class Sure(val title: String, val text: String, val button: String, val 
 
 fun usedText(seen: Instant, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): String =
     when (val days = java.time.temporal.ChronoUnit.DAYS.between(seen.atZone(zone).toLocalDate(), today)) { in Long.MIN_VALUE..0 -> "Used today"; 1L -> "Used yesterday"; else -> "Used $days days ago" }
-fun savedText(bytes: Long) = when { bytes < 1000 -> "Nothing saved yet"; bytes < 100_000 -> "Encrypted, ${bytes / 1000} KB"; else -> "Encrypted, ${sizeText(bytes)}" }
+fun savedText(bytes: Long, limit: Long = 0) = if (bytes < 1000) "Nothing saved yet" else
+    "Encrypted, ${if (bytes < 100_000) "${bytes / 1000} KB" else sizeText(bytes)}${if (limit > 0) " of ${limit / 1048576} MB" else ""}"
 
 @Composable fun AccountPage(accounts: Accounts, s: AccountState, apps: List<StoreApp>, back: () -> Unit) {
     val p = LocalPalette.current; val from = LocalContext.current as Activity
@@ -71,7 +72,7 @@ fun savedText(bytes: Long) = when { bytes < 1000 -> "Nothing saved yet"; bytes <
                 Words("Apps", 18, bold = true, modifier = Modifier.padding(horizontal = 24.dp))
                 Card { a.apps.forEach { x ->
                     val app = apps.find { it.id == x.id }; val name = app?.name ?: x.id
-                    Line(Icons.Apps, name, savedText(x.used), app) {
+                    Line(Icons.Apps, name, savedText(x.used, x.limit), app) {
                         act("Remove") { sure = Sure("Remove $name?", "What $name saved in your account is deleted, and it is signed out on all your devices. What is on the devices stays.", "Remove", true) { accounts.removeApp(x.id) } }
                     }
                 } }
