@@ -3,7 +3,7 @@ import { need } from './refused.js';
 const KB = 1024, SECOND = 1000, box64 = n => Math.ceil(n / 3) * 4; // how long n bytes are in base64
 /**
  * docs/ai.md, "Limits". question, answer: bytes of JSON inside a box. room: letters of all boxes held at once; a letter of base64 takes one byte.
- * share: how much of it one person may have. With everything full that is 8 MB, next to the 14 MB of text that sync may work on.
+ * share: how much of it one person may have. With everything full that is 8 MB, next to the 12.5 MB of text that sync may work on.
  */
 export const AI = { question: 64 * KB, answer: 256 * KB, life: 120 * SECOND, take: 8 * SECOND, silent: 30 * SECOND, keep: 60 * SECOND, remember: 300 * SECOND, wait: 25 * SECOND, quiet: 660 * SECOND, beat: 25 * SECOND, stall: 30 * SECOND, queue: 10 * SECOND, open: 4, all: 200, room: 8 * KB * KB, share: KB * KB, app: 20, person: 40, remembered: 20000 };
 const ID = /^[0-9a-f]{32}$/, NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/, BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;

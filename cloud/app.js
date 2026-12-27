@@ -8,10 +8,11 @@ export const STORE = 'com.arafeh.myapps';
 const MB = 1024 * 1024;
 // app: what one app may save for one person. body: one item as JSON, where a letter can take six (\u0001), so every item that is not too big
 // fits. busy: how much text may be worked on at once; each MB of it takes about 12 MB of the pod's 512 (test/load.js measures it).
-// boxes: how much of busy the questions and answers of the AI may have (test/load-ai.js measures both together).
-// one, oneBoxes: how much of both one person may have; the rest of theirs waits outside, in nobody's way. Whoever is slower than wait keeps others out,
-// so when somebody has waited for a third of it, what has been coming or leaving for `slow` with less than `speed` a second gives way, and a big box has to be here within `send` in any case.
-export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 14 * MB, boxes: 4 * MB, wait: 15000, one: 9 * MB, oneBoxes: 0.75 * MB, slow: 5000, speed: MB, send: 12000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
+// way: how much may be coming in or leaving at once. That takes only its own size, however long a slow phone needs, and nothing of busy.
+// boxes: the same for questions and answers of the AI (test/load-ai.js measures all together). A big one has to be here within `send`.
+// one, oneBoxes: how much of way and boxes one person may have; the rest of theirs waits outside, in nobody's way.
+// slow, fair, crawl: who gives way when the way is full and somebody is stuck. See giveWay.
+export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 12.5 * MB, way: 40 * MB, boxes: 4 * MB, wait: 15000, work: 12000, one: 9 * MB, oneBoxes: 0.75 * MB, slow: 10000, fair: 5 * MB, crawl: 16 * 1024, send: 12000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
 const ITEM = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 /** Lets big questions in one after the other when together they would take too much memory. Small ones never wait. `after` hears the size of what left. */
@@ -19,18 +20,18 @@ export function openGate(room, wait, after = () => {}) {
   let used = 0; const line = [];
   const next = () => { while (line.length && used + line[0].size <= room) { const w = line.shift(); clearTimeout(w.timer); used += w.size; w.enter(); } };
   /** Call what it gives back once, when the work is done. */
-  async function enter(size) {
+  async function enter(size, who, most = wait) {
     if (size <= 64 * 1024) return () => {};
     size = Math.min(size, room);
     if (!line.length && used + size <= room) used += size;
     else await new Promise((enter, no) => {
-      const w = { size, enter, at: Date.now() }; line.push(w);
-      w.timer = setTimeout(() => { line.splice(line.indexOf(w), 1); no(new Refused(503, 'Busy. Try again in a moment.', 'busy')); next(); }, wait);
+      const w = { size, enter, who, at: Date.now() }; line.push(w);
+      w.timer = setTimeout(() => { line.splice(line.indexOf(w), 1); no(new Refused(503, 'Busy. Try again in a moment.', 'busy')); next(); }, Math.min(wait, most));
     });
     let left = false; return () => { if (!left) { left = true; used -= size; after(size); next(); } };
   }
-  /** Somebody has waited so long that it isn't only busy: a third of what they wait at most. */
-  enter.stuck = () => line.length > 0 && Date.now() - line[0].at > wait / 3; enter.empty = () => !used && !line.length; return enter;
+  /** Those who have waited so long that it isn't only busy: a third of what they wait at most. */
+  enter.stuck = () => line.filter(w => Date.now() - w.at > wait / 3); enter.empty = () => !used && !line.length; return enter;
 }
 
 /** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes } for one with its own limit. */
@@ -38,12 +39,13 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   // What went through leaves many times its size behind, and Node is in no hurry to clean up what lies outside its own heap: with a lot at once that alone was
   // over 100 MB. With --expose-gc (deploy/cloud.yaml) it is told to, each time that as much went through as there is room for.
   let gone = 0; const clean = size => { gone += size; if (gone >= L.busy && globalThis.gc) { gone = 0; setImmediate(() => globalThis.gc()); } };
-  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait, clean), enterBox = openGate(L.boxes, L.wait);
-  /** Through a person's own gate first, and then through the ones for everybody. */
+  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.work, clean), enterWay = openGate(L.way, L.wait), enterBox = openGate(L.boxes, L.wait, clean);
+  /** Through a person's own gate first, and then through the one for everybody; both together within `wait`, before an app gives up. */
   const gates = new Map();
-  async function through(size, name, room, ...others) {
+  async function through(size, who, kind, room, gate) {
+    const name = `${kind} ${who}`, until = Date.now() + L.wait;
     if (!gates.has(name)) gates.set(name, openGate(room, L.wait)); const left = [], leave = () => { while (left.length) left.pop()(); };
-    try { for (const g of [gates.get(name), ...others]) left.push(await g(size)); return leave; } catch (e) { leave(); throw e; }
+    try { for (const g of [gates.get(name), gate]) left.push(await g(size, who, until - Date.now())); return leave; } catch (e) { leave(); throw e; }
   }
   const told = { limits: { item: L.item } }; // in every answer about sync, so an app never has to know the number
 
@@ -216,7 +218,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     const sizes = await db.q('SELECT seq, size FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? ORDER BY seq LIMIT ?', [me.user, me.package, after, L.batch + 1]);
     let n = 0, total = 0; while (n < Math.min(sizes.length, L.batch) && (n === 0 || total + sizes[n].size <= L.page)) total += sizes[n++].size;
     if (!n) return { epoch: s.epoch, last: after, changes: [], more: false, ...told };
-    until(res, await through(total, `sync ${me.user}`, L.one, enter));
+    until(me, total, res, await through(total, me.user, 'sync', L.one, enterWay)); worksOn(res, await enter(total));
     const to = Number(sizes[n - 1].seq), key = vault.unlock(me.user, s.data_key);
     // Sorted here: the database can refuse to sort rows with 4 MB in them.
     const rows = (await db.q('SELECT item_id, seq, changed_at, device_id, data FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? AND seq <= ?', [me.user, me.package, after, to])).sort((a, b) => Number(a.seq) - Number(b.seq));
@@ -233,34 +235,48 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   }
 
   // ---- the door
-  const inTheWay = (ms, n) => ms > L.slow && n / ms * 1000 < L.speed && enter.stuck();
+  /** What is coming in or leaving right now: { who, size, since, moved, stop }. */
+  const moving = new Set();
+  /**
+   * When the way is full and somebody is stuck, one that took longer than `slow` stops and has to come again: of the person who has the most of it, if that is
+   * more than `fair` and more than who waits would have. So a phone with a slow line and one big item (they come one at a time) stays, unless it hardly moves.
+   */
+  const giveWay = setInterval(() => {
+    const stuck = enterWay.stuck(); if (!stuck.length) return; const has = new Map(), now = Date.now(); for (const m of moving) has.set(m.who, (has.get(m.who) ?? 0) + m.size);
+    const enough = Math.max(L.fair, Math.min(...stuck.map(w => (has.get(w.who) ?? 0) + w.size))), speed = m => m.moved() / (now - m.since) * 1000;
+    const go = [...moving].filter(m => now - m.since > L.slow && (has.get(m.who) > enough || speed(m) < L.crawl)).sort((a, b) => has.get(b.who) - has.get(a.who) || speed(a) - speed(b))[0];
+    if (go) { moving.delete(go); go.stop(); }
+  }, 500); giveWay.unref();
   /** Its place is free again when the answer has left. An app that stops reading loses it after a minute. */
-  function until(res, leave) {
-    if (res.destroyed) return leave(); let since = 0, was = 0; const left = () => (res.socket?.bytesWritten ?? 0) - res.writableLength;
-    const t = setInterval(() => { if (!res.writableEnded) return; if (!since) { since = Date.now(); was = left(); } if (inTheWay(Date.now() - since, left() - was)) res.destroy(); }, 500); t.unref();
-    res.on('close', () => { clearInterval(t); leave(); }); res.setTimeout(60000, () => res.destroy());
+  function until(me, size, res, leave) {
+    if (res.destroyed) return leave(); let m;
+    res.leaves = () => { if (size <= L.small || res.destroyed) return; const left = () => (res.socket?.bytesWritten ?? 0) - res.writableLength, was = left(); moving.add(m = { who: me.user, size, since: Date.now(), moved: () => left() - was, stop: () => res.destroy() }); };
+    res.on('close', () => { moving.delete(m); leave(); }); res.setTimeout(60000, () => res.destroy());
   }
-  /** All that is sent, at most `max`. `late` says if so many bytes in so many milliseconds are too slow; the rest is then thrown away as it comes. */
+  /** Its place among what is worked on is free as soon as the answer is on its way, however slowly that leaves. */
+  function worksOn(res, leave) { if (res.destroyed) return leave(); res.worked = leave; res.on('close', leave); }
+  /** All that is sent, at most `max`. `late` says after so many milliseconds and bytes if it has to stop; the rest is then thrown away as it comes. */
   const all = (req, max, late) => new Promise((ok, no) => {
     const from = Date.now(); let parts = [], n = 0; const done = (f, v) => { clearInterval(t); req.off('data', more); parts = null; req.resume(); f(v); };
     const more = p => { n += p.length; if (n > max) done(no, new Refused(413, 'Too much at once', 'too-much')); else parts.push(p); };
     const t = setInterval(() => { if (late?.(Date.now() - from, n)) done(no, new Refused(503, 'It came in too slowly', 'busy')); }, 250); t.unref();
     req.on('data', more); req.on('end', () => { if (parts) done(ok, Buffer.concat(parts)); }); req.on('error', e => { if (parts) done(no, e); }); req.on('close', () => { if (parts) done(no, new Refused(400, 'It was cut off')); });
   });
-  async function read(req, max = L.small, late) {
+  async function read(req, max = L.small, late, here = () => {}) {
     need(/^application\/json\b/.test(req.headers['content-type'] ?? ''), 'Send JSON', 415);
     need(!(Number(req.headers['content-length']) > max), 'Too much at once', 413, 'too-much');
-    const sent = await all(req, max, late); let b; try { b = JSON.parse(sent); } catch { throw new Refused(400, 'That is not JSON'); }
+    const sent = await all(req, max, late); await here(); let b; try { b = JSON.parse(sent); } catch { throw new Refused(400, 'That is not JSON'); }
     need(b && typeof b === 'object' && !Array.isArray(b), 'Send a JSON object'); return b;
   }
   /** Asks for a place before the first byte is taken in, so what waits stays with whoever sends it. */
   async function readBig(me, req, res) {
-    const size = Math.min(L.body, Number(req.headers['content-length'] ?? L.body)); until(res, await through(size, `sync ${me.user}`, L.one, enter));
-    return read(req, L.body, (ms, n) => size > L.small && inTheWay(ms, n));
+    const size = Math.min(L.body, Number(req.headers['content-length'] ?? L.body)); until(me, size, res, await through(size, me.user, 'sync', L.one, enterWay));
+    let n = 0, stop = false; const m = { who: me.user, size, since: Date.now(), moved: () => n, stop: () => { stop = true; } }; if (size > L.small) moving.add(m);
+    return await read(req, L.body, (ms, now) => { n = now; return stop; }, async () => { moving.delete(m); worksOn(res, await enter(size)); }).finally(() => moving.delete(m));
   }
   /** Boxes for the AI: a place while they come in, and not while their answer is waited for. */
   async function readBox(me, req, max) {
-    const size = Math.min(max, Number(req.headers['content-length'] ?? max)); await ai.room(me, size, true); const leave = await through(size, `ai ${me.user}`, L.oneBoxes, enterBox, enter);
+    const size = Math.min(max, Number(req.headers['content-length'] ?? max)); await ai.room(me, size, true); const leave = await through(size, me.user, 'ai', L.oneBoxes, enterBox);
     try { await ai.room(me, size); return await read(req, max, ms => ms > (size > L.small ? L.send : 60000)); } finally { leave(); }
   }
   async function keyFrom(req) {
@@ -291,7 +307,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
 
   const server = createServer(async (req, res) => {
     res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
-    const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+    const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); res.leaves?.(); res.worked?.(); };
     try {
       const url = new URL(req.url, 'http://x'), [v, a, b, c, d, more] = url.pathname.split('/').filter(Boolean), is = (m, path) => req.method === m && url.pathname === path;
       if (is('GET', '/healthz')) { await db.q('SELECT 1'); return json(200, { ok: true }); }
@@ -322,7 +338,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     }
   });
   server.requestTimeout = 5 * 60000; // 4 MB from a slow phone
-  server.on('close', () => clearInterval(sweep));
+  server.on('close', () => { clearInterval(sweep); clearInterval(giveWay); });
   server.ai = ai; // for tests
   server.hangUp = () => { ai.stop(); for (const l of listeners) l.res.end(); };
   return server;
