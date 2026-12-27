@@ -35,7 +35,7 @@ export function openGate(room, wait, after = () => {}) {
   enter.stuck = () => line.filter(w => Date.now() - w.at > wait / 3); enter.empty = () => !used && !line.length; return enter;
 }
 
-/** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes, filesMegabytes } for one with its own limits. `filesDir`: where Files keeps them; without it Files is off. */
+/** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes, filesMegabytes, fileMegabytes } for one with its own limits. `filesDir`: where Files keeps them; without it Files is off. */
 export function createApp({ db, vault, google, apps, filesDir, filesPeople, limits = {}, log = console.error }) {
   // What went through leaves many times its size behind, and Node is in no hurry to clean up what lies outside its own heap: with a lot at once that alone was
   // over 100 MB. With --expose-gc (deploy/cloud.yaml) it is told to, each time that as much went through as there is room for.
@@ -81,7 +81,7 @@ export function createApp({ db, vault, google, apps, filesDir, filesPeople, limi
   const ai = createAi({ store: STORE, allow, picked, log: e => log(bare(e)), limits: limits.ai, tell: (user, stateOf) => { for (const l of listeners) if (l.ai && l.user === user) sayAi(l, stateOf(l.package)); } });
 
   // ---- files with an end date: files.js. Their bytes take none of the room of sync and AI, and giveWay never stops them: they have places of their own there
-  const files = createFiles({ db, vault, dir: filesDir, people: filesPeople, spaces: new Map(apps.map(a => [a.package, (a.filesMegabytes ?? 0) * MB])), allow, log, limits: limits.files });
+  const files = createFiles({ db, vault, dir: filesDir, people: filesPeople, spaces: new Map(apps.map(a => [a.package, (a.filesMegabytes ?? 0) * MB])), biggest: new Map(apps.filter(a => a.fileMegabytes).map(a => [a.package, a.fileMegabytes * MB])), allow, log, limits: limits.files });
   /** Signs somebody out of an app or of everything, and takes the files with it. */
   const withFiles = async (user, pkg, work) => files.drop(await db.together(async q => { const left = await files.clear(q, user, pkg); await work(q); return left; }));
 

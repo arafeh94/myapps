@@ -71,6 +71,15 @@ test('open to everybody, one person gets a fair part, in all apps together', asy
   const [{ n }] = await s.db.q('SELECT SUM(f.size) n FROM files_items f JOIN files_items x ON x.user_id = f.user_id WHERE x.file_id = ?', [first]); assert.ok(Number(n) <= 4 * MB, String(n));
 });
 
+test('an app can have less for one file; what is there already stays', async () => {
+  const a = await app('vic'), there = await upload(a.key, randomBytes(3 * MB)), id = newId(), half = await make(a.key, 3 * MB, { id }), data = randomBytes(3 * MB); assert.equal((await put(id, half.ticket, 0, data.subarray(0, MB))).status, 200);
+  const base = await also({}, { apps: [STORE, { package: VID, filesMegabytes: 10, fileMegabytes: 2 }, { package: CREW, filesMegabytes: 10 }] }), l = await ask(a.key, 'GET', '', null, base); assert.deepEqual([l.biggest, l.limit, l.files.length], [2 * MB, 10 * MB, 2]);
+  const no = await make(a.key, 2 * MB + 1, {}, base); assert.deepEqual([no.status, no.code, no.ticket], [413, 'file-too-big', undefined]); assert.equal((await ask(a.key, 'GET', '', null, base)).files.length, 2); assert.equal((await make(a.key, 2 * MB, {}, base)).status, 200);
+  const crew = (await s.call('POST', '/v1/apps', { app: CREW }, a.store)).key; assert.equal((await ask(crew, 'GET', '', null, base)).biggest, 10 * MB); assert.equal((await make(crew, 3 * MB, {}, base)).status, 200); // another app, without the number
+  const on = await make(a.key, 3 * MB, { id }, base); assert.equal(on.file?.received, MB, JSON.stringify(on)); for (const at of [1, 2]) assert.equal((await put(id, on.ticket, at * MB, data.subarray(at * MB, (at + 1) * MB), base)).status, 200); // as the SDK goes on
+  assert.equal(sum((await get(id, await ticket(a.key, id, base), null, base)).body), sum(data)); assert.equal((await get(there.id, await ticket(a.key, there.id, base), null, base)).body.length, 3 * MB);
+});
+
 test('nobody else, no other app and no other ticket reaches a file', async () => {
   const a = await app('bob'), f = await upload(a.key, randomBytes(2 * PIECE)), g = await upload(a.key, randomBytes(PIECE)), other = await app('eve'), crew = await s.call('POST', '/v1/apps', { app: CREW }, a.store);
   for (const k of [other.key, crew.key]) {

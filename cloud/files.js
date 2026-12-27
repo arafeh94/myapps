@@ -16,11 +16,11 @@ const plain = address => address.trim().replace(/[A-Z]/g, c => c.toLowerCase());
 const OFF = [503, 'Files are off right now', 'files-off'];
 
 /**
- * A private store for files with an end date. `spaces`: how many bytes each app may keep for one person. `dir`: a folder of its own.
+ * A private store for files with an end date. `spaces`: how many bytes each app may keep for one person. `biggest`: the most for one file, for apps with less than FILES.biggest. `dir`: a folder of its own.
  * `people`: who may use it, as Google addresses with commas between them; `*` is everybody, nothing is nobody. From the settings of the server, never from here.
  * Rows in the database come first and go first: a file on the disk without a row is thrown away.
  */
-export function createFiles({ db, vault, dir, spaces, people, allow, log, limits = {} }) {
+export function createFiles({ db, vault, dir, spaces, biggest = new Map(), people, allow, log, limits = {} }) {
   const L = { ...FILES, ...limits }, onDisk = name => path.join(dir, name); let on = false, tables = false;
 
   // ---- on and off: accounts and sync go on without it
@@ -117,6 +117,8 @@ export function createFiles({ db, vault, dir, spaces, people, allow, log, limits
     const [r] = await q('SELECT COALESCE(SUM(size), 0) n FROM files_items WHERE user_id = ? AND package_name <> ? AND ends > ?', [me.user, me.package, Date.now()]); return Math.max(0, Math.min(n, Math.floor(L.total * L.fair) - Number(r.n)));
   }
 
+  const mostOf = me => Math.min(L.biggest, biggest.get(me.package) ?? Infinity);
+
   async function create(me, b) {
     need(typeof b.id === 'string' && ID.test(b.id), 'id must be 32 hex digits'); need(Number.isSafeInteger(b.size) && b.size > 0, 'size must be a number of bytes');
     need(typeof b.type === 'string' && TYPE.test(b.type), 'type must be like video/mp4'); need(Number.isInteger(b.days) && b.days >= 1 && b.days <= L.days, `days must be 1 to ${L.days}`);
@@ -127,7 +129,8 @@ export function createFiles({ db, vault, dir, spaces, people, allow, log, limits
       const take = async r => { await q('DELETE FROM files_items WHERE disk = ?', [r.disk]); out.push({ ...r, ended: r.ends <= now }); };
       let rows = (await q(`SELECT ${COLUMNS} FROM ${FROM} WHERE ${MINE} ORDER BY f.made, f.file_id`, [me.user, me.package])).map(read);
       for (const r of rows) if (r.ends <= now) await take(r); rows = rows.filter(r => r.ends > now);
-      const same = rows.find(r => r.id === b.id); if (same) { need(same.size === b.size && same.days === b.days && secretOf(same).type === b.type, 'This id is used', 409, 'id-used'); return { f: same, out }; }
+      const same = rows.find(r => r.id === b.id); if (same) { need(same.size === b.size && same.days === b.days && secretOf(same).type === b.type, 'This id is used', 409, 'id-used'); return { f: same, out }; } // also one that is bigger than new ones may be now
+      need(b.size <= mostOf(me), 'This file is too big', 413, 'file-too-big');
       const space = await spaceOf(me, q); let used = rows.reduce((n, r) => n + r.size, 0), many = rows.length; const old = rows.filter(r => r.done);
       while (used + b.size > space || many >= L.many) { const r = old.shift(); need(r, 'Other files take the space', 413, 'full'); await take(r); used -= r.size; many--; }
       const f = { user: me.user, package: me.package, id: b.id, disk: newId(), size: b.size, received: 0, days: b.days, done: false, made: now, ends: now + L.unfinished, dataKey: u.data_key };
@@ -145,7 +148,7 @@ export function createFiles({ db, vault, dir, spaces, people, allow, log, limits
   async function takeAway(me, id) { const f = await find(me, id).catch(e => { if (e.code !== 'gone') throw e; }); if (f) await remove(f); return {}; }
   async function list(me) {
     const limit = await spaceOf(me), rows = (await db.q(`SELECT ${COLUMNS} FROM ${FROM} WHERE ${MINE} AND f.ends > ?`, [me.user, me.package, Date.now()])).map(read).sort((a, b) => b.made - a.made), key = rows.length && vault.unlock(me.user, rows[0].dataKey);
-    return { used: rows.reduce((n, f) => n + f.size, 0), limit, biggest: Math.min(L.biggest, limit), days: L.days, files: rows.map(f => view(f, secretOf(f, key).type)) };
+    return { used: rows.reduce((n, f) => n + f.size, 0), limit, biggest: Math.min(mostOf(me), limit), days: L.days, files: rows.map(f => view(f, secretOf(f, key).type)) };
   }
 
   // ---- the bytes, with a ticket
@@ -236,7 +239,7 @@ export function createFiles({ db, vault, dir, spaces, people, allow, log, limits
     /** The server stops: what came in so far is still written down. */
     stop() { clearInterval(timer); cutAll(() => true); }, idle: () => Promise.all([sweeping, ...[...moving].map(m => m.over)]),
     /** For tests. */
-    spaces, letIn,
+    spaces, biggest, letIn,
     get now() { return { on, moving: moving.size, tickets: tickets.size }; },
   };
 }

@@ -17,6 +17,7 @@ const control = createServer(async (req, res) => {
     else if (u.pathname === '/break') for (const c of open) c.destroy(); // once: whoever comes again gets in
     else if (u.pathname === '/files-end') { await s.db.q('UPDATE files_items f JOIN account_users u ON u.id = f.user_id SET f.ends = 1 WHERE u.google_hash = ?', [names.hash('google', who)]); await s.server.files.sweep(); }
     else if (u.pathname === '/files-small') s.server.files.spaces.set(VID, Number(p.get('megabytes')) * 1024 * 1024);
+    else if (u.pathname === '/files-biggest') s.server.files.biggest.set(VID, Number(p.get('megabytes')) * 1024 * 1024);
     else if (u.pathname === '/files-people') s.server.files.letIn(p.get('list') ?? '*');
     else if (u.pathname === '/sign-out-all') await s.call('POST', '/v1/sign-out-all', {}, (await s.signIn(who, 'control')).key);
     else if (u.pathname === '/memory') out = String(Math.round(process.resourceUsage().maxRSS / 1024)); // the most it ever had, in MB

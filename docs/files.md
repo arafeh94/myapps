@@ -64,7 +64,7 @@ uploaded must stay as it is until `done`: another length is noticed (`changed`),
 | `signed-out` | no account, or signed out | nothing: the app hears `signedOut` too |
 | `gone` | no such file (any more): ended, removed, made room, damaged, or never this person's | take the row away, or upload again with a **new id** |
 | `not-ready` | it is not all there yet | later |
-| `file-too-big` | over 4 GB, or over this app's whole space | don't share it |
+| `file-too-big` | over `biggest`: 50 MB for VidDown; or over this app's whole space | don't share it |
 | `full` | uploads that are not finished, or this person's other apps, take the space | later |
 | `day-full` | this person sent 30 GB or got 60 GB today (UTC) | tomorrow |
 | `server-full` | the server has no room for anybody now | in some hours |
@@ -82,7 +82,7 @@ uploaded must stay as it is until `done`: another length is noticed (`changed`),
 
 | What | Now | Where |
 |---|---|---|
-| One file | 4 GB (4 294 967 296 bytes) | `FILES.biggest` in `cloud/files.js` |
+| One file | 50 MB for VidDown (52 428 800 bytes), 4 GB for apps without a number. For new files: bigger ones that are there or half sent stay until their end | `fileMegabytes` in `cloud/apps.json`, `FILES.biggest` in `cloud/files.js` |
 | Who may use it | only chosen accounts, see section 5 | `FILES_PEOPLE` in the cluster's secret `cloud`, never in this repository |
 | One app of one person | 10 GB for VidDown, 0 for apps without a number | `filesMegabytes` in `cloud/apps.json` |
 | One person in all apps, when it is open to everybody | a tenth of everything: 6 GB. `limit` and `biggest` say what is left of it for this app | `FILES.fair` |
@@ -110,7 +110,7 @@ The same again gives the same file as it is now, so a lost answer costs nothing.
 **`POST /v1/files/<id>/put`** `{}` goes on with one: the same answer, without `removed`. Without a `ticket` when it is done already.
 **`POST /v1/files/<id>/get`** `{}` gives `{ "file", "ticket" }` for a download; 409 `not-ready` when it isn't all there.
 **`POST /v1/files/<id>/delete`** `{}` gives `{}`, also when there is no such file.
-**`GET /v1/files`** gives `{ "used", "limit", "biggest", "days": 7, "files": [ ... ] }`, the newest first.
+**`GET /v1/files`** gives `{ "used", "limit", "biggest", "days": 7, "files": [ ... ] }`, the newest first. `biggest` is the most one new file may have now.
 
 With a ticket (`Authorization: Bearer mf_...`), straight to the server. A ticket opens one file in one direction, for the device and app that asked, and ends
 with their key. It is never in an address and never in a log.
@@ -174,7 +174,8 @@ The real server on this PC with a stand-in for Google, its own database (needs `
 - `GET http://127.0.0.1:8097/key?who=ann&machine=pc&app=com.arafeh.downloader` gives `{ "key", "name", "email" }`: what My Apps does after "Allow". The same
   `who` with another `machine` is the same person's second device.
 - `/down` and `/up` break the connection and bring it back; `/break` only breaks it once. `/files-end?who=ann` ends all of a person's files now. `/files-small?megabytes=20` changes the space
-  of VidDown for new files. `/files-people?list=bob@example.com` opens Files only to those, so everybody
+  of VidDown for new files. `/files-biggest?megabytes=50` sets the most for one file, as the real server has it; here it
+  is 4 GB at the start. `/files-people?list=bob@example.com` opens Files only to those, so everybody
   else gets `no-files` (the address of `who` is `<who>@example.com`); without `list` to everybody again, as at the start. Here the fair part is off. `/errors` shows what went wrong in the server. `/quit` stops it.
 
 **Windows:** set `CloudOptions.Server` to `http://127.0.0.1:8098`. Signing in needs My Apps: `python cloud/test/stand-in/build.py <folder>` makes a small
