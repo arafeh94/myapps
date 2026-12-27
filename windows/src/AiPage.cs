@@ -66,7 +66,7 @@ sealed partial class MainWindow
     sealed class AiView : StackPanel, IDisposable
     {
         readonly MainWindow window; readonly AiForApps ai; readonly DispatcherTimer look = new() { Interval = TimeSpan.FromSeconds(5) }; int looks;
-        readonly ToggleButton on; readonly Border need, none, list; readonly TextBlock needTitle, needText, code; readonly Button needButton; readonly FrameworkElement codeRow, signRow; readonly StackPanel ask, missing, pcRow; readonly Tiles ready; readonly Pick model, limit, pc; readonly StackPanel rows = new();
+        readonly ToggleButton on; readonly Border need, none, list; readonly TextBlock needTitle, needText, code, modelText = Ui.Words("", 14, Theme.Muted); readonly Button needButton; readonly FrameworkElement codeRow, signRow; readonly StackPanel ask, missing, pcRow; readonly Tiles ready; readonly Pick model, limit, pc; readonly StackPanel rows = new();
         readonly Dictionary<AiApp, (ToggleButton Row, TextBlock Name, TextBlock Text, bool Known)> shown = []; Action needed = () => { };
 
         public AiView(MainWindow window)
@@ -83,7 +83,7 @@ sealed partial class MainWindow
             foreach (var p in new[] { model, limit, pc }) p.Click += (_, _) => window.OpenList(p);
             var isReady = Ui.Row(Ui.Tick(), Ui.Words("Ready", 15, bold: true).At(6)); isReady.VerticalAlignment = VerticalAlignment.Center;
             pcRow = Ui.Stack(Ui.Rule().At(22, 0, 22), Line("Answering PC", "For questions from your phone", pc));
-            var left = Ui.Stack(Line("Relay", "Connects your apps to the AI", isReady), Ui.Rule().At(22, 0, 22), Line("Model", "Answers all apps", model), Ui.Rule().At(22, 0, 22), Line("Daily limit", "Questions for each app", limit), pcRow);
+            var left = Ui.Stack(Line("Relay", "Connects your apps to the AI", isReady), Ui.Rule().At(22, 0, 22), Line("Model", modelText, model), Ui.Rule().At(22, 0, 22), Line("Daily limit", "Questions for each app", limit), pcRow);
             none = Ui.Box(Ui.Stack(Ui.Words("No app has asked yet.", 16, bold: true, wrap: true), Ui.Words("An app shows here after it asks the first time.", 14, Theme.Muted, wrap: true).At(0, 2)), 22); list = Ui.Box(rows, 0);
             ready = new Tiles(400, 16); ready.Children.Add(Ui.Stack(Ui.Heading("AI").At(0, 0, 0, 10), Ui.Box(left, 0))); ready.Children.Add(Ui.Stack(Ui.Heading("Apps").At(0, 0, 0, 10), none, list));
             missing = Ui.Stack(Ui.Heading("AI").At(0, 0, 0, 10), need); ask = Ui.Stack(missing, ready).At(0, 26); Children.Add(ask);
@@ -95,12 +95,13 @@ sealed partial class MainWindow
         public void Dispose() { ai.Changed -= Update; look.Stop(); }
 
         /// <summary>While the page is open: what is missing may be there any moment, and another PC may come or go.</summary>
-        void Look(object sender, EventArgs e) { looks++; if (ai.On && ai.Relay.State != RelayState.Ready) _ = ai.Look(); if (looks % 3 == 0) _ = ai.LoadPcs(); }
+        void Look(object sender, EventArgs e) { looks++; if (ai.On && !ai.Able) _ = ai.Look(); if (looks % 3 == 0) _ = ai.LoadPcs(); }
 
         static ToggleButton Switch(string name, UIElement content, double height, double left) { var b = new ToggleButton { Height = height, Content = content }.Named(name).At(left, 0, 22); b.SetResourceReference(StyleProperty, "Switch"); return b; }
         /// <summary>Also when a screen reader does it, which is no click.</summary>
         static void Turned(ToggleButton b, Action<bool> to) { b.Checked += (_, _) => to(true); b.Unchecked += (_, _) => to(false); }
-        static UIElement Line(string title, string text, FrameworkElement end) { var t = Ui.Stack(Ui.Words(title, 16, bold: true), Ui.Words(text, 14, Theme.Muted)); t.VerticalAlignment = VerticalAlignment.Center; var g = Ui.Columns("* auto", t, end).At(22, 0, 22); g.Height = 78; return g; }
+        static UIElement Line(string title, string text, FrameworkElement end) => Line(title, Ui.Words(text, 14, Theme.Muted), end);
+        static UIElement Line(string title, TextBlock text, FrameworkElement end) { var t = Ui.Stack(Ui.Words(title, 16, bold: true), text); t.VerticalAlignment = VerticalAlignment.Center; var g = Ui.Columns("* auto", t, end).At(22, 0, 22); g.Height = 78; return g; }
         static void See(UIElement e, bool yes) { var v = yes ? Visibility.Visible : Visibility.Collapsed; if (e.Visibility != v) e.Visibility = v; }
         static void Put(TextBlock t, string s) { if (t.Text != s) t.Text = s; }
 
@@ -121,25 +122,25 @@ sealed partial class MainWindow
                 case RelayState.NoAi: Need("No AI is signed in", "Relay is ready. Sign in to Claude to start.", "Sign in", () => { try { ai.SignIn(); } catch (System.ComponentModel.Win32Exception e) { Log.Write(e); window.Say("The window to sign in did not open."); } }); break;
             }
             if (!fine) return;
-            model.Show(ai.Model!.Key, ai.Model.Name); limit.Show(ai.Settings.AiLimit.ToString(), ai.Settings.AiLimit.ToString()); var pcs = ai.Pcs; See(pcRow, pcs.Count > 1); if (pcs.Count > 1) { var one = ai.AnsweringPc; pc.Show(one?.Id ?? "", one?.Name ?? "Choose"); }
+            var answers = ai.Model ?? ai.Chosen; model.Show(answers?.Key ?? "", answers?.Name ?? "Choose"); Put(modelText, ai.Model != null ? "Answers all apps" : ai.Chosen is { } gone ? gone.From != gone.Maker ? $"{gone.From} is not available" : "Not available. Choose another." : "Choose one to start."); limit.Show(ai.Settings.AiLimit.ToString(), ai.Settings.AiLimit.ToString()); var pcs = ai.Pcs; See(pcRow, pcs.Count > 1); if (pcs.Count > 1) { var one = ai.AnsweringPc; pc.Show(one?.Id ?? "", one?.Name ?? "Choose"); }
             Rows(); if (ai.Key is { } key) Put(code, key.Code);
         }
 
         /// <summary>Adds and takes away single rows; the others only get new words.</summary>
         void Rows()
         {
-            var apps = ai.Settings.AiApps; See(none, apps.Count == 0); See(list, apps.Count > 0); foreach (var gone in shown.Keys.Where(e => !apps.Contains(e)).ToList()) Take(gone);
+            var apps = ai.Apps.ToList(); See(none, apps.Count == 0); See(list, apps.Count > 0); foreach (var gone in shown.Keys.Where(e => !apps.Contains(e)).ToList()) Take(gone);
             foreach (var e in apps)
             {
                 var app = ai.Find(e.Id, e.Phone); if (shown.TryGetValue(e, out var had) && !had.Known && app != null) Take(e); // its icon came with the list
                 if (!shown.TryGetValue(e, out var r))
                 {
                     FrameworkElement icon = app != null ? Ui.Icon(app, 48) : new Border { Width = 48, Height = 48, CornerRadius = new CornerRadius(10) }.Colour(Border.BackgroundProperty, Theme.Tonal); TextBlock name = Ui.Words(e.Name, 16, bold: true), text = Ui.Words("", 14, Theme.Muted); var words = Ui.Stack(name, text).At(14, 0, 14); words.VerticalAlignment = VerticalAlignment.Center;
-                    var row = Switch(e.Name, Ui.Columns("auto *", icon, words), 78, 18); row.IsChecked = e.Allowed; Turned(row, yes => ai.Allow(e, yes)); r = (row, name, text, app != null); shown[e] = r;
+                    var row = Switch(e.Name, Ui.Columns("auto *", icon, words), 78, 18); row.IsChecked = ai.Allowed(e); Turned(row, yes => ai.Allow(e, yes)); r = (row, name, text, app != null); shown[e] = r;
                     var at = apps.IndexOf(e); var both = Ui.Stack(Ui.Rule().At(80, 0, 22), row); rows.Children.Insert(Math.Min(at, rows.Children.Count), both);
                 }
-                var twice = apps.Any(o => o != e && o.Id == e.Id); var where = !twice ? "" : e.Phone ? "Phone, " : "This PC, "; var said = !e.Allowed ? "Not allowed" : $"{AiForApps.CountOf(e)} of {ai.Settings.AiLimit} questions today"; if (twice) said = where + char.ToLowerInvariant(said[0]) + said.Substring(1);
-                Put(r.Name, app?.Name ?? e.Name); Put(r.Text, said); if (r.Row.IsChecked != e.Allowed) r.Row.IsChecked = e.Allowed; AutomationProperties.SetHelpText(r.Row, said);
+                var twice = apps.Any(o => o != e && o.Id == e.Id); var where = !twice ? "" : e.Phone ? "Phone, " : "This PC, "; var may = ai.Allowed(e); var said = !may ? "Not allowed" : $"{AiForApps.CountOf(e)} of {ai.Settings.AiLimit} questions today"; if (twice) said = where + char.ToLowerInvariant(said[0]) + said.Substring(1);
+                Put(r.Name, app?.Name ?? e.Name); Put(r.Text, said); if (r.Row.IsChecked != may) r.Row.IsChecked = may; AutomationProperties.SetHelpText(r.Row, said);
             }
             for (var i = 0; i < rows.Children.Count; i++) See(((StackPanel)rows.Children[i]).Children[0], i > 0);
         }

@@ -66,10 +66,10 @@ try:
     run([CSC, "/nologo", f"/out:{bin_ / 'relay.exe'}", HERE / "FakeRelay.cs"]); (bin_ / "state.txt").write_text("ready"); client = work / "ClipVault.exe"; run([CSC, "/nologo", f"/out:{client}", "/r:System.Web.Extensions.dll", HERE / "AiClient.cs"]); plain = work / "Plain.exe"; shutil.copy(client, plain)
     (work / "keys").mkdir(); kt = JBR / "bin/keytool.exe"; ks = ["-keystore", work / "keys/myapps-release.jks", "-alias", "myapps", "-storepass", "only-for-this-test"]; (work / "keys/myapps-release.password").write_text("only-for-this-test")
     run([kt, "-genkeypair", *ks, "-storetype", "PKCS12", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10", "-dname", "CN=Test"]); run([kt, "-exportcert", "-rfc", *ks, "-file", work / "test.pem"])
-    t = store("ai-unit", REPO / "docs/ai-vectors.json"); check("the lock, with the vectors, the declaration and the words", t.count("ok ") == 5, t); shutil.rmtree(local / "MyApps")
+    t = store("ai-unit", REPO / "docs/ai-vectors.json"); check("the lock, with the vectors, the declaration and the words", t.count("ok ") == 6, t); shutil.rmtree(local / "MyApps")
 
     front, at = serve(HERE / "server.mjs", work); env["MYAPPS_TEST_SERVER"], env["MYAPPS_TEST_CONTROL"] = at["server"], at["control"]
-    people, at = serve(HERE / "ai.mjs", bin_); env["MYAPPS_TEST_CLOUD"], env["MYAPPS_TEST_CLOUD_CONTROL"], env["MYAPPS_TEST_RELAY"] = at["server"], at["control"], at["relay"]
+    people, at = serve(HERE / "ai.mjs", bin_); env["MYAPPS_TEST_CLOUD"], env["MYAPPS_TEST_CLOUD_CONTROL"], env["MYAPPS_TEST_RELAY"], env["MYAPPS_TEST_RELAY_PROGRAM"] = at["server"], at["control"], at["relay"], at["program"]
     C, P = "com.arafeh.clipvault", "com.test.plain"; clip = publish(C, "ClipVault", client, "clipvault", "#2B2F47", ai=["ask"]); other = publish(P, "Plain", plain, "none", "#3A2A20")
     phone(C, "ClipVault", "clipvault", "#2B2F47", True); phone("com.stackfall.game", "Stackfall", "stackfall", "#1D2B4F", True); phone("com.arafeh.crew", "Crew", "crew", "#23404A", False)
     shots = work / "shots"; shots.mkdir()
@@ -100,7 +100,7 @@ try:
     s = json.loads((local / "MyApps/settings.json").read_text(encoding="utf-8")); s["Ai"] = False; (local / "MyApps/settings.json").write_text(json.dumps(s), encoding="utf-8"); subprocess.Popen([str(me), "--background"], env=env); wait("My Apps runs again", lambda: processes(me)); wait("switched off it does not stay", lambda: not processes(me))
 
     if o.relay:
-        home = work / "relay-home"; (home / "providers").mkdir(parents=True); [shutil.copy(o.relay / f, bin_ / f) for f in ("relay.exe", "relayw.exe", "fake-cli.exe") if (o.relay / f).exists()]; fake = bin_ / "fake-cli.exe"
+        del env["MYAPPS_TEST_RELAY_PROGRAM"]; home = work / "relay-home"; (home / "providers").mkdir(parents=True); [shutil.copy(o.relay / f, bin_ / f) for f in ("relay.exe", "relayw.exe", "fake-cli.exe") if (o.relay / f).exists()]; fake = bin_ / "fake-cli.exe"
         with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
         (home / "relay.toml").write_text(f"port = {port}\n"); (home / "routes.toml").write_text(""); (work / "secrets.json").write_text("{}"); env.update(RELAY_HOME=str(home), RELAY_SECRETS_FILE=str(work / "secrets.json"), RELAY_NO_TOAST="1", RELAY_EXE=str(bin_ / "relay.exe"), MYAPPS_TEST_RELAY=f"http://127.0.0.1:{port}")
         for name, more in (("claude", f"[answer]\nrun = ['{fake}', \"--format\", \"jsonl\", \"--stdin-jsonl\", \"--mode\", \"answer\"]\n"), ("plain", "")):
