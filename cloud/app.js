@@ -94,7 +94,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
 
   async function giveKey(q, user, device, pkg) {
     const token = newToken();
-    await q('DELETE FROM account_keys WHERE device_id = ? AND package_name = ?', [device, pkg]);
+    if ((await q('SELECT 1 FROM account_keys WHERE device_id = ? AND package_name = ?', [device, pkg])).length) await q('DELETE FROM account_keys WHERE device_id = ? AND package_name = ?', [device, pkg]);
     await q('INSERT INTO account_keys (hash, user_id, device_id, package_name) VALUES (?,?,?,?)', [hashToken(token), user, device, pkg]);
     return token;
   }
@@ -105,7 +105,8 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     const about = { name: text(d.name, 80, 'device.name'), os: text(d.os, 80, 'device.os') }, machine = text(d.machine, 200, 'device.machine'); need(machine.length >= 16, 'device.machine is too short');
     const person = await whoIsIt(b), hash = vault.hash('google', person.sub), profile = Buffer.from(JSON.stringify({ name: person.name, email: person.email }));
     const done = await db.together(async q => {
-      let [u] = await q('SELECT * FROM account_users WHERE google_hash = ? FOR UPDATE', [hash]);
+      // Looked for first without a lock: locking or deleting what isn't there locks the gap where it would be, and new people who sign in together then block each other.
+      let [u] = await q('SELECT 1 FROM account_users WHERE google_hash = ?', [hash]); if (u) [u] = await q('SELECT * FROM account_users WHERE google_hash = ? FOR UPDATE', [hash]);
       if (!u) {
         need((await q('SELECT COUNT(*) n FROM account_users'))[0].n < L.people, 'No new accounts right now', 403, 'closed');
         const id = newId(), k = vault.newKey(id); u = { id, data_key: k.locked };

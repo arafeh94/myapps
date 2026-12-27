@@ -43,6 +43,11 @@ test('two devices: one saves, the other hears it and gets only what is new', asy
   assert.deepEqual((await pull(b, next.last, got.epoch)).changes, []); ears.stop(); own.stop();
 });
 
+test('many new people signing in at the same moment all get in, and one person on many devices is still one', async () => {
+  const were = (await s.db.q('SELECT id FROM account_users')).map(u => u.id); for (let round = 0; round < 5; round++) { const r = await Promise.all([...Array(8)].map((_, i) => s.signIn(`new${round}x${i}`, 'pc'))); assert.deepEqual(r.map(x => x.status), Array(8).fill(200)); await s.db.q('DELETE FROM account_users WHERE id NOT IN (?)', [were]); }
+  const r = await Promise.all([1, 2, 3, 4].map(i => s.signIn('new-one', `pc${i}`))); assert.deepEqual(r.map(x => x.status), [200, 200, 200, 200]); assert.equal((await s.call('GET', '/v1/account', null, r[0].key)).devices.length, 4); await s.db.q('DELETE FROM account_users WHERE id NOT IN (?)', [were]);
+});
+
 test('the newer change wins, and sending the same thing twice changes nothing', async () => {
   const a = await app((await s.signIn('dan', 'pc')).key), b = await app((await s.signIn('dan', 'phone')).key);
   await push(a, [{ id: 'n', at: T + 10, data: 'new' }]); const again = await push(a, [{ id: 'n', at: T + 10, data: 'new' }]); assert.deepEqual([again.last, again.results[0].kept], [1, false]);
