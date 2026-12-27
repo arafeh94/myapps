@@ -7,8 +7,8 @@ const KB = 1024, SECOND = 1000, box64 = n => Math.ceil(n / 3) * 4; // how long n
  */
 export const AI = { question: 64 * KB, answer: 256 * KB, life: 120 * SECOND, take: 8 * SECOND, silent: 30 * SECOND, keep: 60 * SECOND, remember: 300 * SECOND, wait: 25 * SECOND, quiet: 660 * SECOND, beat: 25 * SECOND, open: 4, all: 200, room: 8 * KB * KB, app: 20, person: 40, remembered: 20000 };
 const ID = /^[0-9a-f]{32}$/, NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/, BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-const STATES = ['ready', 'limit', 'needs-allow', 'not-declared'], FAILED = ['off', 'needs-allow', 'not-declared', 'limit', 'failed', 'unreadable', 'answer-too-big'];
-const NO = { off: [409, 'No PC is ready'], 'needs-allow': [403, 'The person has not allowed this app on the PC'], 'not-declared': [403, 'This app does not declare that it uses AI'], limit: [429, 'This app has asked enough for today'] };
+const STATES = ['ready', 'limit', 'needs-allow', 'not-declared'], FAILED = ['off', 'no-ai', 'needs-allow', 'not-declared', 'limit', 'failed', 'unreadable', 'answer-too-big'];
+const NO = { off: [409, 'No PC is ready'], 'no-ai': [409, 'The AI on the PC is not set up'], 'needs-allow': [403, 'The person has not allowed this app on the PC'], 'not-declared': [403, 'This app does not declare that it uses AI'], limit: [429, 'This app has asked enough for today'] };
 
 /**
  * Passes locked questions from a phone to one PC of the same person, and the answer back. All of it is in memory only, and gone after a restart.
@@ -17,7 +17,7 @@ const NO = { off: [409, 'No PC is ready'], 'needs-allow': [403, 'The person has 
  */
 export function createAi({ store, allow, tell, picked, log, limits = {} }) {
   const L = { ...AI, ...limits }, most = { question: box64(1 + 384 + 16 + L.question + 16 + 32), answer: box64(1 + 16 + L.answer + 16 + 32) };
-  /** One for each PC that is ready: { user, device, package, key, apps, res, at }. In the order they came. */
+  /** One for each PC that is ready: { user, device, package, key, apps, ai, res, at }. In the order they came. */
   const lines = new Map();
   /** By id: { id, user, device, package (who asked), pc, box, state: sent, taken, answered or over, code, waiting }. One that is over keeps only its name for a while, so nothing is asked or given twice. */
   const questions = new Map(); let held = 0;
@@ -33,7 +33,8 @@ export function createAi({ store, allow, tell, picked, log, limits = {} }) {
 
   // ---- lines
   const say = (l, event, data) => { if (!l.res.destroyed) l.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
-  const of = (l, pkg) => l.apps.get(pkg) ?? 'not-declared';
+  /** A PC without an AI says so once, for all apps. That comes before what the person allowed, but not before what the app didn't declare. */
+  const of = (l, pkg) => { const s = l.apps.get(pkg) ?? 'not-declared'; return s === 'not-declared' || l.ai ? s : 'no-ai'; };
   const own = user => [...lines.values()].filter(l => l.user === user);
   /** user -> the PC that was picked, or null. Known for everybody who has had a line. */
   const choices = new Map(), reading = new Map();
@@ -59,13 +60,15 @@ export function createAi({ store, allow, tell, picked, log, limits = {} }) {
     return new Map(list);
   }
 
+  const aiFrom = v => { need(v === undefined || typeof v === 'boolean', 'ai must be true or false'); return v !== false; };
+
   /** The PC is ready for as long as this answer stays open. */
   function work(me, b, res) {
     answerer(me); need(b.v === 1, 'Unknown version'); const raw = typeof b.key === 'string' && b.key.length === 512 && BASE64.test(b.key) ? Buffer.from(b.key, 'base64') : null;
-    need(raw?.length === 384 && raw[0] > 127 && raw[383] % 2, 'The key is wrong'); const apps = appsFrom(b.apps); if (res.destroyed) return;
+    need(raw?.length === 384 && raw[0] > 127 && raw[383] % 2, 'The key is wrong'); const apps = appsFrom(b.apps), hasAi = aiFrom(b.ai); if (res.destroyed) return;
     const old = lines.get(me.device); if (old) { lines.delete(me.device); clearInterval(old.beat); old.res.end('event: replaced\ndata: {}\n\n'); }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-    const l = { user: me.user, device: me.device, package: me.package, key: b.key, apps, res, at: Date.now() }; lines.set(me.device, l);
+    const l = { user: me.user, device: me.device, package: me.package, key: b.key, apps, ai: hasAi, res, at: Date.now() }; lines.set(me.device, l);
     l.beat = setInterval(() => { if (Date.now() - l.at > L.quiet) drop(l); else res.write(': still here\n\n'); }, L.beat); l.beat.unref();
     res.on('close', () => drop(l)); res.on('error', () => {});
     say(l, 'ready', {}); say(l, 'answering', { pc: choices.get(me.user) ?? null }); for (const q of questions.values()) if (q.pc === l.device && q.state === 'sent') hand(q, l); // what it did not take before its line broke
@@ -77,8 +80,8 @@ export function createAi({ store, allow, tell, picked, log, limits = {} }) {
     answerer(me); need(typeof b.pc === 'string' && ID.test(b.pc) && await picked.set(me.user, b.pc), 'No such PC', 404, 'no-such-pc'); await choose(me.user); return { answering: b.pc };
   }
   function setApps(me, b) {
-    answerer(me); const apps = appsFrom(b.apps), l = lines.get(me.device); need(l, 'This PC is not ready', 409, 'off');
-    l.apps = apps; l.at = Date.now(); news(me.user); return {};
+    answerer(me); const apps = appsFrom(b.apps), hasAi = aiFrom(b.ai), l = lines.get(me.device); need(l, 'This PC is not ready', 409, 'off');
+    l.apps = apps; l.ai = hasAi; l.at = Date.now(); news(me.user); return {};
   }
 
   // ---- questions

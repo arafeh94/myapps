@@ -24,8 +24,8 @@ const phone = async (who, app = CLIP, name = 'phone') => { const store = (await 
 /** A PC that is signed in, and what it can do. */
 async function pc(who, name = 'pc', at = s) {
   const me = await s.signIn(who, name, STORE, { device: { platform: 'windows', name, os: 'Windows 11', machine: `machine-of-${name}-0000` } }), p = { store: me.key, device: me.device, heard: [], ended: false };
-  p.ready = async (apps = { [CLIP]: 'ready' }, key = pcKey.key) => {
-    const stop = new AbortController(), r = await fetch(`${at.base}/v1/ai/work`, { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${p.store}` }, body: JSON.stringify({ v: 1, key, apps }) });
+  p.ready = async (apps = { [CLIP]: 'ready' }, key = pcKey.key, ai) => {
+    const stop = new AbortController(), r = await fetch(`${at.base}/v1/ai/work`, { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${p.store}` }, body: JSON.stringify({ v: 1, key, apps, ai }) });
     if (r.status !== 200) return { status: r.status, ...(await r.json()) };
     p.ended = false; p.stop = () => stop.abort(); const from = p.heard.length;
     (async () => { let t = ''; for await (const x of r.body.pipeThrough(new TextDecoderStream())) { t += x; let i; while ((i = t.indexOf('\n\n')) >= 0) { const m = /^event: (.+)\ndata: (.+)$/.exec(t.slice(0, i)); t = t.slice(i + 2); if (m) p.heard.push([m[1], JSON.parse(m[2])]); } } })().catch(() => {}).finally(() => { p.ended = true; });
@@ -34,7 +34,7 @@ async function pc(who, name = 'pc', at = s) {
   p.until = async f => { for (let i = 0; i < 200; i++) { const r = f(); if (r) return r; await sleep(15); } throw new Error(`Never heard it: ${JSON.stringify(p.heard).slice(0, 500)}`); };
   p.question = q => p.until(() => p.heard.find(h => h[0] === 'question' && h[1].id === q))
   p.say = (q, what, body = {}) => call(at, 'POST', `/v1/ai/questions/${q}/${what}`, p.store, body);
-  p.apps = apps => call(at, 'POST', '/v1/ai/apps', p.store, { apps });
+  p.apps = (apps, ai) => call(at, 'POST', '/v1/ai/apps', p.store, { apps, ai });
   return p;
 }
 const ask = (at, key, to, q = id(), box = 'AAAA', signal) => call(at, 'POST', '/v1/ai/questions', key, { id: q, to, box }, signal), get = (at, key, q, signal) => call(at, 'GET', `/v1/ai/questions/${q}`, key, null, signal);
@@ -102,6 +102,22 @@ test('Allow on the phone is heard on the PC, and states only by listeners that a
   await w.apps({ [CLIP]: 'ready', [CREW]: 'limit' }); await w.apps({ [CLIP]: 'ready' }); await ears.until(() => states().at(-1) === 'ready'); w.stop(); await ears.until(() => states().at(-1) === 'off'); assert.deepEqual(states(), ['off', 'needs-allow', 'ready', 'off']); // each once
   const store = await s.hear(w.store, '?ai=1'), t = await phone('eli', CLIP, 'tablet'); await s.call('POST', '/v1/sync', { changes: [{ id: 'x', at: T, data: 'd' }] }, t.key); await old.until(() => old.heard.some(h => h[0] === 'changed'));
   assert.deepEqual(old.heard.map(h => h[0]), ['ready', 'changed']); assert.ok(!store.heard.some(h => h[0] === 'ai')); for (let i = 0; i < 2; i++) await call(s, 'POST', '/v1/ai/allow', p.key, {}); assert.equal((await call(s, 'POST', '/v1/ai/allow', p.key, {})).code, 'slow-down'); old.stop(); ears.stop(); store.stop();
+});
+
+test('a PC without an AI says so for all apps, and a question may fail with it', async () => {
+  const p = await phone('rob'), crew = (await s.call('POST', '/v1/apps', { app: CREW }, p.store)).key, w = await pc('rob'), state = async (k = p.key) => (await call(s, 'GET', '/v1/ai', k)).state;
+  await w.ready({ [CLIP]: 'ready' }, pcKey.key, false); const ears = await s.hear(p.key, '?ai=1'), last = () => ears.heard.at(-1)[1].state; await ears.until(() => last() === 'no-ai');
+  const now = await call(s, 'GET', '/v1/ai', p.key); assert.deepEqual([now.state, now.pc.id, await state(crew)], ['no-ai', w.device, 'not-declared']); const no = await ask(s, p.key, w.device); assert.deepEqual([no.status, no.code], [409, 'no-ai']); // there, unlike off
+  for (const own of ['needs-allow', 'limit']) { await w.apps({ [CLIP]: own }, false); assert.equal(await state(), 'no-ai'); } assert.equal((await call(s, 'POST', '/v1/ai/allow', p.key, {})).state, 'no-ai');
+  await w.apps({ [CLIP]: 'needs-allow' }, true); assert.equal(await state(), 'needs-allow'); await w.apps({ [CLIP]: 'ready' }); await ears.until(() => last() === 'ready'); assert.ok(!w.heard.some(h => ['question', 'wants'].includes(h[0]))); // left out: it has one
+  const q = id(), waiting = ask(s, p.key, w.device, q); await w.question(q); await w.say(q, 'take'); assert.equal((await w.say(q, 'answer', { failed: 'no-ai' })).status, 200); const r = await waiting; assert.deepEqual([r.state, r.code], ['failed', 'no-ai']);
+  for (const bad of ['no', 0, null]) assert.equal((await w.apps({ [CLIP]: 'ready' }, bad)).status, 400); assert.equal((await w.apps({ [CLIP]: 'no-ai' })).status, 400); assert.equal(await state(), 'ready'); w.stop(); await ears.until(() => last() === 'off'); ears.stop();
+});
+
+test('an answer in parts goes through the same lock, and the server sees nothing of it', async () => {
+  const p = await phone('sue'), w = await pc('sue'); await w.ready(); const where = { id: id(), app: CLIP, pc: w.device }, asked = '{"v":1,"text":"see you","parts":["formal","casual"]}', said = '{"v":1,"parts":{"formal":"Goodbye.","casual":"Bye!"}}';
+  const mine = lockQuestion(pcKey.key, where, asked), waiting = ask(s, p.key, w.device, where.id, mine.box), [, q] = await w.question(where.id), got = openQuestion(pcKey.secret, where, q.box); assert.equal(got.text, asked); assert.deepEqual(Object.keys(q).sort(), ['app', 'box', 'id', 'left']);
+  await w.say(q.id, 'answer', { box: lockAnswer(got.k, where, said) }); assert.equal(openAnswer(mine.k, where, (await waiting).box), said); w.stop();
 });
 
 test('no answer in time: it expires, and a late answer goes nowhere', async () => {
