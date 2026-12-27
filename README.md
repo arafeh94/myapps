@@ -12,7 +12,7 @@ A private app store for my own apps. One server, and a native app for each platf
 | `store/` | How My Apps itself looks in the store |
 
 Address: https://ocivm0.tail663633.ts.net:10000. Anyone can open it and download (Tailscale Funnel); only publishing is private, over SSH.
-Short link to share: https://is.gd/getmyapps (it can't be edited, so a new address needs a new short link).
+Short link to share: https://is.gd/appstor (it can't be edited, so a new address needs a new short link).
 My Apps 1.0 still uses the old Tailscale-only port 8445, so keep both.
 A new Android device opens `/get/android` once. After that, My Apps updates itself.
 
