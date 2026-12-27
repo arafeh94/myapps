@@ -40,7 +40,7 @@ $K rollout status deploy/cloud --timeout=120s >/dev/null || { $K logs deploy/clo
 $K rollout restart deploy/myapps >/dev/null; $K rollout status deploy/myapps --timeout=120s >/dev/null
 sudo tailscale funnel --bg --https=10000 --set-path=/v1 http://127.0.0.1:8084/v1 >/dev/null
 for i in 1 2 3 4 5 6; do
-  a=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC/v1/account" || true); b=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC/api/apps" || true)
+  a=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC/v1/account" || true); b=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC/api/apps?platform=windows" || true)
   [ "$a$b" = 401200 ] && { echo; echo "Accounts and sync are online, and the store still works. You can close this window."; exit 0; }; sleep 3
 done
 echo "The server runs, but the public address answers $a for accounts and $b for the store. Tell Claude."; exit 1
