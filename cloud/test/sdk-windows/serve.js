@@ -1,6 +1,6 @@
 // The real server for the SDK's test, with a stand-in for Google and the browser. Run by run.py.
 import { createServer } from 'node:http';
-import { start, STORE, CLIP } from '../../../cloud/test/people.js';
+import { start, STORE, CLIP } from '../people.js';
 
 const s = await start(), stores = new Map(); let down = false;
 const control = createServer(async (req, res) => {

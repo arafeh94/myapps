@@ -1,6 +1,6 @@
 # My Apps SDK: design
 
-Status, 2026-12-27: the server (`cloud/`) and the Windows SDK (`sdk/windows/`) are built and tested on the user's PC with a
+Status, 2026-12-27: the server (`cloud/`) and the Windows SDK (its own project, github.com/arafeh94/myapps-sdk) are built and tested on the user's PC with a
 stand-in for Google. Not live yet, and never tried with the real Google. Not built: the account screens in My Apps, asking
 My Apps for a key instead of signing in per app, ClipVault's use of it, Android.
 

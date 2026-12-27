@@ -7,10 +7,14 @@ A private app store for my own apps. One server, and a native app for each platf
 | `app/` | The Android store (Kotlin, Compose) |
 | `windows/` | The Windows store (C#, WPF, one small .exe) |
 | `server/` | Lists and serves apps (Node, MySQL). It can't be published to over the web |
+| `cloud/` | Accounts, devices and sync, for the SDK. Not live yet |
 | `tools/publish.py` | Builds, signs and publishes an app over SSH |
 | `deploy/` | How the server runs on ocivm0 |
 | `skill/publish-app/` | The skill that teaches agents to publish |
 | `store/` | How My Apps itself looks in the store |
+
+The SDK that other apps include is its own project: https://github.com/arafeh94/myapps-sdk. Keep it in `~/Projects/myapps-sdk`, or set
+`MYAPPS_SDK`; its full test is here, because it needs the server: `python cloud/test/sdk-windows/run.py`.
 
 Address: https://ocivm0.tail663633.ts.net:10000. Anyone can open it and download (Tailscale Funnel); only publishing is private, over SSH.
 Short link to share: https://is.gd/appstor (it can't be edited, so a new address needs a new short link).
@@ -19,7 +23,7 @@ A new device opens `/get/android` or `/get/windows` once. After that, My Apps up
 
 ## Data
 
-HeatWave MySQL at 10.0.1.218, reached from ocivm0. The database is shared with other apps, so every table starts
+HeatWave MySQL, reached from ocivm0. Its address is in `deploy/local.env`, which stays on this PC (see `local.env.example`). The database is shared with other apps, so every table starts
 with `playstore_`: `playstore_apps`, `playstore_releases` (one row per app, platform and version).
 App files and pictures are in `/srv/myapps/data` on ocivm0.
 
@@ -57,3 +61,7 @@ A raised `<Version>` in `windows/MyApps.csproj` is a new version of the store. S
 Without it no installed app can be updated, so keep a copy somewhere other than this PC.
 
 Put a new version of the server or the web version online with `sh deploy/server.sh`. The web version is `server/web/`.
+
+## Licence
+
+MIT, see `LICENSE`. The font in `server/web/inter.woff2` is Inter, under the SIL Open Font License 1.1.
