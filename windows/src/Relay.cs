@@ -112,6 +112,27 @@ sealed class RelayLink : IRelay
     }
     static IEnumerable<Dictionary<string, object>> Each(object list) => list is IEnumerable l ? l.OfType<Dictionary<string, object>>() : [];
 
+    // ---- who is at its door
+
+    /// <summary>Nobody, this person's Relay, or another program.</summary>
+    internal enum Door { Closed, Relay, Stranger }
+    static readonly string[] own = [Exe, Path.Combine(Path.GetDirectoryName(Exe)!, "relayw.exe")];
+#if TEST
+    internal static string[] Programs = Environment.GetEnvironmentVariable("MYAPPS_TEST_RELAY_PROGRAM") is { Length: > 0 } p ? [p] : own; // the stand-in for Relay is a script
+#else
+    static readonly string[] Programs = own;
+#endif
+    /// <summary>
+    /// While Relay is stopped, any user of this PC could listen at its port and collect the key and the questions. So before each question and each new
+    /// connection: is it Relay's installed program, run by this person? When Windows does not tell, it is a stranger.
+    /// </summary>
+    internal static Door AtDoor(int port)
+    {
+        var there = Native.Listeners(port); if (there is { Count: 0 }) return Door.Closed; return there != null && there.All(p => Native.MayBeMine(p) && Native.ProgramOf(p) is { } f && Programs.Any(o => Places.Same(o, f))) ? Door.Relay : Door.Stranger;
+    }
+    static Door AtDoor() => AtDoor(web.BaseAddress.Port);
+    static IPEndPoint? Connecting(ServicePoint to, IPEndPoint there, int tries) => AtDoor() == Door.Relay ? null : throw new WebException("not Relay"); // then no connection is made
+
     // ---- the key
 
     static string Print() { var f = new FileInfo(Exe); return $"{f.Length} {f.LastWriteTimeUtc.Ticks}"; }
@@ -132,6 +153,7 @@ sealed class RelayLink : IRelay
     /// <summary>What Relay's program prints, or null when it did not work.</summary>
     static string? Run(string arguments)
     {
+        if (AtDoor() == Door.Stranger) { Log.Write("Another program is at Relay's address"); return null; } // Relay's program would send it the key that may do everything
         using var p = Process.Start(new ProcessStartInfo(Exe, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8 })!;
         var said = p.StandardOutput.ReadToEndAsync(); _ = p.StandardError.ReadToEndAsync().ContinueWith(t => t.Exception);
         if (!p.WaitForExit(60000)) { try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } return null; }
@@ -189,6 +211,7 @@ sealed class RelayLink : IRelay
         var body = new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["method"] = method }; if (with != null) body["params"] = with; if (id > 0) body["id"] = id;
         using var ask = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent(Account.Text(body), Encoding.UTF8, "application/json") }; Head(ask, to);
         ask.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json")); ask.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream")); ask.Headers.ExpectContinue = false;
+        if (AtDoor() != Door.Relay) throw new RelayProblem("it is not at its address", true); ServicePointManager.FindServicePoint(web.BaseAddress).BindIPEndPointDelegate = Connecting; // set each time: Windows forgets it when nothing was asked for a while
         var a = await web.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false); if (a.IsSuccessStatusCode) return a;
         using (a) { if (a.StatusCode == HttpStatusCode.Unauthorized) { ForgetKey(); throw new RelayProblem("the key is not known", true); } if (to != null && a.StatusCode == HttpStatusCode.NotFound) throw new NoSession(); throw new RelayProblem($"{(int)a.StatusCode}", false); }
     }

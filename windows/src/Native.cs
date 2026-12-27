@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace MyApps;
@@ -20,6 +22,40 @@ static class Native
     {
         var h = OpenProcess(0x1000, false, process); if (h == IntPtr.Zero) return null;
         try { var name = new System.Text.StringBuilder(1024); var size = name.Capacity; return QueryFullProcessImageName(h, 0, name, ref size) ? name.ToString() : null; } finally { CloseHandle(h); }
+    }
+
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool sorted, int family, int kind, uint reserved);
+
+    /// <summary>False when the process belongs to somebody else. Of one that runs as admin Windows does not tell, so then true: its program has to say it.</summary>
+    public static bool MayBeMine(int process)
+    {
+        var h = OpenProcess(0x1000, false, process); if (h == IntPtr.Zero) return false;
+        try
+        {
+            if (!OpenProcessToken(h, 8, out var t)) return true;
+            try { using var its = new System.Security.Principal.WindowsIdentity(t); using var me = System.Security.Principal.WindowsIdentity.GetCurrent(); return its.User == me.User; } finally { CloseHandle(t); }
+        }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>The processes that a connection to 127.0.0.1:`port` can reach: those at that very address, or else those at all addresses. Null when Windows does not tell.</summary>
+    public static List<int>? Listeners(int port)
+    {
+        static int Port(byte[] b, int at) => b[at] << 8 | b[at + 1]; // as on the wire
+        if (Table(2, 24) is not { } four) return null; var here = four.Where(r => Port(r, 8) == port).ToList(); var exact = here.Where(r => new System.Net.IPAddress(r.Skip(4).Take(4).ToArray()).Equals(System.Net.IPAddress.Loopback)).ToList();
+        if (exact.Count == 0) exact = here.Where(r => BitConverter.ToInt32(r, 4) == 0).ToList(); if (exact.Count > 0) return exact.Select(r => BitConverter.ToInt32(r, 20)).ToList();
+        return Table(23, 56)?.Where(r => Port(r, 20) == port && r.Take(10).All(b => b == 0) && r[15] != 1).Select(r => BitConverter.ToInt32(r, 52)).ToList(); // one for IPv6 can take IPv4 too
+    }
+    static List<byte[]>? Table(int family, int row)
+    {
+        var size = 0; GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, 3, 0);
+        for (var i = 0; i < 5; i++) // it can grow between two calls
+        {
+            size += 4096; var p = Marshal.AllocHGlobal(size);
+            try { if (GetExtendedTcpTable(p, ref size, false, family, 3, 0) == 0) return Enumerable.Range(0, Marshal.ReadInt32(p)).Select(n => { var b = new byte[row]; Marshal.Copy(p + 4 + n * row, b, 0, row); return b; }).ToList(); } finally { Marshal.FreeHGlobal(p); }
+        }
+        return null;
     }
 
     /// <summary>How long nobody has touched the keyboard or mouse.</summary>
