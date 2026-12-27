@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { openVault } from '../vault.js';
-import { CLIP, FALL, start, STORE } from './people.js';
+import { openGate } from '../app.js';
+import { APPS, CLIP, CREW, FALL, start, STORE } from './people.js';
 
-let s; before(async () => { s = await start({ limits: { person: 20000, item: 5000, people: 40, batch: 10, page: 6000 } }); }); after(() => s.stop());
+let s; before(async () => { s = await start({ apps: APPS.map(a => a === CREW ? { package: CREW, megabytes: 0.03 } : a), limits: { app: 20000, item: 5000, people: 40, batch: 10, page: 6000 } }); }); after(() => s.stop());
 const app = async (key, pkg = CLIP) => (await s.call('POST', '/v1/apps', { app: pkg }, key)).key;
 const push = (key, changes, epoch) => s.call('POST', '/v1/sync', { changes, epoch }, key);
 const pull = (key, after = 0, epoch = '') => s.call('GET', `/v1/sync?after=${after}${epoch && `&epoch=${epoch}`}`, null, key);
@@ -82,7 +83,7 @@ test('an app signed in by itself leaves no device behind when it signs out', asy
 
 test('removing an app takes its data and starts it again; deleting the account takes everything', async () => {
   const store = (await s.signIn('jon', 'pc')).key; let clip = await app(store); const first = await push(clip, [{ id: 'a', at: T, data: 'x'.repeat(1000) }]);
-  let me = await s.call('GET', '/v1/account', null, store); assert.deepEqual([me.used, me.apps], [1200, [{ package: CLIP, used: 1200 }]]);
+  let me = await s.call('GET', '/v1/account', null, store); assert.deepEqual([me.used, me.apps], [1200, [{ package: CLIP, used: 1200, limit: 20000 }]]);
   await s.call('DELETE', `/v1/apps/${CLIP}`, null, store); assert.equal((await pull(clip)).status, 401); me = await s.call('GET', '/v1/account', null, store); assert.deepEqual([me.used, me.apps], [0, []]);
   clip = await app(store); assert.equal((await pull(clip, first.last, first.epoch)).reset, true); await push(clip, [{ id: 'b', at: T, data: 'y' }]); assert.equal((await push(clip, [{ id: 'c', at: T, data: 'y' }], first.epoch)).reset, true);
   const del = async who => { const { nonce } = await s.call('POST', '/v1/nonce'); return (await s.call('POST', '/v1/delete-account', { nonce, idToken: s.google.token(who, { nonce }) }, store)).status; };
@@ -96,7 +97,25 @@ test('limits: size of an item, of a person, how many at once, and pages', async 
   assert.equal((await push(k, [big(1), big(2), big(3), big(4)])).status, 200); assert.equal((await push(k, [big(5)])).code, 'full'); assert.equal((await push(k, [{ id: 'i1', at: T + 1, data: null }])).status, 200); assert.equal((await push(k, [{ ...big(5), at: T }])).status, 200);
   let after = 0, n = 0, pages = 0, r; do { r = await pull(k, after); n += r.changes.length; after = r.last; pages++; } while (r.more); assert.equal(n, 5); assert.ok(pages >= 4);
   for (const c of [{ id: '../x', at: T, data: '' }, { id: 'a', at: 1.5, data: '' }, { id: 'a', at: T, data: 5 }, null]) assert.equal((await push(k, [c])).status, 400);
+  assert.equal((await s.call('POST', '/v1/sign-in', { app: CLIP, more: 'x'.repeat(70000) })).code, 'too-much'); // only sync may send a lot
   const codes = []; for (let i = 0; i < 35; i++) codes.push((await s.call('POST', '/v1/nonce', undefined, undefined, '9.9.9.9')).status); assert.ok(codes.includes(429) && codes[0] === 200);
+});
+
+test('each app has its own space, and everyone is told the limits', async () => {
+  const store = (await s.signIn('pat', 'pc')).key, clip = await app(store), crew = await app(store, CREW), big = n => ({ id: `i${n}`, at: T, data: 'z'.repeat(4000) });
+  assert.deepEqual((await pull(clip)).limits, { item: 5000 }); // before anything was saved
+  assert.equal((await push(clip, [1, 2, 3, 4].map(big))).status, 200); const full = await push(clip, [big(5)]); assert.deepEqual([full.status, full.code], [413, 'full']);
+  const other = await push(crew, [1, 2, 3, 4, 5, 6, 7].map(big)); assert.deepEqual([other.status, other.limits], [200, { item: 5000 }]); assert.equal((await push(crew, [big(8)])).code, 'full'); // its neighbour is full, this one has more room
+  const me = await s.call('GET', '/v1/account', null, store); assert.deepEqual([me.used, me.limit], [16800 + 29400, 20000 + 31457.28]); assert.deepEqual(me.apps, [{ package: CLIP, used: 16800, limit: 20000 }, { package: CREW, used: 29400, limit: 31457.28 }]);
+  assert.equal((await push(clip, [{ id: 'i1', at: T + 1, data: null }, big(5)])).status, 200); assert.equal((await s.call('GET', '/v1/account', null, (await s.signIn('quy', 'pc')).key)).limit, 20000);
+  // How the SDK learns the limit before it sends anything: a number that is never reached costs the server nothing.
+  const ask = await pull(crew, Number.MAX_SAFE_INTEGER); assert.deepEqual([ask.reset, ask.changes, ask.limits], [true, [], { item: 5000 }]);
+});
+
+test('big questions wait for each other, small ones do not, and nobody waits for ever', async () => {
+  const enter = openGate(1e6, 60), a = await enter(6e5), done = []; const b = enter(6e5).then(f => { done.push('b'); return f; }), c = enter(3e5).then(f => { done.push('c'); return f; });
+  (await enter(1000))(); await new Promise(r => setTimeout(r, 10)); assert.deepEqual(done, []); a(); a(); (await b)(); (await c)(); assert.deepEqual(done, ['b', 'c']);
+  const all = await enter(5e9); await assert.rejects(enter(1e5), e => e.status === 503 && e.code === 'busy'); all(); (await enter(1e6))(); // more than there is room for goes alone
 });
 
 test('a copy of the database says nothing, and pieces cannot be swapped', async () => {

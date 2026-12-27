@@ -5,10 +5,10 @@ import { openGoogle } from '../google.js';
 import { openVault } from '../vault.js';
 import { startMysql } from './mysql.js';
 
-export const APPS = ['com.arafeh.myapps', 'com.arafeh.clipvault', 'com.stackfall.game'], [STORE, CLIP, FALL] = APPS;
+export const APPS = ['com.arafeh.myapps', 'com.arafeh.clipvault', 'com.stackfall.game', 'com.arafeh.crew'], [STORE, CLIP, FALL, CREW] = APPS;
 
 /** The real server on a real MySQL, and a stand-in for Google that signs its answers the same way. */
-export async function start({ port = 0, limits } = {}) {
+export async function start({ port = 0, limits, apps = APPS } = {}) {
   const sql = await startMysql(), db = await openDb(sql.env); await db.migrate(); await db.migrate();
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 }), codes = new Map(), b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
   const google = {
@@ -27,7 +27,7 @@ export async function start({ port = 0, limits } = {}) {
     return ok ? answer({ id_token: google.token(c.who, { aud: 'windows' }) }) : answer({ error: 'invalid_grant' }, 400);
   };
   const master = randomBytes(32).toString('base64'), errors = [];
-  const server = createApp({ db, vault: openVault(master), google: openGoogle({ web: 'web', windows: 'windows', windowsSecret: 'secret' }, ask), apps: APPS, limits, log: e => errors.push(e) });
+  const server = createApp({ db, vault: openVault(master), google: openGoogle({ web: 'web', windows: 'windows', windowsSecret: 'secret' }, ask), apps, limits, log: e => errors.push(e) });
   await new Promise(r => server.listen(port, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`; let ip = 0;
   async function call(method, path, body, key, from) {

@@ -27,6 +27,7 @@ const control = createServer(async (req, res) => {
       else for (const d of (await s.call('GET', '/v1/account', null, key)).devices) if (!d.thisOne) await s.call('DELETE', `/v1/devices/${d.id}`, null, key);
     }
     if (u.pathname === '/down') down = true; if (u.pathname === '/up') down = false;
+    if (u.pathname === '/memory') out = String(Math.round(process.resourceUsage().maxRSS / 1024)); // the most it ever had, in MB
     if (u.pathname === '/errors') out = s.errors.map(e => e.stack).join('\n') || 'none';
     res.end(out);
   } catch (e) { res.writeHead(500).end(String(e.stack)); }
