@@ -11,7 +11,7 @@ const MB = 1024 * 1024;
 // boxes: how much of busy the questions and answers of the AI may have (test/load-ai.js measures both together).
 // one, oneBoxes: how much of both one person may have; the rest of theirs waits outside, in nobody's way. Whoever is slower than wait keeps others out,
 // so when somebody has waited for a third of it, what has been coming or leaving for `slow` with less than `speed` a second gives way, and a big box has to be here within `send` in any case.
-export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 14 * MB, boxes: 4 * MB, wait: 15000, one: 9 * MB, oneBoxes: 0.75 * MB, slow: 10000, speed: MB, send: 12000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
+export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 14 * MB, boxes: 4 * MB, wait: 15000, one: 9 * MB, oneBoxes: 0.75 * MB, slow: 5000, speed: MB, send: 12000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
 const ITEM = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 /** Lets big questions in one after the other when together they would take too much memory. Small ones never wait. `after` hears the size of what left. */
