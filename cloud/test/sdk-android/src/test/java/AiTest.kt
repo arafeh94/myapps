@@ -109,7 +109,7 @@ class AiTest {
     @Test fun everyState() {
         val s = Store("ada"); val k = keyboard(s); assertEquals(AiState.SignedOut, k.cloud.ai.state); assertEquals("!signed-out", k.says("x")); assertTrue("${s.asked}", s.asked.isEmpty())
         s.allow(); k.cloud.start(); k.cloud.live = true; k.cloud.signedIn(null); assertEquals(AiState.Checking, k.cloud.ai.state); until("no PC") { k.cloud.ai.state == AiState.Off && !k.cloud.ai.offline }; assertEquals("!off", k.says("x"))
-        until("it listens for it", 40) { /* here the old line only closes when the server says something, every 25 seconds */ "GET /v1/listen?ai=1" in s.asked }; Thread.sleep(500)
+        until("it listens for it", 90) { /* here the old line only closes when the server says something, every 25 seconds, and it can miss one */ "GET /v1/listen?ai=1" in s.asked }; Thread.sleep(500)
         pc("ada", "&state=needs-allow"); until("a PC came, by itself") { k.told.lastOrNull() == CloudAi(AiState.NeedsAllow) }; assertEquals("!needs-allow", k.says("x"))
         var now: CloudAi? = null; k.cloud.allowAi { now = it }; until("allow") { now != null }; assertEquals(CloudAi(AiState.NeedsAllow), now); until("the PC was told") { "wants" in pc("ada").getJSONArray("heard").list() }
         pc("ada", "&state=ready"); until("allowed") { k.told.last().state == AiState.Ready }; assertEquals(listOf(65536, 262144), listOf(k.cloud.ai.questionLimit, k.cloud.ai.answerLimit)); assertEquals("|x", k.says("x"))
