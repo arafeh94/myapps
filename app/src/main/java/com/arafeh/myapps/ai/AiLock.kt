@@ -42,6 +42,8 @@ object AiLock {
         return n
     }
 
+    fun isKey(key: String) = try { modulus(key); true } catch (_: Unreadable) { false }
+
     fun lockQuestion(pcKey: String, where: Where, text: ByteArray, k: ByteArray = fresh(32), iv: ByteArray = fresh(IV)): Question {
         val pc = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(BigInteger(1, modulus(pcKey)), BigInteger.valueOf(65537)))
         val rsa = Cipher.getInstance("RSA/ECB/OAEPwithSHA-256andMGF1Padding").apply { init(Cipher.ENCRYPT_MODE, pc, OAEP) }

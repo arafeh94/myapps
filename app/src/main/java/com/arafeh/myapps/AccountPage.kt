@@ -55,6 +55,7 @@ fun savedText(bytes: Long, limit: Long = 0) = if (bytes < 1000) "Nothing saved y
     val p = LocalPalette.current; val from = LocalContext.current as Activity
     var sure by remember { mutableStateOf<Sure?>(null) }
     LaunchedEffect(Unit) { accounts.seen(); accounts.refresh() }
+    LaunchedEffect(s.account) { if (s.account != null) accounts.lookAtPc() }
     @Composable fun act(text: String, color: Color = p.accent, run: () -> Unit) =
         Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(enabled = !s.busy, role = Role.Button, onClick = run).padding(horizontal = 10.dp), Alignment.Center) { Words(text, 14, color, true) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 24.dp), Arrangement.spacedBy(12.dp)) {
@@ -76,6 +77,10 @@ fun savedText(bytes: Long, limit: Long = 0) = if (bytes < 1000) "Nothing saved y
                         act("Remove") { sure = Sure("Remove $name?", "What $name saved in your account is deleted, and it is signed out on all your devices. What is on the devices stays.", "Remove", true) { accounts.removeApp(x.id) } }
                     }
                 } }
+            }
+            s.pc?.let { pc ->
+                Words("AI for apps", 18, bold = true, modifier = Modifier.padding(horizontal = 24.dp))
+                Card { Line(Icons.Computer, a.devices.find { it.id == pc.id }?.name ?: "Your PC", (if (pc.on) "On, answers your apps" else "Off now") + (pc.pc?.let { "\nCode ${it.code}" } ?: ""), lines = 4) {} } // a code is never cut off
             }
         }
         Card {
@@ -100,10 +105,10 @@ fun savedText(bytes: Long, limit: Long = 0) = if (bytes < 1000) "Nothing saved y
     }
 }
 
-@Composable private fun Line(icon: ImageVector, title: String, sub: String, app: StoreApp? = null, end: @Composable () -> Unit) =
+@Composable private fun Line(icon: ImageVector, title: String, sub: String, app: StoreApp? = null, lines: Int = 2, end: @Composable () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         if (app != null) AppIcon(app, 48.dp) else Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(LocalPalette.current.tonal), Alignment.Center) { Glyph(icon, null, LocalPalette.current.onTonal, 26.dp) }
-        Column(Modifier.weight(1f)) { Words(title, 16, bold = true, lines = 1); Words(sub, 14, LocalPalette.current.muted, lines = 2) }
+        Column(Modifier.weight(1f)) { Words(title, 16, bold = true, lines = 1); Words(sub, 14, LocalPalette.current.muted, lines = lines) }
         end()
     }
 

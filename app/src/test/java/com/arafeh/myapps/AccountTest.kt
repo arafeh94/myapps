@@ -1,5 +1,6 @@
 package com.arafeh.myapps
 
+import com.arafeh.myapps.ai.AiPc
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +19,16 @@ class AccountTest {
         assertEquals(listOf("Pixel 9", "Laptop"), a.devices.map { it.name }) // this phone comes first
         assertEquals(2_100_000L, a.apps[0].used)
         assertEquals(listOf(0L, 104_857_600L), a.apps.map { it.limit }) // an older server doesn't say
+    }
+    @Test fun saysWhichPcAnswers() {
+        val keys = List(2) { i -> java.util.Base64.getEncoder().encodeToString(ByteArray(384) { if (it == 0) -1 else (i * 2 + 1).toByte() }) }; val a = AiPc("a", keys[0]); val b = AiPc("b", keys[1])
+        fun now(answering: String?, on: List<AiPc>, known: List<AiPc> = listOf(), devices: Set<String> = setOf("a", "b")) =
+            pcNow(JSONObject().put("answering", answering ?: JSONObject.NULL).put("pcs", org.json.JSONArray(on.map { JSONObject().put("id", it.id).put("key", it.key) })), known, devices)
+        assertEquals(PcNow("b", true, b), now("b", listOf(a, b))); assertEquals(PcNow("a", true, a), now(null, listOf(a, b)))
+        assertEquals(PcNow("b", false, b), now("b", listOf(a), listOf(a, b))); assertEquals(PcNow("b", false, null), now("b", listOf(a))) // off: its code only when this phone knows it
+        assertEquals(PcNow("a", false, a), now(null, listOf(), listOf(a))); assertEquals(null, now(null, listOf(), listOf(a), setOf("b"))); assertEquals(null, now(null, listOf(), listOf(a, b))); assertEquals(null, now(null, listOf()))
+        assertEquals(null, now(null, listOf(AiPc("a", "no key")))) // never a code that isn't one
+        assertEquals(PcNow("a", true, AiPc("a", keys[1])), now("a", listOf(AiPc("a", keys[1])), listOf(a))) // what it uses now, not what it was
     }
     @Test fun tellsAboutNewDevicesOnce() {
         val now = listOf(device("me", true), device("laptop"))
