@@ -121,7 +121,7 @@ sealed class StoreProgram : Application
         if (keyboard) w.Activate(); w.Topmost = true; w.Topmost = false; // Windows may keep the app that asked in front
 #endif
     }
-    async Task SignIn() { try { if (await Asked(null)) window?.GoAccount(); } catch (Refusal) { } }
+    async Task SignIn() { try { if (await Asked(null) && window is { InAi: false } w) w.GoAccount(); } catch (Refusal) { } }
 
     /// <summary>What other apps on this PC may ask. Only the store's own copy of an app is believed to be that app.</summary>
     async Task<Dictionary<string, object>> Answer(string want, string package, Dictionary<string, object> ask, Caller who, CancellationToken left)

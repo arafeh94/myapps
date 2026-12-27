@@ -32,6 +32,7 @@ sealed class Pick : Button
 sealed partial class MainWindow
 {
     AiView? aiPage;
+    internal bool InAi => aiPage != null;
     void OpenAi() { aiPage = new AiView(this); Draw(true); }
     void CloseAi() { aiPage?.Dispose(); aiPage = null; }
 
@@ -65,7 +66,7 @@ sealed partial class MainWindow
     sealed class AiView : StackPanel, IDisposable
     {
         readonly MainWindow window; readonly AiForApps ai; readonly DispatcherTimer look = new() { Interval = TimeSpan.FromSeconds(5) }; int looks;
-        readonly ToggleButton on; readonly Border need, none, list; readonly TextBlock needTitle, needText, code; readonly Button needButton; readonly FrameworkElement codeRow; readonly StackPanel ask, missing, pcRow; readonly Tiles ready; readonly Pick model, limit, pc; readonly StackPanel rows = new();
+        readonly ToggleButton on; readonly Border need, none, list; readonly TextBlock needTitle, needText, code; readonly Button needButton; readonly FrameworkElement codeRow, signRow; readonly StackPanel ask, missing, pcRow; readonly Tiles ready; readonly Pick model, limit, pc; readonly StackPanel rows = new();
         readonly Dictionary<AiApp, (ToggleButton Row, TextBlock Name, TextBlock Text, bool Known)> shown = []; Action needed = () => { };
 
         public AiView(MainWindow window)
@@ -87,6 +88,7 @@ sealed partial class MainWindow
             ready = new Tiles(400, 16); ready.Children.Add(Ui.Stack(Ui.Heading("AI").At(0, 0, 0, 10), Ui.Box(left, 0))); ready.Children.Add(Ui.Stack(Ui.Heading("Apps").At(0, 0, 0, 10), none, list));
             missing = Ui.Stack(Ui.Heading("AI").At(0, 0, 0, 10), need); ask = Ui.Stack(missing, ready).At(0, 26); Children.Add(ask);
             code = Ui.Words("", 14, bold: true); code.VerticalAlignment = VerticalAlignment.Center; var about = Ui.Words("", 14, Theme.Muted, wrap: true); var title = new Run("This PC's code") { FontWeight = FontWeights.SemiBold }; title.SetResourceReference(TextElement.ForegroundProperty, Theme.Text); about.Inlines.Add(title); about.Inlines.Add(new Run("\u2002 Your phone shows the same one when this PC answers.")); codeRow = Ui.Columns("* auto", about, code.At(16)).At(0, 26); Children.Add(codeRow);
+            var signIn = Ui.Button("Sign in", "Outline", () => window.AskSignIn?.Invoke(), "Sign in to My Apps", 36); signIn.VerticalAlignment = VerticalAlignment.Center; var why = Ui.Words("Questions from your phone need you to sign in.", 14, Theme.Muted, wrap: true); why.VerticalAlignment = VerticalAlignment.Center; signRow = Ui.Columns("* auto", why, signIn.At(16)).At(0, 22); Children.Add(signRow);
 
             ai.Changed += Update; look.Tick += Look; look.Start(); Update(); if (ai.On) _ = ai.Look(); _ = ai.LoadPcs();
         }
@@ -110,7 +112,7 @@ sealed partial class MainWindow
 
         public void Update()
         {
-            if (on.IsChecked != ai.On) on.IsChecked = ai.On; var state = ai.Relay.State; var fine = state == RelayState.Ready; See(ask, ai.On && state != RelayState.Unknown); See(missing, !fine); See(ready, fine); See(codeRow, fine && ai.On && ai.Key != null && window.account.SignedIn); if (!ai.On) return;
+            if (on.IsChecked != ai.On) on.IsChecked = ai.On; var state = ai.Relay.State; var fine = state == RelayState.Ready; See(ask, ai.On && state != RelayState.Unknown); See(missing, !fine); See(ready, fine); See(codeRow, fine && ai.On && ai.Key != null && window.account.SignedIn); See(signRow, ai.On && !window.account.SignedIn); if (!ai.On) return;
             switch (state)
             {
                 case RelayState.Missing: Need("Relay", "Connects your apps to the AI. Apps can ask when it is installed.", "Install", ai.GetRelay); break;
