@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,7 +18,7 @@ namespace MyApps;
 /// </summary>
 sealed class AiForApps
 {
-    public const string Ready = "ready", NeedsAllow = "needs-allow", Off = "off", NotDeclared = "not-declared", Limit = "limit", Failed = "failed";
+    public const string Ready = "ready", NeedsAllow = "needs-allow", Off = "off", NoAi = "no-ai", NotDeclared = "not-declared", Limit = "limit", Failed = "failed";
     /// <summary>In bytes of JSON, and seconds from asking to the answer.</summary>
     public const int MostQuestion = 64 * 1024, MostAnswer = 256 * 1024, Seconds = 120;
     const string Usual = "claude-haiku-5-5";
@@ -105,7 +106,11 @@ sealed class AiForApps
     static string Today => Now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public static int CountOf(AiApp a) => a.Day == Today ? a.Count : 0;
 
-    public string StateOf(StoreApp a) => !a.Latest.AsksAi ? NotDeclared : !On || Relay.State != RelayState.Ready || Model == null ? Off : EntryOf(a) is not { Allowed: true } e ? NeedsAllow : CountOf(e) >= Settings.AiLimit ? Limit : Ready;
+    /// <summary>Relay is there and an AI is signed in.</summary>
+    public bool Able => Relay.State == RelayState.Ready && Model != null;
+    public string StateOf(StoreApp a) => !On ? Off : !a.Latest.AsksAi ? NotDeclared : !Able ? NoAi : OwnState(a);
+    /// <summary>What counts for the app itself while this PC can answer.</summary>
+    public string OwnState(StoreApp a) => EntryOf(a) is not { Allowed: true } e ? NeedsAllow : CountOf(e) >= Settings.AiLimit ? Limit : Ready;
 
     AiApp Entry(StoreApp a)
     {
@@ -135,26 +140,26 @@ sealed class AiForApps
 
     public static string Words(string code) => code switch
     {
-        Off => "AI for apps is off. Open My Apps.", NeedsAllow => "Allow it in My Apps first.", NotDeclared => "This app may not ask the AI.", Limit => "That was enough for today. Try again tomorrow.", "too-many" => "Too many questions at once. Wait for one of them.",
+        Off => "AI for apps is off. Open My Apps.", NoAi => "Set up AI in My Apps first.", NeedsAllow => "Allow it in My Apps first.", NotDeclared => "This app may not ask the AI.", Limit => "That was enough for today. Try again tomorrow.", "too-many" => "Too many questions at once. Wait for one of them.",
         "question-too-big" => "That is too long to ask.", "answer-too-big" => "The answer is too long.", "expired" => "The AI took too long. Try again.", "cancelled" => "It was stopped.", _ => "The AI did not answer. Try again.",
     };
     public static Refusal No(string code) => new(code, Words(code));
     public void Check(StoreApp? a) { var s = a == null ? NotDeclared : StateOf(a); if (s == NeedsAllow) Seen(a!); if (s != Ready) throw No(s); }
 
     /// <summary>The answer of the AI, or a <see cref="Refusal"/>. When `stop` ends it, OperationCanceledException.</summary>
-    public async Task<string> Answer(StoreApp a, string text, string? instructions, CancellationToken stop)
+    public async Task<AiAnswer> Answer(StoreApp a, string text, string? instructions, string[]? parts, CancellationToken stop)
     {
-        Check(a); if (Size(Question(text, instructions)) > MostQuestion) throw No("question-too-big");
+        Check(a); if (Size(Question(text, instructions, parts)) > MostQuestion) throw No("question-too-big");
         var e = Entry(a); if (e.Day != Today) { e.Day = Today; e.Count = 0; } e.Count++; Settings.Save(); Say(); // before it is asked, so many at once can't pass the limit
         using var own = CancellationTokenSource.CreateLinkedTokenSource(stop); var me = (e, own); running.Add(me);
         try
         {
-            string answer;
-            try { answer = await relay.Ask(Model!, text, instructions, own.Token); }
+            AiAnswer answer;
+            try { answer = await relay.Ask(Model!, text, instructions, parts, own.Token); }
             catch (RelayProblem p)
             {
-                Log.Write("Relay: " + p.Message); var now = await Look(); own.Token.ThrowIfCancellationRequested(); if (!p.Again || now.State != RelayState.Ready || Model == null) throw No(Failed);
-                try { answer = await relay.Ask(Model, text, instructions, own.Token); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); throw No(Failed); }
+                Log.Write("Relay: " + p.Message); await Look(); own.Token.ThrowIfCancellationRequested(); if (!Able) throw No(NoAi); if (!p.Again) throw No(Failed);
+                try { answer = await relay.Ask(Model!, text, instructions, parts, own.Token); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); throw No(Failed); }
             }
             own.Token.ThrowIfCancellationRequested(); return Size(Reply(answer)) > MostAnswer ? throw No("answer-too-big") : answer;
         }
@@ -163,8 +168,15 @@ sealed class AiForApps
     }
 
     // What is inside a box. Written here and not by the serializer, which makes six letters of every ' and so more than what the limits count.
-    public static string Question(string text, string? instructions) => $"{{\"v\":1,\"text\":{Quoted(text)}{(string.IsNullOrEmpty(instructions) ? "" : $",\"instructions\":{Quoted(instructions!)}")}}}";
-    public static string Reply(string text) => $"{{\"v\":1,\"text\":{Quoted(text)}}}";
+    public static string Question(string text, string? instructions, string[]? parts = null) => $"{{\"v\":1,\"text\":{Quoted(text)}{(string.IsNullOrEmpty(instructions) ? "" : $",\"instructions\":{Quoted(instructions!)}")}{(parts == null ? "" : $",\"parts\":[{string.Join(",", parts.Select(Quoted))}]")}}}";
+    public static string Reply(AiAnswer a) => a.Parts == null ? $"{{\"v\":1,\"text\":{Quoted(a.Text)}}}" : "{\"v\":1,\"parts\":{" + string.Join(",", a.Parts.Select(p => Quoted(p.Key) + ":" + Quoted(p.Value))) + "}}";
+    /// <summary>What an app asks, out of its JSON: null when that is not as the contract says.</summary>
+    public static (string Text, string? Instructions, string[]? Parts)? Read(Dictionary<string, object> d)
+    {
+        if (!d.TryGetValue("text", out var t) || t is not string text) return null; d.TryGetValue("instructions", out var i); if (i is not (null or string)) return null;
+        if (!d.TryGetValue("parts", out var p) || p == null) return (text, i as string, null); if (p is string or IDictionary || p is not IEnumerable list) return null;
+        var names = list.Cast<object>().Select(n => n as string ?? "").ToArray(); return names.Length is >= 1 and <= 8 && names.All(n => Regex.IsMatch(n, @"\A[a-z][a-z0-9_]{0,31}\z")) && names.Distinct().Count() == names.Length ? (text, i as string, names) : null;
+    }
     static int Size(string s) => Encoding.UTF8.GetByteCount(s);
     static string Quoted(string s)
     {

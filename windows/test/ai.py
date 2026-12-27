@@ -5,6 +5,7 @@
 The real publish.py, store server and account server, a phone in Node, a stand-in for Relay, and a test build of the store.
 --relay: a folder with a built relay.exe and fake-cli.exe (Relay's target/release); that Relay then runs here too, with its own
 folder and port and a pretended AI.
+--real: with --relay, asks a real Claude four short questions as well, with the sign-in of this PC, and says how long they took.
 """
 import argparse, hashlib, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, winreg
 from pathlib import Path
@@ -14,7 +15,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 HERE = Path(__file__).resolve().parent; WIN = HERE.parent; REPO = WIN.parent
 CSC = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 JBR = Path(os.environ.get("JAVA_HOME") or r"C:\Program Files\Android\Android Studio\jbr"); ART = Path.home() / "Designs/my-apps/export"
-o = argparse.ArgumentParser(); o.add_argument("--shots", type=Path); o.add_argument("--relay", type=Path); o = o.parse_args()
+o = argparse.ArgumentParser(); o.add_argument("--shots", type=Path); o.add_argument("--relay", type=Path); o.add_argument("--real", action="store_true"); o = o.parse_args()
 
 work = Path(tempfile.mkdtemp(prefix="myapps-ai-")); root = work / work.name; local = root / "Local"; bin_ = local / "Relay/bin"; bin_.mkdir(parents=True); programs = local / "Programs"
 KEY = rf"Software\MyAppsTest\{root.name}"
@@ -88,9 +89,10 @@ try:
     t = ask("ai-state", exe=client); check("a copy from somewhere else is not the app", t["error"] == "unknown-app", t); t = ask("ai-ask", "hi", exe=other); check("nor is another app", t["error"] == "unknown-app", t); t = ask("ai-allow", exe=other, package=P); check("an app that did not declare it can't be allowed", t["state"] == "not-declared", t)
     play.write_text("ann\nDon't allow"); t = ask("ai-allow"); check("Don't allow", t["state"] == "needs-allow", t); play.write_text("ann\nAllow"); t = ask("ai-allow"); check("Allow", t["state"] == "ready", t); play.unlink(); before = len(asked()["asked"])
     secret = "a very private question"; t = ask("ai-ask", secret); check("an answer", t == dict(answer="It's from claude-haiku-5-5: مرحبا"), t); p = asked()["asked"][-1]["prompt"]; check("what the app wants and the text are kept apart", p.index("Be short.") < p.index("----- begin") < p.index(secret), p)
+    env["PARTS"] = "Bad"; t = ask("ai-ask", "x"); check("wrong names for the parts", t["error"] == "not-understood", t); env["PARTS"] = "formal,casual"; t = ask("ai-ask", "Hello"); del env["PARTS"]; check("answers in parts", t == dict(parts=dict(formal="formal: مرحبا", casual="casual: مرحبا")), t); before += 1
     t = ask("ai-ask", "é" * 33000); check("more than the limit", t["error"] == "question-too-big", t); t = ask("ai-ask", "x" * 900000); check("far more than the limit", t["error"] == "question-too-big", t); t = ask("ai-state", "x" * 9000); check("only a question may be long", "answer" not in t and "state" not in t, t)
     many = [begin("ai-ask", "HOLD:2500") for _ in range(4)]; wait("four at once", lambda: len(asked()["asked"]) == before + 5); t = ask("ai-ask", "five"); check("not a fifth", t["error"] == "too-many", t); t = ask("ai-state"); check("the others still find a place", t["state"] == "ready", t); check("all four are answered", all("answer" in end(*q) for q in many))
-    c = asked()["cancelled"]; p, f = begin("ai-ask", "HOLD:20000", leave=1500); p.wait(20); wait("an app that hangs up stops the AI", lambda: asked()["cancelled"] == c + 1); t = ask("ai-ask", "seven"); check("the seventh", "answer" in t, t); t = ask("ai-ask", "eight"); check("the limit of the day", t["error"] == "limit" and ask("ai-state")["state"] == "limit", t)
+    c = asked()["cancelled"]; p, f = begin("ai-ask", "HOLD:20000", leave=1500); p.wait(20); wait("an app that hangs up stops the AI", lambda: asked()["cancelled"] == c + 1); t = ask("ai-ask", "eight"); check("the last one", "answer" in t, t); t = ask("ai-ask", "nine"); check("the limit of the day", t["error"] == "limit" and ask("ai-state")["state"] == "limit", t)
     time.sleep(4); check("it stays without a window, though it does not start with Windows", processes(me) == first); check("Relay was only used as it should be", asked()["wrong"] == [], asked()["wrong"])
     kept = "".join(f.read_text(encoding="utf-8", errors="replace") for f in (local / "MyApps").glob("*") if f.is_file()); check("no question or answer is in the log, the settings or a file", secret not in kept and "HOLD" not in kept and "PLEASE" not in kept and "It's from" not in kept and "Be short" not in kept)
     subprocess.run(["powershell", "-NoProfile", "-Command", f"(New-Object Threading.EventWaitHandle($false, 'AutoReset', 'Local\\MyApps.Test.{root.name}.Quit')).Set()"], capture_output=True); wait("closed", lambda: not processes(me))
@@ -127,7 +129,9 @@ login_hint = "claude auth login"
         def up():
             try: return bool(get(f"http://127.0.0.1:{port}/health"))
             except Exception: return False
-        wait("a real Relay with its own folder", up, 30); shutil.rmtree(local / "MyApps", ignore_errors=True); t = store("ai-relay"); print("  ", t.strip().replace("\n", "\n   ")); check("the real Relay answers, refuses and fails as expected", t.count("ok ") == 4, t); wait("and stopped the AI when asked to", lambda: not processes(fake), 10)
+        wait("a real Relay with its own folder", up, 30); shutil.rmtree(local / "MyApps", ignore_errors=True); t = store("ai-relay"); print("  ", t.strip().replace("\n", "\n   ")); check("the real Relay answers, refuses and fails as expected", t.count("ok ") == 5, t); wait("and stopped the AI when asked to", lambda: not processes(fake), 10)
+        if o.real:
+            service.terminate(); service.wait(10); real = work / "relay-real"; (real / "providers").mkdir(parents=True); [shutil.copy(home / f, real) for f in ("relay.toml", "routes.toml")]; shutil.copy(o.relay.parent.parent / "starters/claude.toml", real / "providers"); env["RELAY_HOME"] = str(real); shutil.rmtree(local / "MyApps", ignore_errors=True); service = subprocess.Popen([str(bin_ / "relay.exe"), "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW); mine.append(service); wait("it runs with a real AI", up, 30); print(store("ai-real", seconds=400))
     print(f"\n{passed} checks passed")
 except BaseException:
     log = local / "MyApps/log.txt"; print(log.read_text(encoding="utf-8")[-4000:] if log.exists() else "no log"); raise

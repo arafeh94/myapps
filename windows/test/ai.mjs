@@ -21,11 +21,11 @@ async function phone(who, app) {
 /** Asks as My Apps on the phone does: the state, the lock, the wait, and the same id again after a restart. */
 async function ask(q) {
   const key = await phone(q.who, q.app), st = await call('GET', '/v1/ai', key), to = q.to ?? st.pc?.id; if (!to) return { code: st.state };
-  const id = q.id ?? randomBytes(16).toString('hex'), old = questions.get(id), where = { id, app: q.app, pc: to }, mine = old ?? lockQuestion(st.pc?.key ?? pcKey.key, where, JSON.stringify({ v: 1, text: q.text ?? 'hi', ...(q.instructions && { instructions: q.instructions }) }));
+  const id = q.id ?? randomBytes(16).toString('hex'), old = questions.get(id), where = { id, app: q.app, pc: to }, mine = old ?? lockQuestion(st.pc?.key ?? pcKey.key, where, JSON.stringify({ v: 1, text: q.text ?? 'hi', ...(q.instructions && { instructions: q.instructions }), ...(q.parts && { parts: q.parts.split(',') }) }));
   let box = mine.box; if (q.bad) { const b = Buffer.from(box, 'base64'); b[b.length - 1] ^= 1; box = b.toString('base64'); } questions.set(id, mine);
   let a = await call('POST', '/v1/ai/questions', key, { id, to, box }).catch(() => ({ state: 'working' })), again = false;
   while (a.state === 'working' || (a.code === 'gone' && !again)) { if (a.code === 'gone') { again = true; await sleep(Number(q.back ?? 1500)); a = await call('POST', '/v1/ai/questions', key, { id, to, box }).catch(() => ({ state: 'working' })); } else a = await call('GET', `/v1/ai/questions/${id}`, key).catch(async () => { await sleep(100); return { state: 'working' }; }); }
-  return a.state === 'answered' ? { answer: JSON.parse(openAnswer(mine.k, where, a.box)).text } : { code: a.code };
+  return a.state === 'answered' ? (({ v, text, ...rest }) => text === undefined ? rest : { answer: text })(JSON.parse(openAnswer(mine.k, where, a.box))) : { code: a.code };
 }
 
 // Relay: only what My Apps may use of it. Anything else is written down as wrong.
@@ -36,11 +36,16 @@ const relay = createServer(async (req, res) => {
   const m = JSON.parse(t), stream = () => res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': session }), say = result => res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result })}\n\n`);
   if (m.method === 'initialize') { stream(); return say({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'relay', version: '0' } }); }
   if (req.headers['mcp-session-id'] !== session) return res.writeHead(404).end(); if (m.method === 'notifications/cancelled') { cancelled++; return res.writeHead(202).end(); } if (m.method === 'notifications/initialized') return res.writeHead(202).end();
-  const a = m.params.arguments, names = Object.keys(a).sort().join(); if (m.method !== 'tools/call' || m.params.name !== 'ask' || a.mode !== 'answer' || names !== 'mode,model,prompt,provider') { wrong.push(`${m.method} ${m.params?.name} ${names} ${a?.mode}`); return res.writeHead(400).end(); }
+  const a = m.params.arguments, { schema, ...rest } = a ?? {}, names = Object.keys(rest).sort().join(); if (m.method !== 'tools/call' || m.params.name !== 'ask' || a.mode !== 'answer' || names !== 'mode,model,prompt,provider') { wrong.push(`${m.method} ${m.params?.name} ${names} ${a?.mode}`); return res.writeHead(400).end(); }
+  if (schema && (schema.additionalProperties !== false || Object.keys(schema).join() !== 'type,properties,required,additionalProperties' || Object.keys(schema.properties).join() !== schema.required.join())) wrong.push('schema');
   asked.push(a); stream(); res.write(': still here\n\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n'); const hold = /HOLD:(\d+)/.exec(a.prompt); if (hold) await sleep(Number(hold[1])); if (res.destroyed) return;
   const text = (o, isError) => say({ content: [{ type: 'text', text: JSON.stringify(o) }], ...(isError && { isError }) });
   if (a.prompt.includes('PLEASE FAIL')) return text({ answer: null, error: { kind: 'limit', message: `about ${a.prompt}` } }, true); if (a.prompt.includes('OTHER MODE')) return text({ answer: 'no', mode: 'auto' });
-  text({ answer: a.prompt.includes('BIG ANSWER') ? 'x'.repeat(300000) : `It's from ${a.model}: \u0645\u0631\u062d\u0628\u0627`, mode: 'answer', provider: a.provider, model: a.model });
+  if (schema && !a.prompt.includes('NO PARTS')) {
+    const json = Object.fromEntries(schema.required.map(p => [p, `${p}: \u0645\u0631\u062d\u0628\u0627`])), last = schema.required.at(-1); json.more = 'not asked for';
+    if (a.prompt.includes('PART MISSING')) delete json[last]; if (a.prompt.includes('PART EMPTY')) json[last] = ' \n'; if (a.prompt.includes('PART NUMBER')) json[last] = 5; return text({ answer: null, json, mode: 'answer' });
+  }
+  text({ json: null, answer: a.prompt.includes('BIG ANSWER') ? 'x'.repeat(300000) : `It's from ${a.model}: \u0645\u0631\u062d\u0628\u0627`, mode: 'answer', provider: a.provider, model: a.model });
 });
 
 const control = createServer(async (req, res) => {

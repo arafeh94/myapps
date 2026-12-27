@@ -145,8 +145,8 @@ sealed class StoreProgram : Application
         {
             if (want == "ai-ask")
             {
-                if (ask["text"] is not string text || ask.TryGetValue("instructions", out var i) && i is not (string or null)) throw new ArgumentException("No text"); using var time = CancellationTokenSource.CreateLinkedTokenSource(left); time.CancelAfter(AiForApps.Seconds * 1000);
-                try { return new() { ["answer"] = await ai.Answer(app, text, i as string, time.Token) }; } catch (OperationCanceledException) when (!left.IsCancellationRequested) { throw AiForApps.No("expired"); }
+                if (AiForApps.Read(ask) is not { } q) throw new ArgumentException("Not a question"); using var time = CancellationTokenSource.CreateLinkedTokenSource(left); time.CancelAfter(AiForApps.Seconds * 1000);
+                try { var a = await ai.Answer(app, q.Text, q.Instructions, q.Parts, time.Token); return a.Parts == null ? new() { ["answer"] = a.Text } : new() { ["parts"] = a.Parts.ToDictionary(p => p.Key, p => p.Value) }; } catch (OperationCanceledException) when (!left.IsCancellationRequested) { throw AiForApps.No("expired"); }
             }
             var state = want == "ai-allow" ? await ai.Wants(app, left) : ai.StateOf(app);
             return new() { ["state"] = state, ["limits"] = new Dictionary<string, object> { ["question"] = AiForApps.MostQuestion, ["answer"] = AiForApps.MostAnswer, ["seconds"] = AiForApps.Seconds } };

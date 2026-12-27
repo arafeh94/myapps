@@ -5,7 +5,7 @@ static class AiClient {
     static int Main(string[] a) {
         if (a.Length < 3) return 0; string said;
         using (var p = new NamedPipeClientStream(".", Environment.GetEnvironmentVariable("MYAPPS_TEST_PIPE"), PipeDirection.InOut, PipeOptions.Asynchronous)) try {
-            p.Connect(5000); var ask = new System.Collections.Generic.Dictionary<string, object> { { "v", 1 }, { "want", a[1] }, { "app", a[2] } }; if (a.Length > 3 && a[3] != "-") { ask["text"] = File.ReadAllText(a[3]); ask["instructions"] = "Be short."; }
+            p.Connect(5000); var ask = new System.Collections.Generic.Dictionary<string, object> { { "v", 1 }, { "want", a[1] }, { "app", a[2] } }; if (a.Length > 3 && a[3] != "-") { ask["text"] = File.ReadAllText(a[3]); ask["instructions"] = "Be short."; string parts = Environment.GetEnvironmentVariable("PARTS"); if (parts != null) ask["parts"] = parts.Split(','); }
             var b = Encoding.UTF8.GetBytes(new JavaScriptSerializer { MaxJsonLength = 9000000 }.Serialize(ask) + "\n"); p.Write(b, 0, b.Length); p.Flush();
             if (a.Length > 4) { Thread.Sleep(int.Parse(a[4])); said = "hung up"; } else using (var r = new StreamReader(p, Encoding.UTF8)) said = r.ReadLine() ?? "nothing";
         } catch (Exception e) { said = e.GetType().Name; }

@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace MyApps;
 
 /// <summary>
-/// Questions from the person's phones: docs/ai.md, "The PC". While this PC can answer, one connection to the server stays open and brings them; each is
+/// Questions from the person's phones: docs/ai.md, "The PC". While AI for apps is on, one connection to the server stays open and brings them; each is
 /// taken at once, opened, asked and answered with a lock that only the phone opens. Used from the window's thread only.
 /// </summary>
 sealed class AiLine(AiForApps ai, Account account)
@@ -27,8 +27,10 @@ sealed class AiLine(AiForApps ai, Account account)
     public bool Open { get; private set; }
 
     static Dictionary<string, object> Just(string name, object value) => new() { [name] = value };
-    Dictionary<string, object> Apps() => ai.Phone.Where(a => a.Latest.AsksAi).Take(100).ToDictionary(a => a.Id, a => (object)ai.StateOf(a));
-    bool Wanted => ai.On && ai.Relay.State == RelayState.Ready && ai.Model != null && ai.Key != null && account.PcId != null && !asleep && !replaced;
+    Dictionary<string, object> Apps() => ai.Phone.Where(a => a.Latest.AsksAi).Take(100).ToDictionary(a => a.Id, a => (object)ai.OwnState(a));
+    /// <summary>What the server passes on: each app's own state, and whether this PC's AI can answer at all.</summary>
+    Dictionary<string, object> News(params (string Name, object Value)[] more) { var d = new Dictionary<string, object> { ["apps"] = Apps(), ["ai"] = ai.Able }; foreach (var (n, v) in more) d[n] = v; return d; }
+    bool Wanted => ai.On && ai.Relay.State != RelayState.Unknown && ai.Key != null && account.PcId != null && !asleep && !replaced;
 
     /// <summary>Opens or closes the line, and says what changed. To be called after anything did.</summary>
     public void Update()
@@ -58,8 +60,8 @@ sealed class AiLine(AiForApps ai, Account account)
             using var one = CancellationTokenSource.CreateLinkedTokenSource(stop); var pc = account.PcId;
             try
             {
-                var apps = Apps(); sent = Account.Text(apps); sentAt = DateTime.UtcNow; hangUp = one;
-                using var a = await account.AiLine(new() { ["v"] = 1, ["key"] = ai.Key!.Public, ["apps"] = apps }, one.Token); using var end = one.Token.Register(() => a.Dispose());
+                sent = Account.Text(News()); sentAt = DateTime.UtcNow; hangUp = one;
+                using var a = await account.AiLine(News(("v", 1), ("key", ai.Key!.Public)), one.Token); using var end = one.Token.Register(() => a.Dispose());
                 using var s = new StreamReader(await a.Content.ReadAsStreamAsync(), Encoding.UTF8); var what = "";
                 while (true)
                 {
@@ -86,8 +88,8 @@ sealed class AiLine(AiForApps ai, Account account)
         {
             while (Open)
             {
-                var apps = Apps(); var text = Account.Text(apps); if (text == sent && (DateTime.UtcNow - sentAt).TotalMilliseconds < Often) return;
-                await account.Ai(HttpMethod.Post, "/apps", Just("apps", apps)); sent = text; sentAt = DateTime.UtcNow;
+                var news = News(); var text = Account.Text(news); if (text == sent && (DateTime.UtcNow - sentAt).TotalMilliseconds < Often) return;
+                await account.Ai(HttpMethod.Post, "/apps", news); sent = text; sentAt = DateTime.UtcNow;
             }
         }
         catch (Refusal e) when (e.Code == AiForApps.Off) { hangUp?.Cancel(); } // the server doesn't know this line any more
@@ -123,10 +125,10 @@ sealed class AiLine(AiForApps ai, Account account)
         Dictionary<string, object> reply;
         try
         {
-            var a = ai.Find(app, true); ai.Check(a); var inside = Account.Parse(ai.Key!.Open(id, app, pc, box, out var k)); if (inside["v"] is not 1 || inside["text"] is not string text) throw AiForApps.No(AiForApps.Failed);
-            var answer = await ai.Answer(a!, text, inside.TryGetValue("instructions", out var i) ? i as string : null, j.Stop.Token); reply = Just("box", AiKey.Lock(k, id, app, pc, AiForApps.Reply(answer)));
+            var a = ai.Find(app, true); ai.Check(a); var inside = Account.Parse(ai.Key!.Open(id, app, pc, box, out var k)); if (inside["v"] is not 1 || AiForApps.Read(inside) is not { } q) throw AiForApps.No(AiForApps.Failed);
+            var answer = await ai.Answer(a!, q.Text, q.Instructions, q.Parts, j.Stop.Token); reply = Just("box", AiKey.Lock(k, id, app, pc, AiForApps.Reply(answer)));
         }
-        catch (Refusal e) { reply = Just("failed", e.Code is AiForApps.Off or AiForApps.NeedsAllow or AiForApps.NotDeclared or AiForApps.Limit or "unreadable" or "answer-too-big" ? e.Code : AiForApps.Failed); }
+        catch (Refusal e) { reply = Just("failed", e.Code is AiForApps.Off or AiForApps.NoAi or AiForApps.NeedsAllow or AiForApps.NotDeclared or AiForApps.Limit or "unreadable" or "answer-too-big" ? e.Code : AiForApps.Failed); }
         catch (OperationCanceledException) { if (!j.Done) End(j); return; } // nobody waits for it any more
         catch (Exception e) { Log.Write("A question: " + e.GetType().Name); reply = Just("failed", AiForApps.Failed); } // without its message, which could have a piece of the question
         if (j.Done) return; j.Reply = reply; End(j); await Send(id, j, reply);
