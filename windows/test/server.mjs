@@ -6,7 +6,7 @@ import { createApp } from '../../server/app.js'; import { publish } from '../../
 const apps = new Map(), rel = []; let slow = false, offline = false, day = 0;
 const db = { ping: async () => 1, apps: async () => [...apps.values()], app: async p => apps.get(p), saveApp: async a => apps.set(a.package, { ...a, package_name: a.package }),
   releases: async pf => rel.filter(r => r.platform === pf).sort((a, b) => b.version_code - a.version_code), latest: async (p, pf) => (await db.releases(pf)).find(r => r.package_name === p),
-  addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, signed_text: r.signed, signature: r.signature, created_at: new Date(Date.now() - day * 864e5) }) };
+  addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, signed_text: r.signed, signature: r.signature, may_text: r.may, may_signature: r.maySignature, created_at: new Date(Date.now() - day * 864e5) }) };
 const filesDir = await mkdtemp(path.join(process.argv[2] ?? tmpdir(), 'files-')); const app = createApp({ db, filesDir });
 const front = createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
