@@ -42,7 +42,7 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | `failed` | the AI is there but gave no good answer, or not all `parts` | the person may |
 | `unreadable` | the PC couldn't open the box, usually because its key is new | My Apps gets the state again and asks once more, by itself |
 | `question-too-big`, `answer-too-big` | over the limit | no |
-| `too-many` | this person already has 4 questions open | when one is done |
+| `too-many` | this person already has 4 questions open, or answers that no app fetched yet | when one is done |
 | `gone` | the server doesn't know the question (any more), usually after a restart | see "When something breaks" |
 | `given` | the answer was handed out already | the person may |
 | `old-store` | My Apps on this device or the PC is from before this | say "Update My Apps" |
@@ -57,8 +57,10 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | The PC must take a question within | 8 s | `AI.take` |
 | The PC must be heard of while it works, every | 30 s (it says so every 10 s) | `AI.silent` |
 | An answer waits for the app | 60 s | `AI.keep` |
-| Questions open: one person / everybody | 4 / 200 | `AI.open`, `AI.all` |
+| Questions open: one person (with answers that wait to be fetched) / everybody | 4 / 200 | `AI.open`, `AI.all` |
 | Boxes held, all together | 8 MB | `AI.room` |
+| Boxes coming in at once, all together; the rest waits up to 15 s | 4 MB, of the 20 MB that all may use | `LIMITS.boxes` in `cloud/app.js` |
+| Who stops reading is cut off after | 30 s | `AI.stall` |
 | New questions: one app of a person / one person | 20 / 40 a minute | `AI.app`, `AI.person` |
 | Questions a day, for each app by itself | one number that the person sets, 200 to begin with; the answering PC keeps and counts it | My Apps for Windows |
 
@@ -90,7 +92,7 @@ Beside them, `"ai": false` says that this PC's AI can't answer now: every app in
 | `answering` | `{ "pc": "<32 hex>" }` or `{ "pc": null }` | the PC the person picked, right after `ready` and whenever it changes. `null`: nobody picked yet |
 | `question` | `{ "id", "app", "left", "box" }` (`left`: milliseconds until it expires) | take it at once |
 | `cancelled` | `{ "id" }` | stop the AI, forget it |
-| `wants` | `{ "app" }` | the person pressed Allow in an app on a phone: ask here, when it is still `needs-allow` |
+| `wants` | `{ "app", "from" }` | the person pressed Allow in an app on a phone: ask here, when it is still `needs-allow`. `from`: that phone's device id, for its name in `/v1/account`. It can be missing, or a device the PC doesn't know yet: then ask without a name |
 | `replaced` | `{}` | a newer line of this same PC took over: don't connect again from this one |
 | `signed-out` | `{}` | as on `/v1/listen` |
 
@@ -101,11 +103,12 @@ was not heard of for 11 minutes is closed. 409 `off`: there is no line, so conne
 
 **`POST /v1/ai/answering`** `{ "pc": "<device id>" }`: the person picked the answering PC. It may be any Windows device of theirs, also one that is off now; 404 `no-such-pc` otherwise. Works without a line. Answers `{ "answering": "<id>" }`.
 
-**`POST /v1/ai/questions/<id>/take`** `{}` within 8 seconds, then every 10 seconds while the AI works. Answers `{ "left": 95000 }`. A 404 `gone`, or a 410 with the
-code it ended with (`cancelled`, `expired`, `off`, `given`): stop, nobody waits for it.
+**`POST /v1/ai/questions/<id>/take`** `{}` within 8 seconds, then every 10 seconds while the AI works. Answers `{ "left": 95000 }`.
+- **410** with the code it ended with (`cancelled`, `expired`, `off`, `given`): stop, nobody waits for it.
+- **404 `gone`:** go on. The server restarted and forgot it, and the phone may send the same id again. Finish it, but not after the time in the last `left`, and keep the answer for 2 minutes. When the id comes again as a `question`, take it and send that answer.
 
 **`POST /v1/ai/questions/<id>/answer`** `{ "box": "..." }`, or `{ "failed": "no-ai" | "needs-allow" | "not-declared" | "limit" | "failed" | "unreadable" | "answer-too-big" }`. The first one counts; a second is 409
-`answered`, a late one 410 as above. `off` is sent here too, as `{ "failed": "off" }`, when Windows is about to sleep. 503 `busy`: try again after a second.
+`answered`, a late one 410 as above, and a 404 means: keep the answer, as above. `off` is sent here too, as `{ "failed": "off" }`, when Windows is about to sleep. 503 `busy`: try again after a second; that counts as a sign of life, like `take`.
 
 Turning it off, closing My Apps and going to sleep: answer `off` for what is in hand, then close the line.
 
@@ -133,7 +136,7 @@ The same `id` again from the same app never makes a second question: it waits fo
 
 **`POST /v1/ai/allow`** `{}` the person pressed Allow in the app: the answering PC hears `wants`, if the state is `needs-allow`. Answers `{ "state": ... }`; 3 in 10 minutes.
 
-**`GET /v1/listen?ai=1`** is the listening of today, and also gives `event: ai` with `{ "state": "ready" }` at the start and whenever it changes. **Only a listener that asks with `ai=1` ever gets it.** (The apps that are out
+**`GET /v1/listen?ai=1`** is the listening of today, and also gives `event: ai` with `{ "state": "ready" }` at the start, whenever it changes, and also when another PC answers now or its key is new, with the same state again: then the phone asks for the state, which has the `pc`. **Only a listener that asks with `ai=1` ever gets it.** (The apps that are out
 now would ignore it: both SDKs and both My Apps compare the lines they know and skip the rest. It is still not sent to them.)
 
 ### Several PCs
@@ -154,7 +157,7 @@ now would ignore it: both SDKs and both My Apps compare the lines they know and 
 | The line drops, question taken | The PC goes on, says `take` every 10 seconds, and answers with its key as usual |
 | The PC sleeps or dies with a question in hand | With notice: `off` at once. Without: `off` after 30 seconds of silence, and the line is dropped |
 | The answer's reply gets lost | The PC sends it again; 409 `answered` means it had arrived |
-| The server restarts | It forgets all questions. The PC's lines and the phone's waiting end, both connect again. The phone hears `gone` and may send **the same id and box** once more. The PC remembers every id for 10 minutes and its answer for 2: it never asks the AI twice for one id, but goes on or sends the answer it has. An id whose answer it no longer has: `failed` |
+| The server restarts | It forgets all questions. The PC's lines and the phone's waiting end, both connect again. The phone hears `gone` and may send **the same id and box** again. While it hears `off`, because the PC isn't back yet, it repeats that for up to 10 seconds. The PC remembers every id for 10 minutes and its answer for 2: it never asks the AI twice for one id, but goes on or sends the answer it has. An id whose answer it no longer has: `failed` |
 
 ## 4. The lock
 
@@ -214,12 +217,13 @@ Through `CloudProvider`, as today; new values for `method` in `call`. A My Apps 
 
 | `method` | In | Out, in the Bundle |
 |---|---|---|
-| `ai-state` | | `state`, `where`, `question` and `answer` (the limits, in bytes) |
+| `ai-state` | | `state`, `where`, `question` and `answer` (the limits, in bytes), `offline` (true: the state is `off` because this phone can't reach the server, so nobody knows about the PC; say "No connection") |
 | `ai-ask` | `arg`: the id (32 hex). `body`: a pipe with `{ "v": 1, "text", "instructions", "parts" }`, the last two optional | at once: `body`, a pipe with one JSON object when it is done: `{ "answer": "..." }`, with `parts` `{ "parts": { "<name>": "..." } }`, or `{ "error": "<code>", "message": "..." }` |
 | `ai-cancel` | `arg`: the id | |
-| `ai-allow` | | `state`. With `where: "phone"` the SDK starts the intent `com.arafeh.myapps.AI_ALLOW` |
+| `ai-allow` | | the same as `ai-state`. With `where: "phone"` the SDK starts the intent `com.arafeh.myapps.AI_ALLOW` |
 
 - When the app closes the answer's pipe or dies, My Apps cancels the question.
+- A question without internet ends with `offline`, not `off`.
 - `state` is `signed-out` when the app has no key: signing in comes first.
 - My Apps does the waiting, the trusted PC, the one retry after `unreadable` (with the state asked again and a new id), and the same id again after `gone`.
 
