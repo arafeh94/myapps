@@ -21,6 +21,10 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.arafeh.myapps.ai.Ai
+import com.arafeh.myapps.ai.AiLock
+import com.arafeh.myapps.ai.AiPc
+import com.arafeh.myapps.ai.AiPcs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +39,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.Locale
 
 data class Device(val id: String, val platform: String, val name: String, val os: String, val seen: Instant, val thisOne: Boolean)
 /** [limit] is what this app may save in the account, or 0 when the server is from before that. */
@@ -71,6 +77,16 @@ class Accounts(private val app: Application) {
     fun ended(pkg: String, key: String) {
         if (keyOf(pkg) != key) return
         if (pkg == app.packageName) forget() else p.edit { remove("app.$pkg") }
+    }
+    /** Which PCs this phone knows stays when somebody signs out: a server that was taken over could otherwise sign everybody out to be the first again. */
+    private val aiPrefs = app.getSharedPreferences("ai", Context.MODE_PRIVATE)
+    private fun aiPlace() = "pcs." + AiLock.hex(MessageDigest.getInstance("SHA-256").digest(state.value.email.lowercase(Locale.ROOT).toByteArray()))
+    /** Questions for the AI on the person's PC. */
+    val ai = Ai(AiPcs({ aiPrefs.getStringSet(aiPlace(), null).orEmpty() }, { aiPrefs.edit(commit = true) { putStringSet(aiPlace(), it) } }), ::ended, ::request)
+    /** For the screens: the PC that answers now, or null when it is off. [Ai.pcs] says whether this phone knows it, and accepts it. */
+    suspend fun answeringPc(): AiPc? {
+        val j = asMe("GET", "/v1/ai"); val on = j.getJSONArray("pcs").let { a -> List(a.length()) { i -> a.getJSONObject(i).run { AiPc(getString("id"), getString("key")) } } }
+        return if (j.isNull("answering")) on.firstOrNull() else on.find { it.id == j.getString("answering") }
     }
     private fun forget() { p.edit(commit = true) { clear() }; state.value = AccountState(); AccountJob.schedule(app, false) }
 
@@ -124,7 +140,7 @@ class Accounts(private val app: Application) {
     /** Google says again who this is, so an unlocked phone is not enough to delete everything. */
     fun deleteAccount(from: Activity) = run {
         val n = nonce(); val token = Google.ask(from, n) ?: return@run
-        asMe("POST", "/v1/delete-account", JSONObject().put("nonce", n).put("idToken", token)); forget()
+        asMe("POST", "/v1/delete-account", JSONObject().put("nonce", n).put("idToken", token)); aiPrefs.edit { remove(aiPlace()) }; forget()
     }
     fun seen() = state.update { it.copy(problem = null) }
 
