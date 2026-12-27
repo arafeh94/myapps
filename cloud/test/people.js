@@ -27,7 +27,7 @@ export async function start({ port = 0, limits, apps = APPS } = {}) {
     return ok ? answer({ id_token: google.token(c.who, { aud: 'windows' }) }) : answer({ error: 'invalid_grant' }, 400);
   };
   const master = randomBytes(32).toString('base64'), errors = [];
-  const server = createApp({ db, vault: openVault(master), google: openGoogle({ web: 'web', windows: 'windows', windowsSecret: 'secret' }, ask), apps, limits, log: e => errors.push(e) });
+  const make = limits => createApp({ db, vault: openVault(master), google: openGoogle({ web: 'web', windows: 'windows', windowsSecret: 'secret' }, ask), apps, limits, log: e => errors.push(e) }), server = make(limits);
   await new Promise(r => server.listen(port, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`; let ip = 0;
   async function call(method, path, body, key, from) {
@@ -45,5 +45,5 @@ export async function start({ port = 0, limits, apps = APPS } = {}) {
     const until = async f => { for (let i = 0; i < 100; i++) { if (f()) return; await new Promise(x => setTimeout(x, 30)); } throw new Error(`Never heard it: ${JSON.stringify(heard)}`); };
     await until(() => heard.length); return { heard, until, stop: () => stop.abort(), get ended() { return ended; } };
   }
-  return { base, db, google, call, signIn, hear, errors, master, stop: async () => { server.hangUp(); server.closeAllConnections(); await new Promise(r => server.close(r)); await db.close(); await sql.stop(); } };
+  return { base, db, google, make, call, signIn, hear, errors, master, stop: async () => { server.hangUp(); server.closeAllConnections(); await new Promise(r => server.close(r)); await db.close(); await sql.stop(); } };
 }

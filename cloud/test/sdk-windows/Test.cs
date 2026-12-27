@@ -31,13 +31,13 @@ sealed class PretendStore
 /// <summary>A pretend app on a pretend PC: a list of things, kept the way ClipVault keeps its own.</summary>
 sealed class Pc : IDisposable
 {
-    public readonly Dictionary<string, KeyValuePair<DateTime, string>> Things = new Dictionary<string, KeyValuePair<DateTime, string>>(); public readonly string Folder; public Cloud Cloud; public int SentAll, Out, Got; public bool Trip; public readonly PretendStore Store;
+    public readonly Dictionary<string, KeyValuePair<DateTime, string>> Things = new Dictionary<string, KeyValuePair<DateTime, string>>(); public readonly string Folder; public Cloud Cloud; public int SentAll, Out, Got, LimitThen; public bool Trip; public readonly PretendStore Store;
     public readonly List<Exception> Problems = new List<Exception>();
     public Pc(string name, string who) { Store = new PretendStore(name, who); Folder = Path.Combine(T.Root, name); Open(); }
     public void Open()
     {
         Cloud = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Folder, Server = T.Server, MyApps = T.Me, MyAppsPipe = Store.Pipe, Log = e => { lock (Problems) Problems.Add(e); } });
-        Cloud.SendEverything += () => { SentAll++; List<CloudChange> all; lock (Things) all = Things.Select(t => new CloudChange { Id = t.Key, Text = t.Value.Value, ChangedAt = t.Value.Key }).ToList(); Cloud.Save(all); };
+        Cloud.SendEverything += () => { SentAll++; LimitThen = Cloud.ItemLimit; List<CloudChange> all; lock (Things) all = Things.Select(t => new CloudChange { Id = t.Key, Text = t.Value.Value, ChangedAt = t.Value.Key }).ToList(); Cloud.Save(all); };
         Cloud.Changed += list => { if (Trip) { Trip = false; throw new InvalidOperationException("the app tripped"); } lock (Things) foreach (var c in list) { Got++; if (c.Deleted) Things.Remove(c.Id); else Things[c.Id] = new KeyValuePair<DateTime, string>(c.ChangedAt, c.Text); } };
         Cloud.SignedOut += () => Out++; Cloud.Start();
     }
@@ -52,7 +52,7 @@ sealed class Pc : IDisposable
 
 static class T
 {
-    public static readonly string Me = Assembly.GetExecutingAssembly().Location; public static string Root, Server, control; static int passed;
+    public static readonly string Me = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName; public static string Root, Server, control; static int passed;
     public static string Control(string path) { using (var w = new WebClient { Encoding = Encoding.UTF8 }) return w.DownloadString(control + path); }
     static void Check(string what, bool ok) { if (!ok) throw new Exception("FAILED: " + what); passed++; Console.WriteLine("ok " + what); }
     static void Until(string what, Func<bool> f, int seconds = 20) { var end = DateTime.UtcNow.AddSeconds(seconds); while (!f()) { if (DateTime.UtcNow > end) throw new Exception("Waited for: " + what); Thread.Sleep(20); } Check(what, true); }
@@ -67,13 +67,15 @@ static class T
     {
         var a = new Pc("pc", "ann"); var b = new Pc("laptop", "ann");
         a.Put("early", "made before signing in"); Check("without an account nothing waits to be sent", a.Cloud.NotSent == 0 && !a.Cloud.IsSignedIn);
+        var alone = new List<Exception>(); using (var quiet = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "alone"), Server = "http://127.0.0.1:1", MyApps = Path.Combine(Root, "MyApps.exe"), MyAppsPipe = a.Store.Pipe, Log = e => alone.Add(e) })) { quiet.Start(); quiet.Save("x", "y"); Thread.Sleep(1500); Check("an app nobody signed in to never looks for My Apps or its server", alone.Count == 0 && a.Store.Asked.Count == 0 && quiet.Status == CloudStatus.SignedOut && !quiet.HasMyApps); }
+        Check("before anything is known the limit is the small one", a.Cloud.ItemLimit == Cloud.MaxItemBytes);
         a.Store.Who = "nobody"; Check("saying no in My Apps is told", Code(a.Cloud.SignIn()) == "cancelled"); a.Store.Who = "crash"; Check("My Apps closing is told", Code(a.Cloud.SignIn()) == "cancelled");
         Func<string, string, Cloud> odd1 = (exe, pipe) => new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "quiet"), Server = Server, MyApps = exe, MyAppsPipe = pipe });
         using (var none = odd1(Path.Combine(Root, "MyApps.exe"), a.Store.Pipe)) Check("without My Apps nobody can sign in", !none.HasMyApps && Code(none.SignIn()) == "no-store");
         var asked = a.Store.Asked.Count; using (var other = odd1(Path.Combine(Environment.SystemDirectory, "cmd.exe"), a.Store.Pipe)) Check("a program that is not My Apps gets nothing", Code(other.SignIn()) == "not-my-apps" && a.Store.Asked.Count == asked);
         var stop = new CancellationTokenSource(); a.Store.Who = "asleep"; var going = a.Cloud.SignIn(stop.Token); Thread.Sleep(300); stop.Cancel(); Check("signing in can be stopped", Code(going) == "TaskCanceledException"); a.Store.Who = "ann"; Check("it says which app it is", a.Store.Asked.All(x => x == "{\"v\":1,\"want\":\"key\",\"app\":\"com.arafeh.clipvault\"}"));
         a.SignIn(); Check("signed in, with name and address", a.Cloud.IsSignedIn && a.Cloud.Name == "ann Lee" && a.Cloud.Email == "ann@example.com");
-        Until("what was there before is sent", () => a.Settled && a.SentAll == 1);
+        Until("what was there before is sent", () => a.Settled && a.SentAll == 1); Check("the limit is known when everything is sent", a.LimitThen == 4 * 1024 * 1024 && a.Cloud.ItemLimit == a.LimitThen);
         lock (b.Things) { b.Things["early"] = new KeyValuePair<DateTime, string>(DateTime.UtcNow.AddDays(-2), "older text"); b.Things["only-here"] = new KeyValuePair<DateTime, string>(DateTime.UtcNow.AddDays(-1), "from the laptop"); }
         b.SignIn(); Until("a second PC gets it, and the newer text wins", () => b["early"] == "made before signing in"); Until("and its own things reach the first", () => a["only-here"] == "from the laptop");
 
@@ -87,13 +89,22 @@ static class T
 
         b.Trip = true; a.Put("trip", "again"); Until("when the app trips over a change it comes again", () => b["trip"] == "again"); Check("and the problem is in the log", b.Problems.Any(e => e.Message == "the app tripped"));
         foreach (var f in Directory.GetFiles(a.Folder)) { var raw = File.ReadAllText(f, Encoding.GetEncoding(28591)); Check("the file " + Path.GetFileName(f) + " is encrypted", !raw.Contains("ann@") && !raw.Contains("ma_")); }
-        try { a.Cloud.Save("big", new string('x', Cloud.MaxItemBytes + 1)); Check("too big is refused", false); } catch (ArgumentException) { Check("too big is refused", true); }
+        try { a.Cloud.Save("big", new string('x', a.Cloud.ItemLimit + 1)); Check("too big is refused", false); } catch (ArgumentException) { Check("too big is refused", true); }
         try { a.Cloud.Save("a/b", ""); Check("a wrong id is refused", false); } catch (ArgumentException) { Check("a wrong id is refused", true); }
+
+        // A server from before the limits, with little space
+        Until("quiet before the old server", () => a.Settled && b.Settled); Control("/old"); a.Put("huge", new string('h', 3000000)); a.Put("tiny", "t"); Until("an old server: what is too big for it waits, the rest goes on", () => b["tiny"] == "t" && a.Cloud.NotSent == 1 && a.Cloud.ItemLimit == Cloud.MaxItemBytes, 60);
+        try { a.Cloud.Save("huge2", new string('h', 600000)); Check("and the app is told the smaller limit", false); } catch (ArgumentException) { Check("and the app is told the smaller limit", true); }
+        a.Put("fill1", new string('1', 400000)); Until("some room is left", () => b["fill1"] != null, 40); a.Put("fill2", new string('2', 400000)); Until("a full account is told", () => a.Cloud.Status == CloudStatus.Full, 40); a.Drop("fill1"); Until("deleting makes room for what waits", () => b["fill2"] != null && b["fill1"] == null && a.Cloud.Status == CloudStatus.UpToDate, 40);
+        Control("/new"); a.Put("tiny", "u"); Until("a new server: what was too big goes after all", () => b["huge"] != null && a.Settled && a.Cloud.ItemLimit == 4 * 1024 * 1024, 60);
+        a.Drop("huge"); a.Drop("fill2"); var most = a.Cloud.ItemLimit; var kinds = new[] { new string('a', most), string.Concat(Enumerable.Repeat("<a href=\"\\\">", most / 12)), new string('\u0001', most), string.Concat(Enumerable.Repeat("\u0645\ud83d\ude00", most / 6)) };
+        for (var i = 0; i < kinds.Length; i++) a.Put("big" + i, kinds[i]); Until("items of 4 MB arrive whole, whatever is in them", () => Enumerable.Range(0, kinds.Length).All(i => b["big" + i] == kinds[i]) && a.Settled, 120); for (var i = 0; i < kinds.Length; i++) a.Drop("big" + i); Until("and go again", () => a.Settled && b["big3"] == null, 60);
+        a.Put("half", "a\ud83d"); Until("half a sign does not stop anything", () => b["half"] == "a\ufffd"); a.Drop("half"); Until("gone too", () => a.Settled && b["half"] == null);
 
         var had = a.Count; Control("/remove-app?who=ann"); Until("removing the app from the account signs it out everywhere", () => a.Out == 1 && b.Out == 1 && !a.Cloud.IsSignedIn); Check("what the app has stays", a.Count == had);
         a.SignIn(); Until("signing in again sends everything", () => a.SentAll == 2 && a.Settled); b.Things.Clear(); b.SignIn(); Until("and an empty PC gets it all", () => b.Count == had, 40);
         Control("/sign-out-others?who=ann"); Until("a lost PC can be signed out from another device", () => a.Out == 2 && b.Out == 2);
-        a.SignIn(); Until("in again", () => a.Settled); a.Cloud.SignOut().Wait(); Check("signing out here", a.Out == 3 && a.Cloud.Status == CloudStatus.SignedOut);
+        a.SignIn(); Until("in again", () => a.Settled); Control("/down"); a.Put("late", new string('l', 4000000)); Until("away", () => a.Cloud.Status == CloudStatus.Offline); Control("/sign-out-others?who=ann"); Control("/up"); Until("signed out while something big waited", () => a.Out == 3, 40); a.SignIn(); Until("and in", () => a.Settled, 40); a.Cloud.SignOut().Wait(); Check("signing out here", a.Out == 4 && a.Cloud.Status == CloudStatus.SignedOut);
         var c = new Pc("other", "bob"); c.SignIn(); Until("another person sees nothing of it", () => c.Settled && c.Count == 0);
         from = DateTime.UtcNow; a.Dispose(); b.Dispose(); c.Dispose(); Check("closing is quick", (DateTime.UtcNow - from).TotalSeconds < 5);
         Check("no surprises in the server", Control("/errors") == "none");
