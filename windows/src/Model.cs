@@ -44,6 +44,10 @@ sealed class Release
     [DataMember(Name = "file")] public string File = "";
     [DataMember(Name = "signed")] public string? Signed;
     [DataMember(Name = "signature")] public string? Signature;
+    [DataMember(Name = "may")] public string? May;
+    [DataMember(Name = "maySignature")] public string? MaySignature;
+    /// <summary>It declared that it asks the AI. Set by <see cref="Trust"/>, and never without a good signature.</summary>
+    public bool AsksAi;
     /// <summary>What the signature vouches for. Set by <see cref="Trust"/>, and never without a good signature.</summary>
     public SignedRelease? Proof;
     public DateTime Date => DateTime.TryParse(DateText, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : DateTime.MinValue;

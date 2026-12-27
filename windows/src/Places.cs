@@ -11,6 +11,7 @@ static class Places
     static readonly string Root = Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT") ?? throw new InvalidOperationException("Set MYAPPS_TEST_ROOT");
     public static readonly string Server = Environment.GetEnvironmentVariable("MYAPPS_TEST_SERVER") ?? "http://127.0.0.1:9";
     public static readonly string Cloud = Environment.GetEnvironmentVariable("MYAPPS_TEST_CLOUD") ?? "http://127.0.0.1:9";
+    public static readonly string Relay = Environment.GetEnvironmentVariable("MYAPPS_TEST_RELAY") ?? "http://127.0.0.1:9";
     public static readonly string PipeEnd = ".test." + Path.GetFileName(Root);
     public static readonly string RegistryRoot = @"Software\MyAppsTest\" + Path.GetFileName(Root);
     public static readonly string Instance = @"Local\MyApps.Test." + Path.GetFileName(Root) + ".";
@@ -20,6 +21,7 @@ static class Places
 #else
     public const string Server = "https://ocivm0.tail663633.ts.net:10000";
     public const string Cloud = Server; // accounts and sync, on the same address under /v1
+    public const string Relay = "http://127.0.0.1:4791"; // on this PC only
     public const string PipeEnd = "";
     public const string RegistryRoot = @"Software\Microsoft\Windows\CurrentVersion";
     public const string Instance = @"Local\MyApps.Store.";

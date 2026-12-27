@@ -55,11 +55,30 @@ sealed class Trust(X509Certificate2 key)
         return apps.Where(a => a.Releases.Count > 0).ToList();
     }
 
+    bool Signed(string text, string signature)
+    {
+        using var rsa = key.GetRSAPublicKey(); return rsa.VerifyData(Encoding.UTF8.GetBytes(text), Convert.FromBase64String(signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    }
+
+    /// <summary>Which apps declared that they ask the AI: docs/ai.md, "Permission". One that did not, or not well, stays in the store as it is.</summary>
+    public List<StoreApp> Declared(List<StoreApp> apps)
+    {
+        foreach (var a in apps)
+            try { a.Latest.AsksAi = MayAsk(a, a.Latest); } catch (Exception e) when (e is Problem or FormatException or CryptographicException) { Log.Write($"{a.Id} {a.Latest.Name} may not ask the AI: {e.Message}"); }
+        return apps;
+    }
+    public bool MayAsk(StoreApp a, Release r)
+    {
+        if (r.May == null && r.MaySignature == null) return false;
+        if (r.May == null || r.MaySignature == null || !Signed(r.May, r.MaySignature)) throw new Problem("the signature is wrong");
+        var l = r.May.Split('\n'); if (l.Length != 7 || l[0] != "myapps-may 1" || !l[5].StartsWith("ai=", StringComparison.Ordinal) || l[6] != "") throw new Problem("unknown kind of declaration");
+        if (l[1] != "package=" + a.Id || l[2] != "platform=" + (a.IsPhone ? "android" : "windows") || l[3] != $"versionCode={r.Code}" || l[4] != "sha256=" + r.Sha256) throw new Problem("declared for something else");
+        return l[5].Substring(3).Split(',').Contains("ask");
+    }
+
     public SignedRelease Check(StoreApp a, Release r)
     {
-        if (r.Signed == null || r.Signature == null) throw new Problem("not signed");
-        using (var rsa = key.GetRSAPublicKey())
-            if (!rsa.VerifyData(Encoding.UTF8.GetBytes(r.Signed), Convert.FromBase64String(r.Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) throw new Problem("the signature is wrong");
+        if (r.Signed == null || r.Signature == null) throw new Problem("not signed"); if (!Signed(r.Signed, r.Signature)) throw new Problem("the signature is wrong");
         var lines = r.Signed.Split('\n');
         bool second = lines[0] == "myapps-release 2", third = lines[0] == "myapps-release 3"; // with an installer, and a package
         if (lines[0] != "myapps-release 1" && !second && !third || lines.Length != (second ? 10 : third ? 11 : 8) || lines[lines.Length - 1] != "") throw new Problem("unknown kind of signature");

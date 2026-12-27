@@ -7,6 +7,19 @@ using Microsoft.Win32;
 
 namespace MyApps;
 
+/// <summary>An app that asked the AI, or wanted to. The Allow counts for one platform: the same app on a phone is another one.</summary>
+[DataContract]
+sealed class AiApp
+{
+    [DataMember] public string Id = "";
+    [DataMember] public bool Phone;
+    [DataMember] public string Name = "";
+    [DataMember] public bool Allowed;
+    /// <summary>How many questions, and on which day that was.</summary>
+    [DataMember] public string Day = "";
+    [DataMember] public int Count;
+}
+
 [DataContract]
 sealed class Settings
 {
@@ -17,12 +30,18 @@ sealed class Settings
     /// <summary>The updates the person was already told about, as "package versionCode".</summary>
     [DataMember] public List<string> Told = [];
 
+    /// <summary>AI for apps. The model is "provider/model" in Relay, or empty for the usual one; the limit is for each app and day.</summary>
+    [DataMember] public bool Ai;
+    [DataMember] public string AiModel = "";
+    [DataMember] public int AiLimit = 200;
+    [DataMember] public List<AiApp> AiApps = [];
+
     static string FilePath => Path.Combine(Places.Data, "settings.json");
-    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = true; Told = []; }
+    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = true; Told = []; AiModel = ""; AiLimit = 200; AiApps = []; }
 
     public static Settings Load()
     {
-        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; return v; }
+        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; return v; }
         catch (Exception e) when (e is IOException or SerializationException or UnauthorizedAccessException) { return new Settings(); }
     }
 
