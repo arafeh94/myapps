@@ -193,7 +193,7 @@ class AiTest {
 
     /** Both PCs are ready all the time, so only the server's news of another one can tell. */
     @Test fun anotherPcIsToldByItself() {
-        val (k, s) = with("noa"); k.cloud.start(); k.cloud.ai; until("ready") { k.told.lastOrNull()?.state == AiState.Ready }; k.cloud.live = true; pc("noa", "&name=laptop"); Thread.sleep(1500); s.asked.clear()
+        val (k, s) = with("noa"); k.cloud.start(); k.cloud.ai; until("ready") { k.told.lastOrNull()?.state == AiState.Ready }; assertEquals("|a", k.says("a")); k.cloud.live = true; pc("noa", "&name=laptop"); Thread.sleep(1500); s.asked.clear()
         pc("noa", "&name=laptop&do=pick"); val from = System.nanoTime(); until("told") { k.told.last() == CloudAi(AiState.NeedsAllow, onPhone = true) }; assertTrue("at once", System.nanoTime() - from < 5_000_000_000); assertTrue("${s.asked}", s.asked.count { it == "ai-state" } in 1..2)
         s.ai.pcs.accept(s.ai.state(APP, s.key).pc!!); pc("noa", "&do=pick"); until("the first one again") { k.told.last().state == AiState.Ready }; assertEquals("|b", k.says("b"))
     }
