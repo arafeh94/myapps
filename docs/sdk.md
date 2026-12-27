@@ -18,10 +18,11 @@ the request to a service. Services are separate and can be added or restarted on
 ## Decided by the user
 - The drawing above: apps, SDK for Android and Windows, ocivm0 in the middle, services behind it.
 - There is a sign-in, with Google. (The store itself stays open: browse, download and update without an account.)
+- ClipVault's data is encrypted on the device, so the server can't read it. A new device is approved from one already
+  in use, or with a recovery code.
 
 ## Assumed until the user says otherwise
-- ClipVault's data is encrypted on the device, so the server can't read it. A new device is approved from one already
-  in use, or with a recovery code. An app with less private data can choose to skip this.
+- Other apps choose for themselves whether their data is encrypted the same way.
 - Sleeping Android phones are woken with Google's push service, which only carries "something changed".
 - When two devices change the same item, the newer change wins.
 - An app asks for sign-in only when a feature needs it.
