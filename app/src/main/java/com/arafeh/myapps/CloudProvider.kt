@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
@@ -84,8 +85,10 @@ class CloudProvider : ContentProvider() {
             try { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(said.toString().toByteArray()) } } catch (_: IOException) { /* the app no longer listens */ }
         }
         q?.let { watch(it, write) }
-        return Bundle().apply { putParcelable("body", read) }
+        return Bundle().apply { putParcelable("body", ParcelFileDescriptor(Given(read))) } // around it once more, because the app must read a class that it knows
     }
+    /** Closed here as soon as it is on its way to the app. Android leaves this end open too otherwise, and then nobody notices when the app is gone. */
+    private class Given(pipe: ParcelFileDescriptor) : ParcelFileDescriptor(pipe) { override fun writeToParcel(out: Parcel, flags: Int) = super.writeToParcel(out, flags or PARCELABLE_WRITE_RETURN_VALUE) }
     /** Stops the question when the app closes its end of the pipe, or dies: nobody else would say so. */
     private fun watch(q: Ai.Question, write: ParcelFileDescriptor) = thread(name = "My Apps question ends", isDaemon = true) {
         try {

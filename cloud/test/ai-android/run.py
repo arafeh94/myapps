@@ -14,7 +14,7 @@ def pc(more=""): return json.loads(tell("/pc?who=sam" + more))
 def until(what, ok, seconds=30):
     end = time.time() + seconds
     while not (r := ok()):
-        if time.time() > end: sys.exit(f"FAILED: {what}\n" + adb("logcat", "-d", "-v", "brief", "AITEST:V", "AITEST-problem:V", "AndroidRuntime:E", "*:S")[-4000:])
+        if time.time() > end: sys.exit("\n".join([f"FAILED: {what}"] + [ascii(l[:300]) for l in adb("logcat", "-d", "-v", "brief", "AITEST:V", "AITEST-problem:V", "AndroidRuntime:E", "*:S").splitlines()[-40:]]))
         time.sleep(0.3)
     print("ok", what, flush=True); return r
 def heard(what): return lambda: any(l.endswith(": " + what) for l in adb("logcat", "-d", "-v", "brief", "AITEST:V", "*:S").splitlines())
