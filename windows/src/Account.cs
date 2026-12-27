@@ -43,6 +43,9 @@ sealed class Account
     public bool SignedIn => key != null;
     public string Name { get; private set; } = "";
     public string Email { get; private set; } = "";
+    /// <summary>Tells accounts apart in the settings, without saying whose they are. Empty while nobody is signed in.</summary>
+    public string Tag { get { if (key == null) return ""; if (tagOf != Email) { using var sha = SHA256.Create(); tag = Url64(sha.ComputeHash(Encoding.UTF8.GetBytes("myapps|" + Email.ToLowerInvariant()))).Substring(0, 22); tagOf = Email; } return tag; } }
+    string? tagOf; string tag = "";
     public string Initial => (Name != "" ? Name : Email).Trim() is { Length: > 0 } n ? new StringInfo(n).SubstringByTextElements(0, 1).ToUpperInvariant() : "?";
     public List<Device>? Devices { get; private set; }
     public List<AccountApp> Apps { get; private set; } = [];

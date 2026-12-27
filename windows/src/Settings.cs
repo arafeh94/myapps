@@ -7,7 +7,10 @@ using Microsoft.Win32;
 
 namespace MyApps;
 
-/// <summary>An app that asked the AI, or wanted to. The Allow counts for one platform: the same app on a phone is another one.</summary>
+/// <summary>
+/// An app that asked the AI, or wanted to. The Allow counts for one platform: the same app on a phone is another one. It also counts only for who got the
+/// text then, and from a phone only for the account that was signed in.
+/// </summary>
 [DataContract]
 sealed class AiApp
 {
@@ -15,6 +18,10 @@ sealed class AiApp
     [DataMember] public bool Phone;
     [DataMember] public string Name = "";
     [DataMember] public bool Allowed;
+    /// <summary>Who the text goes to, as the person was told: "Claude".</summary>
+    [DataMember] public string? Maker;
+    /// <summary>For a phone: <see cref="Account.Tag"/>.</summary>
+    [DataMember] public string? Account;
     /// <summary>How many questions, and on which day that was.</summary>
     [DataMember] public string Day = "";
     [DataMember] public int Count;

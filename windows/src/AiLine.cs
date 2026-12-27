@@ -103,7 +103,7 @@ sealed class AiLine(AiForApps ai, Account account)
         switch (what)
         {
             case "answering": ai.Answering = Text("pc") is { Length: > 0 } p ? p : null; ai.Tell(); break;
-            case "wants": ai.WantsFromPhone(Text("app")); break;
+            case "wants": ai.WantsFromPhone(Text("app"), Text("from") is { Length: > 0 } f ? f : null); break;
             case "cancelled": if (jobs.TryGetValue(Text("id"), out var j) && !j.Done) { End(j); j.Stop.Cancel(); } break;
             case "question": Take(Text("id"), Text("app"), d.TryGetValue("left", out var left) && left is int ms ? Math.Max(1000, Math.Min(ms, AiForApps.Seconds * 1000)) : AiForApps.Seconds * 1000, Text("box"), pc); break;
         }

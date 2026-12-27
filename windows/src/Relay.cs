@@ -32,7 +32,7 @@ sealed class AiModel(string provider, string id)
     static string Words(string id) => string.Join(" ", id.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries).Select(w => w is "gpt" or "glm" ? w.ToUpperInvariant() : char.ToUpperInvariant(w[0]) + w.Substring(1)));
 }
 
-/// <summary>Logins: for each AI that is not signed in, the command that signs it in.</summary>
+/// <summary>Logins: the AIs that are not signed in and can be, each with its own settings folder, or "" for the usual one.</summary>
 sealed class RelayLook(RelayState state, List<AiModel>? models = null, Dictionary<string, string>? logins = null)
 {
     public readonly RelayState State = state; public readonly List<AiModel> Models = models ?? []; public readonly Dictionary<string, string> Logins = logins ?? [];
@@ -41,8 +41,11 @@ sealed class RelayLook(RelayState state, List<AiModel>? models = null, Dictionar
 /// <summary>One text, or with parts a text for each name that was asked for, in that order.</summary>
 sealed class AiAnswer(string text, List<KeyValuePair<string, string>>? parts = null) { public readonly string Text = text; public readonly List<KeyValuePair<string, string>>? Parts = parts; }
 
-/// <summary>Relay did not answer because of itself, not because of the question. Again: the question never got to an AI.</summary>
-sealed class RelayProblem(string what, bool again) : Exception(what) { public readonly bool Again = again; }
+/// <summary>
+/// Relay did not answer because of itself, not because of the question. Again: it is worth asking once more. Unfit: the AI is signed out,
+/// or Relay tried it and found that it does more than answer. It gets no questions until that is mended.
+/// </summary>
+sealed class RelayProblem(string what, bool again, bool unfit = false) : Exception(what) { public readonly bool Again = again, Unfit = unfit; }
 
 /// <summary>
 /// All that My Apps knows of Relay. An answer only ever comes from its answer-only mode: no tools, no files. When that is missing there is no
@@ -89,7 +92,7 @@ sealed class RelayLink : IRelay
             var here = Each(all["providers"]).ToList(); var able = here.Where(p => p["features"] is IEnumerable f && f.Cast<object>().Contains(Mode)).ToList();
             var before = here.Any(p => p["name"] is string n && n.Split('-')[0] == "claude" && !able.Contains(p)); if (able.Count == 0 && here.Count > 0) return new RelayLook(RelayState.Old); // its files are from before the mode
             string State(Dictionary<string, object> p) => p["auth"] is Dictionary<string, object> a ? a["state"] as string ?? "" : ""; var logins = new Dictionary<string, string>();
-            foreach (var p in able) if (State(p) == "signed_out" && ((Dictionary<string, object>)p["auth"]).TryGetValue("login_hint", out var h) && h is string hint && Regex.IsMatch(hint, @"\A[a-z0-9]+([ -]+[a-z0-9]+){0,5}\z")) logins[(string)p["name"]] = hint;
+            foreach (var p in able) if (State(p) == "signed_out" && ((Dictionary<string, object>)p["auth"]).TryGetValue("login_hint", out var h) && FolderOf(h as string) is { } folder) logins[(string)p["name"]] = folder;
             var signed = able.Where(p => State(p) is "signed_in" or "not_applicable" && p["reachable"] is true).Select(p => (string)p["name"]).ToList(); if (signed.Count == 0) return logins.Count == 0 && before ? new RelayLook(RelayState.Old) : new RelayLook(RelayState.NoAi, logins: logins);
             if (Run("--json models") is not { } list) return new RelayLook(RelayState.Silent); var models = new List<AiModel>();
             foreach (var p in Each(Account.Parse("{\"all\":" + list + "}")["all"])) if (signed.Contains((string)p["provider"])) models.AddRange(Each(p["models"]).Select(m => new AiModel((string)p["provider"], (string)m["model"])));
@@ -98,7 +101,43 @@ sealed class RelayLink : IRelay
         }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or ArgumentException or InvalidOperationException or KeyNotFoundException or InvalidCastException or UnauthorizedAccessException) { Log.Write("Looking at Relay: " + e.GetType().Name); return new RelayLook(RelayState.Silent); }
     });
+    /// <summary>
+    /// Relay says how to sign in as a command line. It is never run: only its two known forms count, and all that is taken from them is a folder.
+    /// Null for anything else.
+    /// </summary>
+    internal static string? FolderOf(string? hint)
+    {
+        if (hint == SignIn) return ""; if (hint == null) return null; var m = Regex.Match(hint, @"\Acmd /c ""set CLAUDE_CONFIG_DIR=([A-Za-z]:\\[\w .()\\-]{1,200})&& claude auth login""\z"); return m.Success && !m.Groups[1].Value.Contains("..") ? m.Groups[1].Value : null;
+    }
+    const string SignIn = "claude auth login";
+    /// <summary>A terminal in which Claude's sign-in runs, for the account that lives in `folder`. The command is always the same; the folder goes along as a variable, where nothing can be read as a command.</summary>
+    internal static ProcessStartInfo Terminal(string folder)
+    {
+        var how = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /k " + SignIn) { UseShellExecute = false, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) }; if (folder != "") how.EnvironmentVariables["CLAUDE_CONFIG_DIR"] = folder; return how;
+    }
     static IEnumerable<Dictionary<string, object>> Each(object list) => list is IEnumerable l ? l.OfType<Dictionary<string, object>>() : [];
+
+    // ---- who is at its door
+
+    /// <summary>Nobody, this person's Relay, or another program.</summary>
+    internal enum Door { Closed, Relay, Stranger }
+    static readonly string[] own = [Exe, Path.Combine(Path.GetDirectoryName(Exe)!, "relayw.exe")];
+#if TEST
+    internal static string[] Programs = Environment.GetEnvironmentVariable("MYAPPS_TEST_RELAY_PROGRAM") is { Length: > 0 } p ? [p] : own; // the stand-in for Relay is a script
+#else
+    static readonly string[] Programs = own;
+#endif
+    /// <summary>
+    /// While Relay is stopped, any user of this PC could listen at its port and collect the key and the questions. So before each question and each new
+    /// connection: is it Relay's installed program, run by this person? When Windows does not tell, it is a stranger.
+    /// </summary>
+    internal static Door AtDoor(int port) => AtDoor(Native.Listeners(port));
+    internal static Door AtDoor(List<int>? there)
+    {
+        if (there is { Count: 0 }) return Door.Closed; return there != null && there.All(p => Native.MayBeMine(p) && Native.ProgramOf(p) is { } f && Programs.Any(o => Places.Same(o, f))) ? Door.Relay : Door.Stranger;
+    }
+    static Door AtDoor() => AtDoor(web.BaseAddress.Port);
+    static IPEndPoint? Connecting(ServicePoint to, IPEndPoint there, int tries) => AtDoor() == Door.Relay ? null : throw new WebException("not Relay"); // then no connection is made
 
     // ---- the key
 
@@ -120,6 +159,7 @@ sealed class RelayLink : IRelay
     /// <summary>What Relay's program prints, or null when it did not work.</summary>
     static string? Run(string arguments)
     {
+        if (AtDoor() == Door.Stranger) { Log.Write("Another program is at Relay's address"); return null; } // Relay's program would send it the key that may do everything
         using var p = Process.Start(new ProcessStartInfo(Exe, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8 })!;
         var said = p.StandardOutput.ReadToEndAsync(); _ = p.StandardError.ReadToEndAsync().ContinueWith(t => t.Exception);
         if (!p.WaitForExit(60000)) { try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } return null; }
@@ -178,6 +218,7 @@ sealed class RelayLink : IRelay
         var body = new Dictionary<string, object> { ["jsonrpc"] = "2.0", ["method"] = method }; if (with != null) body["params"] = with; if (id > 0) body["id"] = id;
         using var ask = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = new StringContent(Account.Text(body), Encoding.UTF8, "application/json") }; Head(ask, to);
         ask.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json")); ask.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream")); ask.Headers.ExpectContinue = false;
+        if (AtDoor() != Door.Relay) throw new RelayProblem("it is not at its address", true); ServicePointManager.FindServicePoint(web.BaseAddress).BindIPEndPointDelegate = Connecting; // set each time: Windows forgets it when nothing was asked for a while
         var a = await web.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false); if (a.IsSuccessStatusCode) return a;
         using (a) { if (a.StatusCode == HttpStatusCode.Unauthorized) { ForgetKey(); throw new RelayProblem("the key is not known", true); } if (to != null && a.StatusCode == HttpStatusCode.NotFound) throw new NoSession(); throw new RelayProblem($"{(int)a.StatusCode}", false); }
     }
@@ -198,7 +239,7 @@ sealed class RelayLink : IRelay
 
     static AiAnswer Answer(Dictionary<string, object> result, string[]? parts)
     {
-        var text = string.Concat(Each(result["content"]).Select(c => c.TryGetValue("text", out var t) ? t as string : "")); if (result.TryGetValue("isError", out var bad) && bad is true) throw new RelayProblem(Kind(text), false);
+        var text = string.Concat(Each(result["content"]).Select(c => c.TryGetValue("text", out var t) ? t as string : "")); if (result.TryGetValue("isError", out var bad) && bad is true) throw Problem(text);
         var said = Account.Parse(text); if (said["mode"] as string != Mode) throw new RelayProblem("it was not in the answer-only mode", false); // then it is not to be believed
         if (parts != null)
         {
@@ -207,11 +248,16 @@ sealed class RelayLink : IRelay
         }
         return said["answer"] as string is { Length: > 0 } answer ? new AiAnswer(answer) : throw new RelayProblem("the answer is empty", false);
     }
-    /// <summary>Which kind of error, for the log. The rest of it could have a piece of the question.</summary>
-    static string Kind(string text)
+    /// <summary>
+    /// What an error means. Relay's own words for it are only believed where they begin, because further on there can be a piece of the question; for the
+    /// same reason only the kind goes to the log.
+    /// </summary>
+    internal static RelayProblem Problem(string text)
     {
-        foreach (var known in new[] { "no_answer_mode", "not_answer_only", "unknown mode" }) if (text.Contains(known)) return known;
-        try { return Account.Parse(text)["error"] is Dictionary<string, object> e && e["kind"] is string kind && Regex.IsMatch(kind, @"\A[a-z_]{1,20}\z") ? kind : "an error"; } catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException) { return "an error"; }
+        var kind = "an error"; var says = text;
+        try { if (Account.Parse(text)["error"] is Dictionary<string, object> e) { if (e["kind"] is string k && Regex.IsMatch(k, @"\A[a-z_]{1,20}\z")) kind = k; says = e["message"] as string ?? ""; } } catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException) { }
+        if (Regex.Match(says, @"\A(no_answer_mode|not_answer_only|answer_check_failed):") is { Success: true } known) kind = known.Groups[1].Value;
+        return new RelayProblem(kind, kind == "not_answer_only" && says.EndsWith("ask again, and it is checked first", StringComparison.Ordinal), kind is "auth" or "answer_check_failed"); // again: its AI was updated just now; auth: it is signed out
     }
 
     public Task Stopped { get; private set; } = Task.CompletedTask;

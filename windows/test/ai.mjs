@@ -29,17 +29,21 @@ async function ask(q) {
 }
 
 // Relay: only what My Apps may use of it. Anything else is written down as wrong.
-const asked = [], wrong = []; let cancelled = 0, session = 'one';
+const asked = [], wrong = []; let updated = false, cancelled = 0, touched = 0, open_ = 0, session = 'one';
 const relay = createServer(async (req, res) => {
-  let t = ''; for await (const p of req) t += p; const file = path.join(relayFolder, 'key.txt'), key = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  touched++; let t = ''; for await (const p of req) t += p; const file = path.join(relayFolder, 'key.txt'), key = existsSync(file) ? readFileSync(file, 'utf8') : '';
   if (!key || req.headers.authorization !== `Bearer ${key}`) return res.writeHead(401).end(); if (req.url !== '/mcp') { wrong.push(req.url); return res.writeHead(403).end(); } if (req.method === 'DELETE') return res.writeHead(204).end();
   const m = JSON.parse(t), stream = () => res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': session }), say = result => res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result })}\n\n`);
   if (m.method === 'initialize') { stream(); return say({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'relay', version: '0' } }); }
   if (req.headers['mcp-session-id'] !== session) return res.writeHead(404).end(); if (m.method === 'notifications/cancelled') { cancelled++; return res.writeHead(202).end(); } if (m.method === 'notifications/initialized') return res.writeHead(202).end();
   const a = m.params.arguments, { schema, ...rest } = a ?? {}, names = Object.keys(rest).sort().join(); if (m.method !== 'tools/call' || m.params.name !== 'ask' || a.mode !== 'answer' || names !== 'mode,model,prompt,provider') { wrong.push(`${m.method} ${m.params?.name} ${names} ${a?.mode}`); return res.writeHead(400).end(); }
   if (schema && (schema.additionalProperties !== false || Object.keys(schema).join() !== 'type,properties,required,additionalProperties' || Object.keys(schema.properties).join() !== schema.required.join())) wrong.push('schema');
-  asked.push(a); stream(); res.write(': still here\n\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n'); const hold = /HOLD:(\d+)/.exec(a.prompt); if (hold) await sleep(Number(hold[1])); if (res.destroyed) return;
+  asked.push(a); stream(); res.write(': still here\n\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n'); const hold = /HOLD:(\d+)/.exec(a.prompt); if (hold) { open_++; res.once('close', () => { open_--; }); await sleep(Number(hold[1])); } if (res.destroyed) return;
   const text = (o, isError) => say({ content: [{ type: 'text', text: JSON.stringify(o) }], ...(isError && { isError }) });
+  if (a.prompt.includes('CHECK FAILED')) return say({ content: [{ type: 'text', text: 'answer_check_failed: mode "answer" can\'t be used with claude: its CLI 2.1 sends the model a file that the prompt only names' }], isError: true });
+  if (a.prompt.includes('UPDATED') && !updated) { updated = true; return text({ answer: null, error: { kind: 'config', message: 'not_answer_only: claude was stopped, its CLI is version 2 and Relay had checked 1: ask again, and it is checked first' } }, true); }
+  if (a.prompt.includes('SIGNED OUT')) return text({ answer: null, error: { kind: 'auth', message: 'not signed in (sign in with: claude auth login): 401' } }, true);
+  if (a.prompt.includes('HAS TOOLS')) return text({ answer: null, error: { kind: 'config', message: 'not_answer_only: claude was stopped, its CLI started with the tool "Bash"; fix [answer] in its file' } }, true);
   if (a.prompt.includes('PLEASE FAIL')) return text({ answer: null, error: { kind: 'limit', message: `about ${a.prompt}` } }, true); if (a.prompt.includes('OTHER MODE')) return text({ answer: 'no', mode: 'auto' });
   if (schema && !a.prompt.includes('NO PARTS')) {
     const json = Object.fromEntries(schema.required.map(p => [p, `${p}: \u0645\u0631\u062d\u0628\u0627`])), last = schema.required.at(-1); json.more = 'not asked for';
@@ -54,6 +58,7 @@ const control = createServer(async (req, res) => {
     switch (u.pathname) {
       case '/browser': { const g = new URL(q.url), p = g.searchParams, back = p.get('redirect_uri'); out = await (await fetch(`${back}?code=${s.google.code(q.who, p.get('code_challenge'), back)}&state=${p.get('state')}`)).text(); break; }
       case '/phone': await phone(q.who, q.app); break;
+      case '/other-phone': await s.signIn(q.who, 'Galaxy S24'); break;
       case '/state': out = (await call('GET', '/v1/ai', await phone(q.who, q.app))).state; break;
       case '/allow': out = JSON.stringify(await call('POST', '/v1/ai/allow', await phone(q.who, q.app), {})); break;
       case '/ask': out = JSON.stringify(await ask(q)); break;
@@ -64,11 +69,11 @@ const control = createServer(async (req, res) => {
       case '/pc-ready': { const stop = new AbortController(); await fetch(`${base}/v1/ai/work`, { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${pcs.get(q.name)}` }, body: JSON.stringify({ v: 1, key: pcKey.key, apps: {} }) }); pcs.set(`${q.name} line`, stop); break; }
       case '/pc-gone': pcs.get(`${q.name} line`).abort(); break;
       case '/pc-picks': out = JSON.stringify(await call('POST', '/v1/ai/answering', pcs.get(q.name), { pc: q.pc })); break;
-      case '/asked': out = JSON.stringify({ asked, wrong, cancelled }); break; case '/relay-restart': session = 'two'; break;
+      case '/asked': out = JSON.stringify({ asked, wrong, cancelled, touched, open: open_ }); break; case '/relay-restart': session = 'two'; break;
       case '/quit': break; default: res.statusCode = 404;
     }
   } catch (e) { res.statusCode = 500; out = String(e.stack); }
   res.end(out); if (u.pathname === '/quit') { door.close(); if (now !== s.server) { now.hangUp(); now.closeAllConnections(); now.close(); } await s.stop(); process.exit(0); }
 });
 for (const x of [door, control, relay]) await new Promise(r => x.listen(0, '127.0.0.1', r)); const at = x => `http://127.0.0.1:${x.address().port}`;
-console.log(JSON.stringify({ server: at(door), control: at(control), relay: at(relay) }));
+console.log(JSON.stringify({ server: at(door), control: at(control), relay: at(relay), program: process.execPath }));

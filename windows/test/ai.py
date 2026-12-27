@@ -66,10 +66,10 @@ try:
     run([CSC, "/nologo", f"/out:{bin_ / 'relay.exe'}", HERE / "FakeRelay.cs"]); (bin_ / "state.txt").write_text("ready"); client = work / "ClipVault.exe"; run([CSC, "/nologo", f"/out:{client}", "/r:System.Web.Extensions.dll", HERE / "AiClient.cs"]); plain = work / "Plain.exe"; shutil.copy(client, plain)
     (work / "keys").mkdir(); kt = JBR / "bin/keytool.exe"; ks = ["-keystore", work / "keys/myapps-release.jks", "-alias", "myapps", "-storepass", "only-for-this-test"]; (work / "keys/myapps-release.password").write_text("only-for-this-test")
     run([kt, "-genkeypair", *ks, "-storetype", "PKCS12", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10", "-dname", "CN=Test"]); run([kt, "-exportcert", "-rfc", *ks, "-file", work / "test.pem"])
-    t = store("ai-unit", REPO / "docs/ai-vectors.json"); check("the lock, with the vectors, the declaration and the words", t.count("ok ") == 4, t); shutil.rmtree(local / "MyApps")
+    t = store("ai-unit", REPO / "docs/ai-vectors.json"); check("the lock, with the vectors, the declaration and the words", t.count("ok ") == 6, t); shutil.rmtree(local / "MyApps")
 
     front, at = serve(HERE / "server.mjs", work); env["MYAPPS_TEST_SERVER"], env["MYAPPS_TEST_CONTROL"] = at["server"], at["control"]
-    people, at = serve(HERE / "ai.mjs", bin_); env["MYAPPS_TEST_CLOUD"], env["MYAPPS_TEST_CLOUD_CONTROL"], env["MYAPPS_TEST_RELAY"] = at["server"], at["control"], at["relay"]
+    people, at = serve(HERE / "ai.mjs", bin_); env["MYAPPS_TEST_CLOUD"], env["MYAPPS_TEST_CLOUD_CONTROL"], env["MYAPPS_TEST_RELAY"], env["MYAPPS_TEST_RELAY_PROGRAM"] = at["server"], at["control"], at["relay"], at["program"]
     C, P = "com.arafeh.clipvault", "com.test.plain"; clip = publish(C, "ClipVault", client, "clipvault", "#2B2F47", ai=["ask"]); other = publish(P, "Plain", plain, "none", "#3A2A20")
     phone(C, "ClipVault", "clipvault", "#2B2F47", True); phone("com.stackfall.game", "Stackfall", "stackfall", "#1D2B4F", True); phone("com.arafeh.crew", "Crew", "crew", "#23404A", False)
     shots = work / "shots"; shots.mkdir()
@@ -91,18 +91,22 @@ try:
     secret = "a very private question"; t = ask("ai-ask", secret); check("an answer", t == dict(answer="It's from claude-haiku-5-5: مرحبا"), t); p = asked()["asked"][-1]["prompt"]; check("what the app wants and the text are kept apart", p.index("Be short.") < p.index("----- begin") < p.index(secret), p)
     env["PARTS"] = "Bad"; t = ask("ai-ask", "x"); check("wrong names for the parts", t["error"] == "not-understood", t); env["PARTS"] = "formal,casual"; t = ask("ai-ask", "Hello"); del env["PARTS"]; check("answers in parts", t == dict(parts=dict(formal="formal: مرحبا", casual="casual: مرحبا")), t); before += 1
     t = ask("ai-ask", "é" * 33000); check("more than the limit", t["error"] == "question-too-big", t); t = ask("ai-ask", "x" * 900000); check("far more than the limit", t["error"] == "question-too-big", t); t = ask("ai-state", "x" * 9000); check("only a question may be long", "answer" not in t and "state" not in t, t)
-    many = [begin("ai-ask", "HOLD:2500") for _ in range(4)]; wait("four at once", lambda: len(asked()["asked"]) == before + 5); t = ask("ai-ask", "five"); check("not a fifth", t["error"] == "too-many", t); t = ask("ai-state"); check("the others still find a place", t["state"] == "ready", t); check("all four are answered", all("answer" in end(*q) for q in many))
+    many = [begin("ai-ask", "HOLD:12000") for _ in range(4)]; wait("four at once", lambda: len(asked()["asked"]) == before + 5); t = ask("ai-ask", "five"); check("not a fifth", t["error"] == "too-many", t); t = ask("ai-state"); check("the others still find a place", t["state"] == "ready", t)
+    play.write_text("ann\nContinue with Google\nAllow"); t = ask("key"); waiting = json.loads(cloud("asked"))["open"]; check("signing in finds its place while four questions wait", t.get("email") == "ann@example.com" and waiting == 4, (t, waiting)); play.unlink(); check("all four are answered", all("answer" in end(*q) for q in many))
     c = asked()["cancelled"]; p, f = begin("ai-ask", "HOLD:20000", leave=1500); p.wait(20); wait("an app that hangs up stops the AI", lambda: asked()["cancelled"] == c + 1); t = ask("ai-ask", "eight"); check("the last one", "answer" in t, t); t = ask("ai-ask", "nine"); check("the limit of the day", t["error"] == "limit" and ask("ai-state")["state"] == "limit", t)
     time.sleep(4); check("it stays without a window, though it does not start with Windows", processes(me) == first); check("Relay was only used as it should be", asked()["wrong"] == [], asked()["wrong"])
     kept = "".join(f.read_text(encoding="utf-8", errors="replace") for f in (local / "MyApps").glob("*") if f.is_file()); check("no question or answer is in the log, the settings or a file", secret not in kept and "HOLD" not in kept and "PLEASE" not in kept and "It's from" not in kept and "Be short" not in kept)
     subprocess.run(["powershell", "-NoProfile", "-Command", f"(New-Object Threading.EventWaitHandle($false, 'AutoReset', 'Local\\MyApps.Test.{root.name}.Quit')).Set()"], capture_output=True); wait("closed", lambda: not processes(me))
+    s = json.loads((local / "MyApps/settings.json").read_text(encoding="utf-8")); [a.update(Count=0) for a in s["AiApps"]]; (local / "MyApps/settings.json").write_text(json.dumps(s), encoding="utf-8"); subprocess.Popen([str(me), "--background"], env=env); wait("My Apps runs once more", lambda: processes(me)); wait("ready", lambda: ask("ai-state").get("state") == "ready", 30); c, before = asked()["cancelled"], len(asked()["asked"]); p, f = begin("ai-ask", "HOLD:20000"); wait("it asks", lambda: len(asked()["asked"]) == before + 1)
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"(New-Object Threading.EventWaitHandle($false, 'AutoReset', 'Local\\MyApps.Test.{root.name}.Quit')).Set()"], capture_output=True); wait("closed while the AI works", lambda: not processes(me)); check("and the AI was stopped", asked()["cancelled"] == c + 1, asked()["cancelled"]); end(p, f)
     s = json.loads((local / "MyApps/settings.json").read_text(encoding="utf-8")); s["Ai"] = False; (local / "MyApps/settings.json").write_text(json.dumps(s), encoding="utf-8"); subprocess.Popen([str(me), "--background"], env=env); wait("My Apps runs again", lambda: processes(me)); wait("switched off it does not stay", lambda: not processes(me))
 
     if o.relay:
-        home = work / "relay-home"; (home / "providers").mkdir(parents=True); [shutil.copy(o.relay / f, bin_ / f) for f in ("relay.exe", "relayw.exe", "fake-cli.exe") if (o.relay / f).exists()]; fake = bin_ / "fake-cli.exe"
+        del env["MYAPPS_TEST_RELAY_PROGRAM"]; home = work / "relay-home"; (home / "providers").mkdir(parents=True); [shutil.copy(o.relay / f, bin_ / f) for f in ("relay.exe", "relayw.exe", "fake-cli.exe") if (o.relay / f).exists()]; fake = bin_ / "fake-cli.exe"
         with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
         (home / "relay.toml").write_text(f"port = {port}\n"); (home / "routes.toml").write_text(""); (work / "secrets.json").write_text("{}"); env.update(RELAY_HOME=str(home), RELAY_SECRETS_FILE=str(work / "secrets.json"), RELAY_NO_TOAST="1", RELAY_EXE=str(bin_ / "relay.exe"), MYAPPS_TEST_RELAY=f"http://127.0.0.1:{port}")
-        for name, more in (("claude", f"[answer]\nrun = ['{fake}', \"--format\", \"jsonl\", \"--stdin-jsonl\", \"--mode\", \"answer\"]\n"), ("plain", "")):
+        answer = f"[answer]\nrun = ['{fake}', \"--format\", \"jsonl\", \"--stdin-jsonl\", \"--mode\", \"answer\"]\n" # fake-cli says at the start that it has no tools; it knows nothing of Relay's check, so only "unfit" is checked
+        for name, more in (("claude", answer), ("plain", ""), ("unfit", answer + 'check = { ANTHROPIC_BASE_URL = "{check_url}" }\n')):
             (home / f"providers/{name}.toml").write_text(f"""name = "{name}"
 run = ['{fake}', "--format", "jsonl", "--stdin-jsonl", "{{args}}"]
 prompt = "stdin-jsonl"
@@ -129,7 +133,7 @@ login_hint = "claude auth login"
         def up():
             try: return bool(get(f"http://127.0.0.1:{port}/health"))
             except Exception: return False
-        wait("a real Relay with its own folder", up, 30); shutil.rmtree(local / "MyApps", ignore_errors=True); t = store("ai-relay"); print("  ", t.strip().replace("\n", "\n   ")); check("the real Relay answers, refuses and fails as expected", t.count("ok ") == 5, t); wait("and stopped the AI when asked to", lambda: not processes(fake), 10)
+        wait("a real Relay with its own folder", up, 30); shutil.rmtree(local / "MyApps", ignore_errors=True); t = store("ai-relay"); print("  ", t.strip().replace("\n", "\n   ")); check("the real Relay answers, refuses and fails as expected", t.count("ok ") == 6, t); wait("and stopped the AI when asked to", lambda: not processes(fake), 10)
         if o.real:
             service.terminate(); service.wait(10); real = work / "relay-real"; (real / "providers").mkdir(parents=True); [shutil.copy(home / f, real) for f in ("relay.toml", "routes.toml")]; shutil.copy(o.relay.parent.parent / "starters/claude.toml", real / "providers"); env["RELAY_HOME"] = str(real); shutil.rmtree(local / "MyApps", ignore_errors=True); service = subprocess.Popen([str(bin_ / "relay.exe"), "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW); mine.append(service); wait("it runs with a real AI", up, 30); print(store("ai-real", seconds=400))
     print(f"\n{passed} checks passed")

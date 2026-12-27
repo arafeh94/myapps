@@ -42,10 +42,14 @@ sealed class AiForApps
     public bool On => Settings.Ai;
     public RelayLook Relay { get; private set; } = new(RelayState.Unknown);
     public AiKey? Key => key;
-    /// <summary>The model that answers: the chosen one, or the usual one while that is not there.</summary>
-    public AiModel? Model => Relay.Models.Find(m => m.Key == Settings.AiModel) ?? Relay.Models.Where(m => m.Id == Usual).OrderBy(m => m.Provider != "claude").FirstOrDefault() ?? Relay.Models.FirstOrDefault();
-    /// <summary>Until Relay was looked at, "Claude" is the best guess.</summary>
-    public string Maker => Model?.Maker ?? "Claude";
+    /// <summary>What the person picked, also while it is not there. Null as long as nobody picked.</summary>
+    public AiModel? Chosen => Settings.AiModel.Split(['/'], 2) is { Length: 2 } c ? new(c[0], c[1]) : null;
+    /// <summary>
+    /// The model that answers. Whoever picked one gets that one or no answer, because it says who may read the text. Only before that it is the usual one,
+    /// and only on Claude's main account.
+    /// </summary>
+    public AiModel? Model => Chosen is { } c ? Relay.Models.Find(m => m.Key == c.Key) : Relay.Models.Where(m => m.Provider == "claude").OrderBy(m => m.Id != Usual).FirstOrDefault();
+    public string Maker => Chosen?.Maker ?? "Claude";
 
     void Say() { line.Update(); Changed?.Invoke(); }
     internal void Tell() => Changed?.Invoke();
@@ -55,12 +59,13 @@ sealed class AiForApps
     public void Start() { if (On) { _ = Look(); if (store.Apps == null) _ = store.Refresh(); } }
     public void Turn(bool on)
     {
-        if (on == On) return; Settings.Ai = on; Settings.Save(); if (on) line.Again(); else Stop(_ => true); Say(); if (on) Start();
+        if (on == On) return; Settings.Ai = on; if (on && !Settings.StartWithWindows) { Settings.StartWithWindows = true; Settings.ApplyStartup(); } // or phones would find this PC off after a restart; only now, so it can be switched off again
+        Settings.Save(); if (on) line.Again(); else Stop(_ => true); Say(); if (on) Start();
     }
     /// <summary>Every minute: a new day, what Relay has now, a new list.</summary>
     public async void Tick()
     {
-        if (!On) return; Say(); if (DateTime.UtcNow - lookedAt > TimeSpan.FromMinutes(Relay.State == RelayState.Ready ? 15 : 1)) await Look();
+        if (!On) return; Say(); if (DateTime.UtcNow - lookedAt > TimeSpan.FromMinutes(Able ? 15 : 1)) await Look();
         if (store.Apps == null || DateTime.UtcNow - Settings.CheckedAt > TimeSpan.FromHours(1)) await store.Refresh(); // an app that is new on the phone should not wait a day
     }
     /// <summary>Windows is about to sleep, or My Apps closes: who waits is told at once.</summary>
@@ -70,12 +75,14 @@ sealed class AiForApps
 
     /// <summary>Looks at Relay again. Several who want that at once get the same answer.</summary>
     public Task<RelayLook> Look() => looking ??= Looked();
+    /// <summary>How it is now, and not how it was when a look began that still runs.</summary>
+    async Task<RelayLook> LookNow() { if (looking is { } before) await before; return await Look(); }
     async Task<RelayLook> Looked()
     {
         await Task.Yield(); // so `looking` is set before this can end
         try
         {
-            var had = Relay; Relay = await relay.Look(); lookedAt = DateTime.UtcNow; if (key == null && On) await (making ??= Make());
+            var had = Relay; Relay = await relay.Look(); lookedAt = DateTime.UtcNow; if (!had.Models.Any(m => m.Provider == unfit.Provider)) unfit = default; if (key == null && On) await (making ??= Make());
             if (had.State != Relay.State || !had.Models.Select(m => m.Key).SequenceEqual(Relay.Models.Select(m => m.Key))) { if (had.State != Relay.State) Log.Write($"AI for apps: Relay is {Relay.State}"); Say(); } else line.Update();
             return Relay;
         }
@@ -86,11 +93,11 @@ sealed class AiForApps
     /// <summary>A terminal with the sign-in of the chosen AI, already running.</summary>
     public void SignIn()
     {
-        var all = Relay.Logins; var chosen = Settings.AiModel.Split('/')[0]; var how = all.TryGetValue(chosen, out var h) || all.TryGetValue("claude", out h) ? h : all.Values.FirstOrDefault() ?? "claude auth login";
+        var all = Relay.Logins; var chosen = Settings.AiModel.Split('/')[0]; var folder = all.TryGetValue(chosen, out var f) || all.TryGetValue("claude", out f) ? f : all.Values.FirstOrDefault() ?? ""; var how = RelayLink.Terminal(folder);
 #if TEST
         if (Hooks.Terminal != null) { Hooks.Terminal(how); return; }
 #endif
-        using (Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/k " + how) { UseShellExecute = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) })) { }
+        using (Process.Start(how)) { }
     }
     /// <summary>From the store when it has Relay, otherwise from its own page.</summary>
     public void GetRelay()
@@ -102,38 +109,52 @@ sealed class AiForApps
 
     public IEnumerable<StoreApp> Phone => store.PhoneApps;
     public StoreApp? Find(string id, bool phone) => (phone ? store.PhoneApps : store.Apps ?? []).Find(a => a.Id == id);
-    public AiApp? EntryOf(StoreApp a) => Settings.AiApps.Find(x => x.Id == a.Id && x.Phone == a.IsPhone);
+    public AiApp? EntryOf(StoreApp a) => Apps.FirstOrDefault(x => x.Id == a.Id && x.Phone == a.IsPhone);
+    /// <summary>Those on this PC, and those on the phones of the account that is signed in.</summary>
+    public IEnumerable<AiApp> Apps => Settings.AiApps.Where(x => !x.Phone || (x.Account ?? "") == account.Tag);
+    /// <summary>The person allowed it, and the text still goes to whom they were told.</summary>
+    public bool Allowed(AiApp e) => e.Allowed && e.Maker == Maker;
     static string Today => Now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public static int CountOf(AiApp a) => a.Day == Today ? a.Count : 0;
 
-    /// <summary>Relay is there and an AI is signed in.</summary>
-    public bool Able => Relay.State == RelayState.Ready && Model != null;
+    /// <summary>A question showed that the AI of the model is signed out or not fit, whatever Relay says of it. After five minutes a question may try it again, or as soon as Relay saw it go and come back.</summary>
+    public bool Unfit => Model is { } m && m.Provider == unfit.Provider && Now() < unfit.Until;
+    (string Provider, DateTime Until) unfit;
+    /// <summary>Relay is there, and the model that has to answer.</summary>
+    public bool Able => Relay.State == RelayState.Ready && Model != null && !Unfit;
     public string StateOf(StoreApp a) => !On ? Off : !a.Latest.AsksAi ? NotDeclared : !Able ? NoAi : OwnState(a);
     /// <summary>What counts for the app itself while this PC can answer.</summary>
-    public string OwnState(StoreApp a) => EntryOf(a) is not { Allowed: true } e ? NeedsAllow : CountOf(e) >= Settings.AiLimit ? Limit : Ready;
+    public string OwnState(StoreApp a) => EntryOf(a) is not { } e || !Allowed(e) ? NeedsAllow : CountOf(e) >= Settings.AiLimit ? Limit : Ready;
 
     AiApp Entry(StoreApp a)
     {
-        var e = EntryOf(a); if (e == null) Settings.AiApps.Add(e = new AiApp { Id = a.Id, Phone = a.IsPhone }); e.Name = a.Name; return e;
+        var e = EntryOf(a); if (e == null) Settings.AiApps.Add(e = new AiApp { Id = a.Id, Phone = a.IsPhone, Account = a.IsPhone ? account.Tag : null }); e.Name = a.Name; return e;
     }
     /// <summary>An app shows on the page from the first time it asks.</summary>
     void Seen(StoreApp a) { if (EntryOf(a) != null) return; Entry(a); Settings.Save(); Changed?.Invoke(); }
-    public void Allow(AiApp e, bool yes) { if (e.Allowed == yes) return; e.Allowed = yes; Settings.Save(); if (!yes) Stop(x => x == e); Say(); }
+    public void Allow(AiApp e, bool yes) { if (Allowed(e) == yes) return; e.Allowed = yes; if (yes) e.Maker = Maker; Settings.Save(); if (!yes) Stop(x => x == e); Say(); }
 
     /// <summary>The app offers "Allow" and the person pressed it there. Answers with the state afterwards.</summary>
-    public async Task<string> Wants(StoreApp a, CancellationToken left = default)
+    /// <param name="phone">The device that asks, by its id. The server may not know to say it.</param>
+    public async Task<string> Wants(StoreApp a, CancellationToken left = default, string? phone = null)
     {
-        if (StateOf(a) != NeedsAllow) return StateOf(a); Seen(a); var phones = account.Devices?.Where(d => d.Platform == "android").ToList() ?? [];
-        if (await Ask(a, !a.IsPhone ? "On this PC" : phones.Count == 1 ? $"From your {phones[0].Name}" : "From your phone", left)) Allow(Entry(a), true); return StateOf(a);
+        if (StateOf(a) != NeedsAllow) return StateOf(a); Seen(a); var tag = account.Tag; List<Device> Phones() => account.Devices?.Where(d => d.Platform == "android").ToList() ?? [];
+        if (phone != null && Phones().All(d => d.Id != phone)) await account.Refresh(); // signed in a moment ago
+        var from = phone != null ? Phones().Find(d => d.Id == phone) : Phones() is { Count: 1 } one ? one[0] : null;
+        while (true)
+        {
+            var maker = Maker; if (!await Ask(a, !a.IsPhone ? "On this PC" : from != null ? $"From your {from.Name}" : "From your phone", left) || a.IsPhone && account.Tag != tag) return StateOf(a); // the last: somebody else signed in meanwhile
+            if (Maker == maker) { Allow(Entry(a), true); return StateOf(a); } // otherwise the window named somebody else
+        }
     }
     /// <summary>The same from a phone, which hears of the answer by itself.</summary>
-    internal async void WantsFromPhone(string id)
+    internal async void WantsFromPhone(string id, string? phone)
     {
         if (Find(id, true) is not { } a || !wanting.Add(id)) return;
-        try { await Wants(a); } catch (Refusal e) { Log.Write("Allow from a phone: " + e.Code); } catch (OperationCanceledException) { } finally { wanting.Remove(id); }
+        try { await Wants(a, default, phone); } catch (Refusal e) { Log.Write("Allow from a phone: " + e.Code); } catch (OperationCanceledException) { } finally { wanting.Remove(id); }
     }
 
-    public void SetModel(string key) { Settings.AiModel = key; Settings.Save(); Say(); }
+    public void SetModel(string key) { Settings.AiModel = key; unfit = default; Settings.Save(); Say(); }
     public void SetLimit(int n) { Settings.AiLimit = n; Settings.Save(); Say(); }
 
     // ---- asking
@@ -154,12 +175,16 @@ sealed class AiForApps
         using var own = CancellationTokenSource.CreateLinkedTokenSource(stop); var me = (e, own); running.Add(me);
         try
         {
+            async Task<AiAnswer> Once()
+            {
+                var m = Model!; try { return await relay.Ask(m, text, instructions, parts, own.Token); } catch (RelayProblem p) when (p.Unfit) { Log.Write("Relay: " + p.Message); unfit = (m.Provider, Now().AddMinutes(5)); Say(); _ = LookNow(); throw No(NoAi); }
+            }
             AiAnswer answer;
-            try { answer = await relay.Ask(Model!, text, instructions, parts, own.Token); }
+            try { answer = await Once(); }
             catch (RelayProblem p)
             {
-                Log.Write("Relay: " + p.Message); await Look(); own.Token.ThrowIfCancellationRequested(); if (!Able) throw No(NoAi); if (!p.Again) throw No(Failed);
-                try { answer = await relay.Ask(Model!, text, instructions, parts, own.Token); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); throw No(Failed); }
+                Log.Write("Relay: " + p.Message); await LookNow(); own.Token.ThrowIfCancellationRequested(); if (!Able) throw No(NoAi); if (!p.Again) throw No(Failed); if (!Allowed(e)) throw No(NeedsAllow); // another model was picked
+                try { answer = await Once(); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); await LookNow(); own.Token.ThrowIfCancellationRequested(); throw No(Able ? Failed : NoAi); }
             }
             own.Token.ThrowIfCancellationRequested(); return Size(Reply(answer)) > MostAnswer ? throw No("answer-too-big") : answer;
         }

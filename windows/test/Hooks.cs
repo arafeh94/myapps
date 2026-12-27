@@ -187,6 +187,14 @@ static partial class Hooks
             await Press(w, All(w).OfType<RadioButton>().Select(AutomationProperties.GetName).First(n => n.StartsWith("Updates"))); await Shot("updates" + t); await Press(w, "Settings"); await Shot("settings" + t); await Press(w, "Apps");
             var toast = new Toast(s.Apps!.First(a => a.Name == "ClipVault"), () => { }); toast.Show(); await Task.Delay(300); Save(toast, Path.Combine(folder, $"message{t}.png")); toast.Close();
         }
+        // The places on the left: each one selected, with the pointer over another one.
+        var tabs = All(w).OfType<RadioButton>().Where(r => r.GroupName == "places").ToArray(); var over = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+        foreach (var dark in new[] { false, true }) for (var i = 0; i < 3; i++)
+        {
+            Theme.Use(dark); await Press(w, AutomationProperties.GetName(tabs[i])); var other = tabs[i == 0 ? 1 : 0]; other.SetValue(over, true); await Shot($"tab-{i + 1}" + (dark ? "-dark" : "-light")); other.ClearValue(over);
+            Is(string.Join(",", tabs.Select(r => ((ISelectionItemProvider)UIElementAutomationPeer.CreatePeerForElement(r).GetPattern(PatternInterface.SelectionItem)).IsSelected)), string.Join(",", tabs.Select((_, j) => j == i)), "what a screen reader hears");
+        }
+        Theme.Use(false); await Press(w, "Apps"); text.AppendLine("ok the places");
         // The outline shows for the keyboard only.
         var nav = All(w).OfType<RadioButton>().First(n => AutomationProperties.GetName(n) == "Settings"); double Ring() { w.UpdateLayout(); return ((Border)nav.Template.FindName("f", nav)).Opacity; }
         var source = PresentationSource.FromVisual(w)!; Keyboard.Focus(nav); text.AppendLine($"focused {nav.IsKeyboardFocused}"); Is(Ring(), 0d, "no outline after a click");
