@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -21,7 +22,7 @@ static class Theme
 
     public static void Start(Application a)
     {
-        app = a; a.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse(Styles.Xaml)); Use(Wanted());
+        app = a; Keys.Watch(); a.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse(Styles.Xaml)); Use(Wanted());
         SystemEvents.UserPreferenceChanged += (_, e) => { if (e.Category == UserPreferenceCategory.General) a.Dispatcher.BeginInvoke(new Action(() => { var d = Wanted(); if (d != IsDark) Use(d); })); };
     }
 
@@ -52,7 +53,7 @@ static class Theme
 
 static class Styles
 {
-    const string Focus = "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='f' Property='Opacity' Value='1'/></Trigger>";
+    const string Focus = "<MultiTrigger><MultiTrigger.Conditions><Condition Property='IsKeyboardFocused' Value='True'/><Condition Property='l:Keys.Moving' Value='True'/></MultiTrigger.Conditions><Setter TargetName='f' Property='Opacity' Value='1'/></MultiTrigger>";
     const string Ring = "<Border x:Name='f' Opacity='0' BorderThickness='2' Margin='-3' CornerRadius='23' BorderBrush='{DynamicResource Text}' IsHitTestVisible='False'/>";
     const string Press = "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Opacity' Value='.88'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='Opacity' Value='.72'/></Trigger>";
 
@@ -107,6 +108,19 @@ static class Styles
 }
 
 /// <summary>Round ends for a button of any height.</summary>
+/// <summary>The outline around the chosen button is only for people who move with the keyboard, never after a click.</summary>
+public static class Keys
+{
+    public static readonly DependencyProperty MovingProperty = DependencyProperty.RegisterAttached("Moving", typeof(bool), typeof(Keys), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+    public static bool GetMoving(DependencyObject o) => (bool)o.GetValue(MovingProperty);
+    public static void SetMoving(DependencyObject o, bool v) => o.SetValue(MovingProperty, v);
+    internal static void Watch()
+    {
+        EventManager.RegisterClassHandler(typeof(Window), Keyboard.PreviewKeyDownEvent, new KeyEventHandler((w, e) => { if (e.Key is Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down) SetMoving((Window)w, true); }), true);
+        EventManager.RegisterClassHandler(typeof(Window), Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler((w, _) => SetMoving((Window)w, false)), true);
+    }
+}
+
 public sealed class Half : System.Windows.Data.IValueConverter
 {
     public static readonly Half Radius = new();

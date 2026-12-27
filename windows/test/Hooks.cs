@@ -13,6 +13,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -151,6 +152,11 @@ static class Hooks
             await Press(w, All(w).OfType<RadioButton>().Select(AutomationProperties.GetName).First(n => n.StartsWith("Updates"))); await Shot("updates" + t); await Press(w, "Settings"); await Shot("settings" + t); await Press(w, "Apps");
             var toast = new Toast(s.Apps!.First(a => a.Name == "ClipVault"), () => { }); toast.Show(); await Task.Delay(300); Save(toast, Path.Combine(folder, $"message{t}.png")); toast.Close();
         }
+        // The outline shows for the keyboard only.
+        var nav = All(w).OfType<RadioButton>().First(n => AutomationProperties.GetName(n) == "Settings"); double Ring() { w.UpdateLayout(); return ((Border)nav.Template.FindName("f", nav)).Opacity; }
+        var source = PresentationSource.FromVisual(w)!; Keyboard.Focus(nav); text.AppendLine($"focused {nav.IsKeyboardFocused}"); Is(Ring(), 0d, "no outline after a click");
+        w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Tab) { RoutedEvent = Keyboard.PreviewKeyDownEvent }); if (nav.IsKeyboardFocused) Is(Ring(), 1d, "an outline with the keyboard"); await Shot("keyboard");
+        w.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent }); Is(Ring(), 0d, "and gone with the next click"); text.AppendLine("ok the outline is only for the keyboard");
         Theme.Use(false);
         w.Width = 740; w.Height = 520; await Shot("small-apps"); await Press(w, "ClipVault"); await Shot("small-app"); await Press(w, "Settings"); await Shot("small-settings"); w.Width = 1600; w.Height = 900; await Press(w, "Apps"); await Shot("wide-apps"); w.Width = 1120; w.Height = 760;
         var box = All(w).OfType<TextBox>().First(); box.Text = "stack"; await Shot("search"); box.Text = "zzz"; await Shot("search-none"); box.Text = "";
