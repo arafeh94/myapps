@@ -234,11 +234,11 @@ def everything():
     check("the server had no error of its own", tell("errors") == "none", tell("errors"))
 
 def held():
-    """An answer that the server has no room for yet: it lets the PC wait up to 25 seconds before it reads it."""
+    """An answer that the server has no room for yet: it lets the PC wait up to 25 seconds before it reads it. Here the one between them does so; the real one is only given much to do."""
     def one(what, least, seconds=60):
         t = time.time(); tag = ask("held", how="bytes=200000"); j = end(tag, seconds); notes = [x for x in json.loads(tell("notes")) if x["what"] == "server" and x["path"].endswith("/answer") and x["from"] >= t * 1000]; took = max((x.get("to", 0) - x["from"] for x in notes), default=0)
         check(what, right(j, "held", fill=200000) and took > least, f"{took / 1000:.1f} s, {len(notes)} times, status {[x.get('status') for x in notes]}" if right(j, "held", fill=200000) else (j, notes, pc_log()[-300:]))
-    start = len(calls()); tell("fill"); time.sleep(1); one("the real server is full: the answer waits, and comes", 1000); tell("empty"); tell("hold", ms=24000); one("the server lets the answer wait for 24 seconds: it comes", 23000, 90); tell("hold", ms=0); check("the AI was asked once for each", len(calls()) == start + 2, len(calls()) - start)
+    start = len(calls()); tell("fill"); time.sleep(1); one("others send much to the real server, slowly: the answer comes", 0); tell("empty"); tell("hold", ms=24000); one("the server lets the answer wait for 24 seconds: it comes", 23000, 90); tell("hold", ms=0); check("the AI was asked once for each", len(calls()) == start + 2, len(calls()) - start)
 
 def news(times):
     """An app that listens before it looks at the AI has a line that doesn't tell about it. How long until it has one that does, from looking to the first news."""

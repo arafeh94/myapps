@@ -11,12 +11,13 @@ const other = async () => { const store = (await s.signIn('sam', 'laptop')).key;
 let hold = 0; const full = [];
 /** Passes everything on as it comes. An answer from the PC waits `hold` ms first, unread, as the server does when it has no room. */
 function pass(to, what) {
-  return createServer((q, a) => {
+  return createServer(async (q, a) => {
     const n = { what, method: q.method, path: q.url.replace(/([0-9a-f]{6})[0-9a-f]{26}/, '$1'), from: clock(), up: 0, down: 0 }; notes.push(n); q.on('data', d => { n.up += d.length; }); q.on('end', () => { n.whole = clock(); });
+    if (hold && q.url.endsWith('/answer')) { q.pause(); await new Promise(r => setTimeout(r, hold)); if (a.destroyed) return; }
     const r = request({ host: '127.0.0.1', port: to(q), path: q.url, method: q.method, headers: q.headers, agent: false }, b => {
       n.status = b.statusCode; a.writeHead(b.statusCode, b.headers); a.flushHeaders(); b.on('data', d => { n.down += d.length; if (q.url === '/v1/ai/work') for (const m of d.toString().matchAll(/^event: (question|cancelled|wants)$/gm)) notes.push({ what: `to the PC: ${m[1]}`, from: clock() }); }); b.on('end', () => { n.to = clock(); }); b.on('error', () => a.destroy()); b.on('close', () => { if (!b.complete) a.destroy(); }); b.pipe(a);
     });
-    r.on('error', () => a.destroy()); a.on('close', () => { n.gone = clock(); r.destroy(); }); const late = q.url.endsWith('/answer') ? hold : 0; if (late) { q.pause(); setTimeout(() => q.pipe(r), late); } else q.pipe(r);
+    r.on('error', () => a.destroy()); a.on('close', () => { n.gone = clock(); r.destroy(); }); q.pipe(r);
   });
 }
 const front = pass(q => q.url.startsWith('/v1/') ? now.address().port : new URL(shop.server).port, 'server'); let relayAt = 0; const relay = pass(() => relayAt, 'relay');
@@ -29,7 +30,7 @@ const control = createServer(async (q, a) => {
       case '/restart': { const old = now; now = s.make(); await new Promise(r => now.listen(0, '127.0.0.1', r)); old.hangUp(); old.closeAllConnections(); if (old !== s.server) old.close(); break; }
       case '/relay': relayAt = Number(v.port); break;
       case '/hold': hold = Number(v.ms); break;
-      case '/fill': // two others send much to the real server, and slowly: what it can work on at once is full, until it finds them too slow
+      case '/fill': // two others send much to the real server, and very slowly
         for (const [who, mb] of [['ann', 9], ['bob', 5]]) {
           const { key } = await s.signIn(who, 'phone'), { key: app } = await s.call('POST', '/v1/apps', { app: 'com.arafeh.clipvault' }, key);
           const r = request({ host: '127.0.0.1', port: now.address().port, path: '/v1/sync', method: 'POST', headers: { authorization: `Bearer ${app}`, 'content-type': 'application/json', 'content-length': mb * 1048576 } }, a => { a.resume(); }); r.on('error', () => {}); r.write('{'); full.push(r);
