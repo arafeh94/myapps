@@ -40,12 +40,14 @@ static class Native
     }
 
     /// <summary>The processes that a connection to 127.0.0.1:`port` can reach: those at that very address, or else those at all addresses. Null when Windows does not tell.</summary>
-    public static List<int>? Listeners(int port)
+    public static List<int>? Listeners(int port) => Listeners(port, Table(2, 24), Table(23, 56));
+    /// <param name="four">Windows' rows for IPv4 (MIB_TCPROW_OWNER_PID), and `six` those for IPv6.</param>
+    internal static List<int>? Listeners(int port, List<byte[]>? four, List<byte[]>? six)
     {
         static int Port(byte[] b, int at) => b[at] << 8 | b[at + 1]; // as on the wire
-        if (Table(2, 24) is not { } four) return null; var here = four.Where(r => Port(r, 8) == port).ToList(); var exact = here.Where(r => new System.Net.IPAddress(r.Skip(4).Take(4).ToArray()).Equals(System.Net.IPAddress.Loopback)).ToList();
+        if (four == null) return null; var here = four.Where(r => Port(r, 8) == port).ToList(); var exact = here.Where(r => new System.Net.IPAddress(r.Skip(4).Take(4).ToArray()).Equals(System.Net.IPAddress.Loopback)).ToList();
         if (exact.Count == 0) exact = here.Where(r => BitConverter.ToInt32(r, 4) == 0).ToList(); if (exact.Count > 0) return exact.Select(r => BitConverter.ToInt32(r, 20)).ToList();
-        return Table(23, 56)?.Where(r => Port(r, 20) == port && r.Take(10).All(b => b == 0) && r[15] != 1).Select(r => BitConverter.ToInt32(r, 52)).ToList(); // one for IPv6 can take IPv4 too
+        return six?.Where(r => Port(r, 20) == port && r.Take(10).All(b => b == 0) && !(r[10] == 0 && r[15] == 1)).Select(r => BitConverter.ToInt32(r, 52)).ToList(); // one for IPv6 can take IPv4 too, but not at ::1
     }
     static List<byte[]>? Table(int family, int row)
     {

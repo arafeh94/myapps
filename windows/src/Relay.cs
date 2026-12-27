@@ -126,9 +126,10 @@ sealed class RelayLink : IRelay
     /// While Relay is stopped, any user of this PC could listen at its port and collect the key and the questions. So before each question and each new
     /// connection: is it Relay's installed program, run by this person? When Windows does not tell, it is a stranger.
     /// </summary>
-    internal static Door AtDoor(int port)
+    internal static Door AtDoor(int port) => AtDoor(Native.Listeners(port));
+    internal static Door AtDoor(List<int>? there)
     {
-        var there = Native.Listeners(port); if (there is { Count: 0 }) return Door.Closed; return there != null && there.All(p => Native.MayBeMine(p) && Native.ProgramOf(p) is { } f && Programs.Any(o => Places.Same(o, f))) ? Door.Relay : Door.Stranger;
+        if (there is { Count: 0 }) return Door.Closed; return there != null && there.All(p => Native.MayBeMine(p) && Native.ProgramOf(p) is { } f && Programs.Any(o => Places.Same(o, f))) ? Door.Relay : Door.Stranger;
     }
     static Door AtDoor() => AtDoor(web.BaseAddress.Port);
     static IPEndPoint? Connecting(ServicePoint to, IPEndPoint there, int tries) => AtDoor() == Door.Relay ? null : throw new WebException("not Relay"); // then no connection is made
