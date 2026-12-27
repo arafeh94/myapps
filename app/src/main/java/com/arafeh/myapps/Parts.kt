@@ -2,6 +2,13 @@ package com.arafeh.myapps
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,23 +32,33 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -82,6 +100,46 @@ enum class Kind { Main, Soft, Outline, Off }
         Box(Modifier.clip(CircleShape).background(back).then(if (kind == Kind.Outline) Modifier.border(1.dp, p.muted, CircleShape) else Modifier)
             .clickable(enabled = kind != Kind.Off, role = Role.Button, onClick = onClick).fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 9.dp), Alignment.Center) {
             Words(text, 14, front, true, lines = 1)
+        }
+    }
+}
+
+/** A ring of [across] in the middle, with the part from [start] degrees drawn in the accent colour. */
+fun DrawScope.ring(p: Palette, across: Float, start: Float, sweep: Float, alpha: Float = 1f) {
+    val b = 4.dp.toPx(); val z = Size(across - b, across - b); val at = Offset((size.width - z.width) / 2, (size.height - z.height) / 2)
+    drawArc(p.line, 0f, 360f, false, at, z, alpha, Stroke(b))
+    if (sweep > 0) drawArc(p.accent, start, sweep, false, at, z, alpha, Stroke(b, cap = StrokeCap.Round))
+}
+
+/** Moves on to each new amount instead of jumping there. */
+@Composable fun filled(amount: Float) = animateFloatAsState(amount, tween(250, easing = LinearEasing), label = "filled")
+
+/**
+ * What a button turns into while its app downloads: it shrinks to a ring that fills, with a square to stop.
+ * [shape] goes from 0 (the button) to 1 (the ring). Without an [amount] a short arc turns instead.
+ */
+@Composable fun RingButton(label: String, shape: Float, amount: Float?, button: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val fill by filled(amount ?: 0f)
+    val turn = if (amount == null) rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "turn") else null
+    Box(modifier.heightIn(min = 48.dp), Alignment.Center) {
+        // Not before it is a ring: the second tap of a double tap on Update would stop it.
+        Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = shape == 1f, role = Role.Button, onClick = onClick).semantics {
+            contentDescription = label
+            progressBarRangeInfo = if (amount == null) ProgressBarRangeInfo.Indeterminate else ProgressBarRangeInfo(amount, 0f..1f)
+        })
+        Canvas(Modifier.fillMaxWidth().height(40.dp)) {
+            val d = size.height
+            if (shape < 1f) {
+                val w = lerp(size.width, d, shape)
+                drawRoundRect(button, Offset((size.width - w) / 2, 0f), Size(w, d), CornerRadius(d / 2), alpha = 1f - shape * shape)
+            }
+            val seen = ((shape - .5f) * 2).coerceIn(0f, 1f)
+            if (seen > 0f) {
+                if (turn == null) ring(p, d, -90f, 360f * fill, seen) else ring(p, d, turn.value - 90f, 90f, seen)
+                val q = 10.dp.toPx()
+                drawRoundRect(p.accent, Offset((size.width - q) / 2, (d - q) / 2), Size(q, q), CornerRadius(2.5.dp.toPx()), alpha = seen)
+            }
         }
     }
 }

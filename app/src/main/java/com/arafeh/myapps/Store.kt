@@ -130,7 +130,7 @@ class Store(private val app: Application) {
                 }
             } catch (e: CancellationException) { throw e
             } catch (e: IOException) { say(e.message?.takeIf { e is Problem } ?: "The download stopped. Check the connection and try again.")
-            } finally { setWork(a.id, null); readInstalled() }
+            } finally { readInstalled(); setWork(a.id, null) } // in this order, so the button goes straight to Open
         }
     }
 

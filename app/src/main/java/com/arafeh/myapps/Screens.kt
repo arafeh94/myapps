@@ -2,6 +2,8 @@ package com.arafeh.myapps
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +44,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,11 +56,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -145,22 +146,24 @@ private class Actions(val store: Store, val open: (String) -> Unit, val uninstal
 
 /** The one button an app has right now, the same on every screen. */
 @Composable private fun MainButton(a: StoreApp, s: StoreState, act: Actions, modifier: Modifier) {
-    val self = a.id == BuildConfig.APPLICATION_ID
-    when (val w = s.work[a.id]) {
-        null -> when (statusOf(a, s.installed[a.id], sdk)) {
+    val self = a.id == BuildConfig.APPLICATION_ID; val p = LocalPalette.current
+    val w = s.work[a.id]; val status = statusOf(a, s.installed[a.id], sdk)
+    key(a.id) {
+        val shape by animateFloatAsState(if (w == null) 0f else 1f, tween(300), label = "button")
+        if (w != null || shape > 0f) {
+            val from = when (status) { Status.UpToDate -> if (self) Color.Transparent else p.tonal; Status.NeedsNewerAndroid -> p.card; else -> p.accent }
+            // Installing can be stopped too: Android's question can be closed without an answer.
+            RingButton("Stop ${a.name}", shape, (w as? Work.Downloading)?.let { percent(it) / 100f }, from, modifier) { act.store.cancel(a.id) }
+        } else when (status) {
             Status.NotInstalled -> Pill("Install", modifier) { act.store.install(a) }
             Status.UpdateReady -> Pill("Update", modifier) { act.store.install(a) }
             Status.UpToDate -> if (!self) Pill("Open", modifier, Kind.Soft) { act.open(a.id) }
             Status.NeedsNewerAndroid -> Pill("Android ${androidName(a.latest.minSdk)}+", modifier, Kind.Off) {}
         }
-        is Work.Downloading -> Pill("${percent(w)}%", modifier, Kind.Outline) { act.show(a.id) }
-        Work.Waiting -> Pill("Waiting", modifier, Kind.Off) {}
-        // Android's question can be closed without an answer, so there is always a way out.
-        Work.Installing -> Pill("Cancel", modifier, Kind.Outline) { act.store.cancel(a.id) }
     }
 }
 private fun percent(w: Work.Downloading) = if (w.total <= 0) 0 else (w.done * 100 / w.total).toInt().coerceIn(0, 100)
-private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.id], sdk)) {
+private fun line(a: StoreApp, s: StoreState) = if (a.id in s.work) "Updating" else when (statusOf(a, s.installed[a.id], sdk)) {
     Status.UpdateReady -> "${a.latest.versionName} ready"; Status.UpToDate -> "Up to date"
     Status.NotInstalled -> sizeText(a.latest.size); Status.NeedsNewerAndroid -> "Needs Android ${androidName(a.latest.minSdk)}"
 }
@@ -220,7 +223,7 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
                     items(mine, key = { it.id }) { a ->
                         Column(Modifier.width(112.dp).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)).clickable { act.show(a.id) }) {
                             AppIcon(a, 112.dp); Words(a.name, 14, bold = true, lines = 1, modifier = Modifier.padding(top = 8.dp))
-                            Words(line(a, s), 13, if (statusOf(a, s.installed[a.id], sdk) == Status.UpdateReady) p.accent else p.muted, lines = 1)
+                            Words(line(a, s), 13, if (a.id in s.work || statusOf(a, s.installed[a.id], sdk) == Status.UpdateReady) p.accent else p.muted, lines = 1)
                         }
                     }
                 }
@@ -237,7 +240,8 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
         Words("Updates", 28, bold = true, modifier = Modifier.padding(horizontal = 24.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Words(when (ready.size) { 0 -> "Everything is up to date"; 1 -> "1 update ready"; else -> "${ready.size} updates ready" }, 16, bold = true)
+                val busy = ready.count { it.id in s.work }
+                Words(if (busy > 0) "Updating $busy ${if (busy == 1) "app" else "apps"}" else when (ready.size) { 0 -> "Everything is up to date"; 1 -> "1 update ready"; else -> "${ready.size} updates ready" }, 16, bold = true)
                 if (ready.isNotEmpty()) Words(sizeText(ready.sumOf { it.latest.size }), 13, p.muted)
             }
             if (ready.size > 1 && ready.any { it.id !in s.work }) Pill("Update all", Modifier.width(120.dp)) { act.store.installAll(ready) }
@@ -257,6 +261,7 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
 
 @Composable private fun AppPage(a: StoreApp, s: StoreState, act: Actions, back: () -> Unit, search: () -> Unit) {
     val base = LocalPalette.current; val have = s.installed[a.id]; val w = s.work[a.id]; val self = a.id == BuildConfig.APPLICATION_ID
+    val fill by filled(if (w is Work.Downloading) percent(w) / 100f else 0f)
     val color = remember(a.color) { Color(android.graphics.Color.parseColor(a.color)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         CompositionLocalProvider(LocalPalette provides headerPalette(color)) {
@@ -265,11 +270,7 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween) { IconTap(Icons.Back, "Back", back); IconTap(Icons.Search, "Search", search) }
                 Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
                     Box(Modifier.size(84.dp).drawBehind {
-                        if (w is Work.Downloading) {
-                            val b = 4.dp.toPx(); val z = Size(size.width - b, size.height - b)
-                            drawArc(p.line, 0f, 360f, false, Offset(b / 2, b / 2), z, style = Stroke(b))
-                            drawArc(p.accent, -90f, 3.6f * percent(w), false, Offset(b / 2, b / 2), z, style = Stroke(b, cap = StrokeCap.Round))
-                        }
+                        if (w is Work.Downloading) ring(p, size.width, -90f, 360f * fill)
                     }, Alignment.Center) { AppIcon(a, if (w is Work.Downloading) 50.dp else 84.dp) }
                     Column {
                         Words(a.name, 25, bold = true); if (a.tagline.isNotEmpty()) Words(a.tagline, 14, p.accent, true)
@@ -286,9 +287,9 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), Arrangement.spacedBy(12.dp)) {
-                    if (w is Work.Downloading || w == Work.Waiting) Pill("Cancel", Modifier.weight(1f), Kind.Outline) { act.store.cancel(a.id) }
-                    else if (have != null && !self && w == null) Pill("Uninstall", Modifier.weight(1f), Kind.Outline) { act.uninstall(a.id) }
-                    if (w !is Work.Downloading) MainButton(a, s, act, Modifier.weight(1f))
+                    if (w != null) Pill("Cancel", Modifier.weight(1f), Kind.Outline) { act.store.cancel(a.id) }
+                    else if (have != null && !self) Pill("Uninstall", Modifier.weight(1f), Kind.Outline) { act.uninstall(a.id) }
+                    if (w == null) MainButton(a, s, act, Modifier.weight(1f))
                 }
             }
         }
