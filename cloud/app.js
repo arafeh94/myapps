@@ -182,6 +182,8 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     b.changes = null; // the text isn't needed any more, and saving can take a while
     const out = await db.together(async q => {
       const [u] = await q('SELECT id, data_key FROM account_users WHERE id = ? FOR UPDATE', [me.user]); need(u, 'Sign in again', 401, 'signed-out');
+      // Looked up again: it may have been signed out while it was sending. Signing out waits until this is saved, or was first and then this is not.
+      need((await q('SELECT 1 FROM account_keys WHERE hash = ? FOR SHARE', [me.hash])).length, 'This device was signed out', 401, 'signed-out');
       await q('INSERT IGNORE INTO sync_spaces (user_id, package_name, epoch) VALUES (?,?,?)', [me.user, me.package, randomBytes(8).toString('hex')]);
       const [s] = await q('SELECT epoch, last, used FROM sync_spaces WHERE user_id = ? AND package_name = ?', [me.user, me.package]);
       if (b.epoch && b.epoch !== s.epoch) return { reset: true, epoch: s.epoch, ...told };

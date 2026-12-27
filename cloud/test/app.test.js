@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import { openVault } from '../vault.js';
 import { openGate } from '../app.js';
@@ -121,6 +122,16 @@ test('big questions wait for each other, small ones do not, and nobody waits for
   const enter = openGate(1e6, 60), a = await enter(6e5), done = []; const b = enter(6e5).then(f => { done.push('b'); return f; }), c = enter(3e5).then(f => { done.push('c'); return f; });
   (await enter(1000))(); await new Promise(r => setTimeout(r, 10)); assert.deepEqual(done, []); a(); a(); (await b)(); (await c)(); assert.deepEqual(done, ['b', 'c']);
   const all = await enter(5e9); await assert.rejects(enter(1e5), e => e.status === 503 && e.code === 'busy'); all(); (await enter(1e6))(); // more than there is room for goes alone
+});
+
+test('what a device was still sending when it was signed out is not saved', async () => {
+  const pc = await s.signIn('meg', 'pc'), phone = await s.signIn('meg', 'phone'), k = await app(phone.key), other = await app(pc.key), saved = async () => (await pull(other)).changes.map(c => c.id); await push(k, [{ id: 'before', at: T, data: 'x' }]);
+  const send = async (id, meanwhile) => {
+    const body = JSON.stringify({ changes: [{ id, at: T, data: 'y' }] }), c = connect(new URL(s.base).port, '127.0.0.1'); let got = ''; c.on('data', d => { got += d; }); c.on('error', () => {});
+    c.write(`POST /v1/sync HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${k}\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n${body.slice(0, 9)}`); await new Promise(r => setTimeout(r, 200)); await meanwhile(); c.write(body.slice(9));
+    for (let i = 0; i < 100 && !got; i++) await new Promise(r => setTimeout(r, 20)); c.destroy(); return got;
+  };
+  assert.match(await send('still-in', () => {}), /^HTTP\/1.1 200/); assert.match(await send('too-late', () => s.call('DELETE', `/v1/devices/${phone.device}`, null, pc.key)), /^HTTP\/1.1 401[^]*signed-out/); assert.deepEqual(await saved(), ['before', 'still-in']);
 });
 
 test('a copy of the database says nothing, and pieces cannot be swapped', async () => {
