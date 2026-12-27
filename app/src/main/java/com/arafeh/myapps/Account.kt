@@ -41,7 +41,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.time.Instant
-import java.util.Locale
 
 data class Device(val id: String, val platform: String, val name: String, val os: String, val seen: Instant, val thisOne: Boolean)
 /** [limit] is what this app may save in the account, or 0 when the server is from before that. */
@@ -61,6 +60,11 @@ fun pcNow(said: JSONObject, known: List<AiPc>, devices: Set<String>): PcNow? {
     val id = if (said.isNull("answering")) on.firstOrNull()?.id ?: known.filter { it.id in devices }.singleOrNull()?.id ?: return null else said.getString("answering")
     val now = on.find { it.id == id }; return PcNow(id, now != null, now ?: known.find { it.id == id })
 }
+
+/** Who signed in, from what Google gave to this phone itself. It is the same for as long as the Google account is there, also with a new email. */
+fun googleSub(idToken: String): String? = try {
+    JSONObject(String(java.util.Base64.getUrlDecoder().decode(idToken.split('.')[1]))).opt("sub") as? String
+} catch (_: IllegalArgumentException) { null } catch (_: IndexOutOfBoundsException) { null } catch (_: JSONException) { null }?.ifEmpty { null }
 
 /** What the server said when it refused something. */
 class Refused(message: String, val code: String?) : IOException(message)
@@ -92,9 +96,14 @@ class Accounts(private val app: Application) {
     }
     /** Which PCs this phone knows stays when somebody signs out: a server that was taken over could otherwise sign everybody out to be the first again. */
     private val aiPrefs = app.getSharedPreferences("ai", Context.MODE_PRIVATE)
-    private fun aiPlace() = "pcs." + AiLock.hex(MessageDigest.getInstance("SHA-256").digest(state.value.email.lowercase(Locale.ROOT).toByteArray()))
+    /**
+     * Whose they are: the person as Google named them to this phone. Never what the server says, such as the email, because it could then change that to start
+     * a new list. "" for somebody who signed in before this was written down; that can't become another person without signing in.
+     */
+    val who get() = p.getString(WHO, "")!!
+    private fun aiPlace() = "pcs.$who"
     /** Questions for the AI on the person's PC. */
-    val ai = Ai(AiPcs({ aiPrefs.getStringSet(aiPlace(), null).orEmpty() }, { aiPrefs.edit(commit = true) { putStringSet(aiPlace(), it) } }), ::ended, ::request)
+    val ai = Ai(AiPcs({ aiPrefs.all.isEmpty() }, { aiPrefs.getStringSet(aiPlace(), null).orEmpty() }, { aiPrefs.edit(commit = true) { putBoolean("any", true); putStringSet(aiPlace(), it) } }), ::ended, ::request)
     /** The PC that answers now, or null when it is off. [Ai.pcs] says whether this phone knows it, and accepts it. */
     suspend fun answeringPc(): AiPc? = pcNow(asMe("GET", "/v1/ai"), emptyList(), emptySet())?.takeIf { it.on }?.pc
     /** For the account's page. When it can't be read, what was known stays. */
@@ -110,10 +119,11 @@ class Accounts(private val app: Application) {
     suspend fun nonce(): String = ask("POST", "/v1/nonce", null).getString("nonce")
 
     suspend fun signIn(nonce: String, idToken: String) {
+        val sub = googleSub(idToken) ?: throw Refused("Google didn't say who you are. Try again.", null)
         val me = JSONObject().put("app", app.packageName).put("nonce", nonce).put("idToken", idToken).put("device", JSONObject()
             .put("platform", "android").put("name", phoneName()).put("os", "Android ${androidName(Build.VERSION.SDK_INT)}").put("machine", machine()))
         val said = ask("POST", "/v1/sign-in", null, me)
-        p.edit(commit = true) { clear(); putString(KEY, said.getString("key")); putString("name", said.getString("name")); putString("email", said.getString("email")) }
+        p.edit(commit = true) { clear(); putString(KEY, said.getString("key")); putString(WHO, AiLock.hex(MessageDigest.getInstance("SHA-256").digest(sub.toByteArray()))); putString("name", said.getString("name")); putString("email", said.getString("email")) }
         state.value = AccountState(true, said.getString("name"), said.getString("email")); AccountJob.schedule(app, true)
         load()
     }
@@ -174,7 +184,7 @@ class Accounts(private val app: Application) {
     }
 
     companion object {
-        private const val KEY = "key"
+        private const val KEY = "key"; private const val WHO = "who"
         fun words(e: IOException) = (e as? Refused)?.message ?: "Can't reach My Apps. Check the connection and try again."
         /** Test builds of an app stand in for the real one, but only in a test build of My Apps. */
         fun storeName(pkg: String) = if (BuildConfig.DEBUG) pkg.removeSuffix(".debug") else pkg

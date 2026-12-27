@@ -81,7 +81,7 @@ class NewPcActivity : ComponentActivity() {
                 else {
                     fun name() = accounts.state.value.account?.devices?.find { it.id == pc.id }?.name
                     if (name() == null) accounts.refresh() // before it shows, so that nothing moves under a finger
-                    show(Question(pc, name(), accounts.state.value.email))
+                    show(Question(pc, name(), accounts.who))
                 }
             } catch (e: IOException) { problem = Accounts.words(e) } catch (_: JSONException) { problem = Accounts.words(IOException()) } finally { busy = false }
         }
@@ -89,7 +89,7 @@ class NewPcActivity : ComponentActivity() {
     private fun allow() {
         val q = question ?: return
         if (SystemClock.elapsedRealtime() - since < 700) return // a tap that was meant for what was there before
-        if (accounts.state.value.run { signedIn && email == q.who }) accounts.ai.pcs.accept(q.pc)
+        if (accounts.state.value.signedIn && accounts.who == q.who) accounts.ai.pcs.accept(q.pc)
         finish()
     }
 

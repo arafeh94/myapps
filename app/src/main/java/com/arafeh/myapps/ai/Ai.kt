@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -29,17 +31,32 @@ data class AiPc(val id: String, val key: String) { val code get() = AiLock.code(
 data class AiLook(val state: String, val where: String? = null, val pc: AiPc? = null, val question: Int = 64 * 1024, val answer: Int = 256 * 1024, val offline: Boolean = false)
 
 /**
- * The PCs this phone gives questions to, for the account that is signed in. The first one counts by itself; after that a new PC, or a new key of a known
- * one, waits until the person accepts it: the server hands out the keys, and somebody who took it over could hand out their own.
+ * The PCs this phone gives questions to, for the account that is signed in. The very first one of this phone counts by itself, which is what
+ * [first] says: that no account here ever had one. After that a new PC, a new key of a known one, and the first one of another account wait until the person
+ * accepts them: the server hands out the keys, and somebody who took it over could hand out their own. So nothing that it says may lead to another list, or to an empty one.
  */
-class AiPcs(private val read: () -> Set<String>, private val write: (Set<String>) -> Unit) {
+class AiPcs(private val first: () -> Boolean, private val read: () -> Set<String>, private val write: (Set<String>) -> Unit) {
     val all @Synchronized get() = read().map { AiPc(it.substringBefore(' '), it.substringAfter(' ')) }
     /** Also true while there is no first one yet. */
-    @Synchronized fun knows(pc: AiPc) = all.let { it.isEmpty() || pc in it }
+    @Synchronized fun knows(pc: AiPc) = pc in all || first()
     /** Called before a question is locked for it. */
-    @Synchronized fun use(pc: AiPc): Boolean { if (all.isEmpty()) accept(pc); return knows(pc) }
+    @Synchronized fun use(pc: AiPc): Boolean { if (first()) accept(pc); return knows(pc) }
     /** The person said yes. An older key of the same PC no longer counts. */
     @Synchronized fun accept(pc: AiPc) = write((all.filter { it.id != pc.id } + pc).mapTo(HashSet()) { "${it.id} ${it.key}" })
+}
+
+/**
+ * What an app asks, from its pipe, [most] bytes of it. It has a place among the open questions already, so it gets [within] milliseconds for all of it.
+ * [comes] waits so many milliseconds at most, and says whether there is something to read, or the end.
+ */
+fun readQuestion(from: InputStream, most: Int, within: Long = 10_000, comes: (Int) -> Boolean): ByteArray {
+    val end = System.nanoTime() + within * 1_000_000; val out = ByteArrayOutputStream(); val buffer = ByteArray(32 * 1024)
+    while (true) {
+        val left = (end - System.nanoTime()) / 1_000_000; if (left <= 0) throw AiProblem("expired")
+        if (!comes(left.toInt())) continue
+        val n = from.read(buffer); if (n < 0) return out.toByteArray()
+        if (out.size() + n > most) throw AiProblem("question-too-big"); out.write(buffer, 0, n)
+    }
 }
 
 /**
@@ -78,14 +95,14 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
 
     // ---------------- asking
 
-    /** A new question of [pkg], which the server knows as [name]. [id] is the app's: 32 hex digits. Throws an [AiProblem] when there are too many. */
+    /** A new question of [pkg], which the server knows as [name]. [id] is the app's: 32 hex digits. Throws an [AiProblem] when there are too many: one app gets half of the places. */
     fun question(pkg: String, name: String, key: String, id: String) = Question(pkg, name, key, id).also { synchronized(open) {
-        if (it.place in open) throw AiProblem("failed"); if (open.size >= MOST_OPEN) throw AiProblem("too-many"); open[it.place] = it
+        if (it.place in open) throw AiProblem("failed"); if (open.size >= MOST_OPEN || open.values.count { it.pkg == pkg } >= MOST_OF_ONE) throw AiProblem("too-many"); open[it.place] = it
     } }
     /** Stops a question of this app. One of another app looks like one that isn't there. */
     fun cancel(pkg: String, id: String) { synchronized(open) { open["$pkg $id"] }?.cancel() }
 
-    inner class Question internal constructor(private val pkg: String, private val name: String, private val key: String, private val id: String) {
+    inner class Question internal constructor(internal val pkg: String, private val name: String, private val key: String, private val id: String) {
         internal val place = "$pkg $id"
         private val stop = CountDownLatch(1)
         private var line: HttpURLConnection? = null; private var sent: String? = null; private var parts: List<String>? = null
@@ -183,6 +200,7 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
     private companion object {
         val NAME = Regex("[a-z][a-z0-9_]{0,31}")
         const val MOST_OPEN = 4 // as many as the server takes from one person
+        const val MOST_OF_ONE = 2
         const val SECOND = 1_000_000_000L
         const val STILL_TRUE = 60 * SECOND
         /** The server ends a question after two minutes, which this phone may hear a little later. */

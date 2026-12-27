@@ -9,10 +9,12 @@ import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.system.StructPollfd
 import com.arafeh.myapps.ai.Ai
 import com.arafeh.myapps.ai.AiLook
 import com.arafeh.myapps.ai.AiProblem
+import com.arafeh.myapps.ai.readQuestion
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
@@ -80,13 +82,16 @@ class CloudProvider : ContentProvider() {
         val wrong = try { q = accounts.ai.question(pkg, Accounts.storeName(pkg), accounts.keyOf(pkg) ?: throw AiProblem("signed-out"), id); null } catch (e: AiProblem) { e }
         thread(name = "My Apps question") {
             val said = try {
-                ParcelFileDescriptor.AutoCloseInputStream(body).use { from -> (q ?: throw wrong!!).answer { try { from.readUpTo(MOST_QUESTION) } catch (_: IllegalArgumentException) { throw AiProblem("question-too-big") } } }
+                ParcelFileDescriptor.AutoCloseInputStream(body).use { from -> (q ?: throw wrong!!).answer { readQuestion(from, MOST_QUESTION) { comes(body, it) } } }
             } catch (e: AiProblem) { JSONObject().put("error", e.code).put("message", e.message) }
             try { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(said.toString().toByteArray()) } } catch (_: IOException) { /* the app no longer listens */ }
         }
         q?.let { watch(it, write) }
         return Bundle().apply { putParcelable("body", ParcelFileDescriptor(Given(read))) } // around it once more, because the app must read a class that it knows
     }
+    private fun comes(pipe: ParcelFileDescriptor, within: Int) = try {
+        Os.poll(arrayOf(StructPollfd().apply { fd = pipe.fileDescriptor; events = OsConstants.POLLIN.toShort() }), within) > 0
+    } catch (e: ErrnoException) { if (e.errno != OsConstants.EINTR) throw IOException(e); false }
     /** Closed here as soon as it is on its way to the app. Android leaves this end open too otherwise, and then nobody notices when the app is gone. */
     private class Given(pipe: ParcelFileDescriptor) : ParcelFileDescriptor(pipe) { override fun writeToParcel(out: Parcel, flags: Int) = super.writeToParcel(out, flags or PARCELABLE_WRITE_RETURN_VALUE) }
     /** Stops the question when the app closes its end of the pipe, or dies: nobody else would say so. */

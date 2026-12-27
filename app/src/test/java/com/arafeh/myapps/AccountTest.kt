@@ -20,6 +20,10 @@ class AccountTest {
         assertEquals(2_100_000L, a.apps[0].used)
         assertEquals(listOf(0L, 104_857_600L), a.apps.map { it.limit }) // an older server doesn't say
     }
+    @Test fun readsWhoSignedIn() {
+        fun of(said: String) = googleSub("h." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(said.toByteArray()) + ".s")
+        assertEquals("1098", of("""{"sub":"1098","email":"a@b.c","name":"\u00e9\u00ff?>"}""")); for (bad in listOf("{}", """{"sub":""}""", """{"sub":5}""", "no")) assertEquals(bad, null, of(bad)); for (bad in listOf("", "a", "a.!.b")) assertEquals(bad, null, googleSub(bad))
+    }
     @Test fun saysWhichPcAnswers() {
         val keys = List(2) { i -> java.util.Base64.getEncoder().encodeToString(ByteArray(384) { if (it == 0) -1 else (i * 2 + 1).toByte() }) }; val a = AiPc("a", keys[0]); val b = AiPc("b", keys[1])
         fun now(answering: String?, on: List<AiPc>, known: List<AiPc> = listOf(), devices: Set<String> = setOf("a", "b")) =

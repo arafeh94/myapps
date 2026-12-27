@@ -45,6 +45,8 @@ class ScreensTest {
     private val app get() = RuntimeEnvironment.getApplication() as StoreApplication; private val accounts get() = app.accounts
     private fun key(n: Int) = Base64.getEncoder().encodeToString(ByteArray(384) { if (it == 0) -1 else (n * 2 + 1).toByte() })
     private val desk = AiPc("a".repeat(32), key(1)); private val laptop = AiPc("b".repeat(32), key(2)); private val unknown = AiPc("c".repeat(32), key(3))
+    @Volatile private var email = "sam@example.com"; @Volatile private var out = false
+    private fun token(sub: String) = "h." + Base64.getUrlEncoder().withoutPadding().encodeToString("""{"sub":"$sub","email":"sam@example.com"}""".toByteArray()) + ".s"
     @Volatile private var picked: AiPc? = null; @Volatile private var on = listOf<AiPc>(); @Volatile private var down = false; private val asked = java.util.Collections.synchronizedList(ArrayList<String>())
     private lateinit var server: HttpServer; private val open = ArrayList<ActivityController<*>>()
 
@@ -56,15 +58,18 @@ class ScreensTest {
             fun pc(p: AiPc) = """{"id":"${p.id}","key":"${p.key}"}"""
             fun device(id: String, on: String, name: String, os: String, here: Boolean) = """{"id":"$id","platform":"$on","name":"$name","os":"$os","seen":"${Instant.now()}","thisOne":$here}"""
             val said = when (x.requestURI.path) {
-                "/v1/sign-in" -> """{"key":"k","name":"Sam Lee","email":"sam@example.com"}"""
-                "/v1/account" -> """{"name":"Sam Lee","email":"sam@example.com","devices":[${device("d".repeat(32), "android", "Pixel 9", "Android 16", true)},${device(desk.id, "windows", "Desktop PC", "Windows 11", false)},${device(laptop.id, "windows", "Laptop", "Windows 11", false)}],"apps":[{"package":"com.arafeh.clipvault","used":2100000,"limit":52428800}]}"""
+                "/v1/sign-in" -> """{"key":"k","name":"Sam Lee","email":"$email"}"""
+                "/v1/account" -> """{"name":"Sam Lee","email":"$email","devices":[${device("d".repeat(32), "android", "Pixel 9", "Android 16", true)},${device(desk.id, "windows", "Desktop PC", "Windows 11", false)},${device(laptop.id, "windows", "Laptop", "Windows 11", false)}],"apps":[{"package":"com.arafeh.clipvault","used":2100000,"limit":52428800}]}"""
                 "/v1/ai" -> """{"answering":${picked?.let { "\"${it.id}\"" }},"pcs":[${on.joinToString(transform = ::pc)}]}"""
                 else -> "{}"
             }.toByteArray()
-            if (down) x.close() else { x.sendResponseHeaders(200, said.size.toLong()); x.responseBody.use { it.write(said) } }
+            if (down) x.close() else if (out) { val no = """{"error":"Signed out","code":"signed-out"}""".toByteArray(); x.sendResponseHeaders(401, no.size.toLong()); x.responseBody.use { it.write(no) } } else { x.sendResponseHeaders(200, said.size.toLong()); x.responseBody.use { it.write(said) } }
         }
-        server.start(); var done = false; CoroutineScope(Dispatchers.Main).launch { accounts.signIn("n", "t"); done = true }; until("signed in") { done && accounts.state.value.account != null }
+        server.start(); signIn("1")
     }
+    private fun signIn(sub: String) { var done = false; CoroutineScope(Dispatchers.Main).launch { accounts.signIn("n", token(sub)); done = true }; until("signed in") { done && accounts.state.value.account != null } }
+    private fun signedOutByTheServer() { out = true; accounts.load(); until("signed out") { !accounts.state.value.signedIn }; out = false }
+    private fun readAgain() { var done = false; CoroutineScope(Dispatchers.Main).launch { accounts.refresh(); done = true }; until("read") { done } }
     @After fun stop() { open.forEach { if (!it.get()!!.isDestroyed) it.pause().stop().destroy() }; repeat(20) { idle() }; server.stop(0) } // what Compose still has to do must be done, or it waits for it in the next test
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
@@ -114,6 +119,24 @@ class ScreensTest {
         accounts.ai.pcs.accept(desk); picked = laptop; on = listOf(desk); val a = ask().get()!!; picture(a, "8-waiting"); until("off") { words(a).any { "PC is off" in it } }; picture(a, "8-off"); assertFalse("Allow" in words(a)); down = true; tap(a, "Try again"); until("no connection") { words(a).any { "Can't reach" in it } }
         down = false; on = listOf(laptop); tap(a, "Try again"); until("asked") { "Laptop" in words(a) }; known(desk)
     }
+
+    // ---------------- which PCs this phone knows: nothing that the server says may change that
+
+    @Test fun anotherEmailFromTheServerIsNoNewAccount() {
+        assertTrue(accounts.ai.pcs.use(desk)); email = "else@example.com"; readAgain(); assertEquals("else@example.com", accounts.state.value.email)
+        known(desk); assertFalse("the server's own PC", accounts.ai.pcs.use(laptop)); email = "sam@example.com"; readAgain(); known(desk)
+        // also when it signs everybody out first, and then says another email while they sign in
+        signedOutByTheServer(); email = "else@example.com"; signIn("1"); known(desk); assertFalse(accounts.ai.pcs.knows(laptop)); assertTrue("a real change of the email asks nothing", accounts.ai.pcs.use(desk))
+    }
+    @Test fun anotherAccountAsksAboutItsFirstPc() {
+        assertTrue("the first PC of this phone", accounts.ai.pcs.use(desk)); signedOutByTheServer(); signIn("2"); known(); assertFalse(accounts.ai.pcs.knows(desk)); assertFalse(accounts.ai.pcs.use(laptop)); known()
+        picked = laptop; on = listOf(laptop); val a = question(); assertFalse("it asks", a.isFinishing); rest(); tap(a, "Allow"); known(laptop); signedOutByTheServer(); signIn("1"); known(desk)
+    }
+    @Test fun whoSignedInBeforeThisVersion() { // nobody wrote down who that was
+        app.getSharedPreferences("account", 0).edit().remove("who").commit(); assertTrue(accounts.ai.pcs.use(desk)); email = "else@example.com"; readAgain(); known(desk); assertFalse(accounts.ai.pcs.use(laptop))
+        signedOutByTheServer(); signIn("1"); known(); assertFalse("asks once more", accounts.ai.pcs.use(desk)); accounts.ai.pcs.accept(desk); assertTrue(accounts.ai.pcs.use(desk))
+    }
+    @Test fun aSignInWithoutAPersonIsRefused() { signedOutByTheServer(); asked.clear(); var no: java.io.IOException? = null; CoroutineScope(Dispatchers.Main).launch { try { accounts.signIn("n", "h.e30.s") } catch (e: java.io.IOException) { no = e } }; until("refused") { no != null }; assertFalse(accounts.state.value.signedIn); assertTrue("POST /v1/sign-in" !in asked) }
 
     @Test @Config(qualifiers = "w412dp-h1100dp-xhdpi") fun theAccountPage() {
         fun page(name: String): List<String> { val c = Robolectric.buildActivity(MainActivity::class.java, Intent().putExtra(MainActivity.ACCOUNT, true)); open += c; asked.clear(); c.setup(); val a = c.get()!!; until("the page") { "Delete account" in words(a) }; until("it looked") { "GET /v1/ai" in asked }; repeat(20) { idle(); Thread.sleep(10) }; picture(a, name); return words(a) }
