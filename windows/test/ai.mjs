@@ -6,8 +6,13 @@ import { lockQuestion, newPcKey, openAnswer } from '../../cloud/test/ai-box.js';
 
 const relayFolder = process.argv[2], s = await start({ limits: { ai: { app: 1000, person: 1000 } } }), sleep = ms => new Promise(r => setTimeout(r, ms));
 // The door keeps its address while the server behind it goes away and comes back.
-let now = s.server, base = s.base, down = false; const open = new Set();
-const door = createDoor(c => { c.on('error', () => {}); if (down) return c.destroy(); const t = connect(now.address().port, '127.0.0.1'); open.add(c); c.on('close', () => { open.delete(c); t.destroy(); }); t.on('error', () => {}); t.on('close', () => c.destroy()); c.pipe(t).pipe(c); });
+let now = s.server, base = s.base, down = false; const open = new Set(), held = { ms: 0, now: false, take: 0, answer: 0 };
+const door = createDoor(c => { c.on('error', () => {}); if (down) return c.destroy(); const t = connect(now.address().port, '127.0.0.1'); open.add(c); c.on('close', () => { open.delete(c); t.destroy(); }); t.on('error', () => {}); t.on('close', () => c.destroy()); t.pipe(c); c.on('end', () => t.end());
+  c.on('data', d => {
+    const what = /^POST \S+\/(take|answer) HTTP/.exec(d.toString('latin1'))?.[1]; if (held.now && what) held[what]++;
+    if (what !== 'answer' || !held.ms) return t.write(d);
+    const ms = held.ms; Object.assign(held, { ms: 0, now: true, take: 0, answer: 1 }); c.pause(); setTimeout(() => { held.now = false; if (!t.destroyed) t.write(d); c.resume(); }, ms); // as a full server, which reads it later
+  }); });
 async function restart(ai) { const old = now; now = s.make({ ai: { app: 1000, person: 1000, ...ai } }); await new Promise(r => now.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${now.address().port}`; old.hangUp(); old.closeAllConnections(); if (old !== s.server) old.close(); }
 
 async function call(method, p, key, body) {
@@ -64,6 +69,7 @@ const control = createServer(async (req, res) => {
       case '/ask': out = JSON.stringify(await ask(q)); break;
       case '/cancel': await call('DELETE', `/v1/ai/questions/${q.id}`, await phone(q.who, q.app)); break;
       case '/restart': await restart(q.life && { life: Number(q.life) }); break;
+      case '/hold-answer': held.ms = Number(q.ms); break; case '/held': out = JSON.stringify(held); break;
       case '/down': down = true; for (const c of open) c.destroy(); break; case '/up': down = false; break;
       case '/pc': { const me = await s.signIn(q.who, q.name, STORE, { device: { platform: 'windows', name: q.name, os: 'Windows 11', machine: `machine-of-${q.name}-0000` } }); pcs.set(q.name, me.key); out = me.device ?? 'ok'; break; }
       case '/pc-ready': { const stop = new AbortController(); await fetch(`${base}/v1/ai/work`, { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${pcs.get(q.name)}` }, body: JSON.stringify({ v: 1, key: pcKey.key, apps: {} }) }); pcs.set(`${q.name} line`, stop); break; }

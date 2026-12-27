@@ -172,7 +172,8 @@ sealed class Account
 
     /// <summary>What the server calls this PC. Null until the list of devices was here once.</summary>
     public string? PcId => Devices?.Find(d => d.ThisOne)?.Id;
-    internal Task<Dictionary<string, object>> Ai(HttpMethod m, string path, Dictionary<string, object>? body) => Do(m, "/v1/ai" + path, body);
+    /// <param name="patience">In milliseconds, when the server may take longer than usual.</param>
+    internal Task<Dictionary<string, object>> Ai(HttpMethod m, string path, Dictionary<string, object>? body, int patience = Usual) => Do(m, "/v1/ai" + path, body, patience);
     /// <summary>The same without the window's thread, for the moment before Windows sleeps or My Apps closes.</summary>
     internal Task LastWords(IEnumerable<string> paths, Dictionary<string, object> body)
     {
@@ -186,9 +187,9 @@ sealed class Account
         using (a) { if (a.StatusCode == HttpStatusCode.Unauthorized) _ = Refresh(); throw new HttpRequestException($"/v1/ai/work: {(int)a.StatusCode}"); }
     }
 
-    async Task<Dictionary<string, object>> Do(HttpMethod m, string path, Dictionary<string, object>? body)
+    async Task<Dictionary<string, object>> Do(HttpMethod m, string path, Dictionary<string, object>? body, int patience = Usual)
     {
-        try { return await Send(m, path, body, key, default); } catch (Refusal e) when (e.Code == "signed-out") { Forget(); throw; }
+        try { return await Send(m, path, body, key, default, patience); } catch (Refusal e) when (e.Code == "signed-out") { Forget(); throw; }
     }
     void Forget() { if (key == null) return; key = null; Name = Email = ""; Devices = null; Apps = []; known = []; listening.Cancel(); Save(); Changed?.Invoke(); }
 
@@ -223,10 +224,11 @@ sealed class Account
     /// <summary>What to tell the person when something did not work.</summary>
     public static string Say(Exception e) => e switch { Refusal r => r.Message, System.ComponentModel.Win32Exception => "The browser did not open.", _ => "Can't reach My Apps. Check your connection, then try again." };
 
-    static async Task<Dictionary<string, object>> Send(HttpMethod m, string path, Dictionary<string, object>? body, string? key, CancellationToken stop)
+    internal const int Usual = 20000;
+    static async Task<Dictionary<string, object>> Send(HttpMethod m, string path, Dictionary<string, object>? body, string? key, CancellationToken stop, int patience = Usual)
     {
         using var ask = new HttpRequestMessage(m, path); if (body != null) ask.Content = new StringContent(Json().Serialize(body), Encoding.UTF8, "application/json"); if (key != null) ask.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var time = CancellationTokenSource.CreateLinkedTokenSource(stop); time.CancelAfter(20000);
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(stop); time.CancelAfter(patience);
         using var a = await web.SendAsync(ask, time.Token); var text = await a.Content.ReadAsStringAsync(); Dictionary<string, object>? said = null;
         try { said = Parse(text); } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
         if (a.IsSuccessStatusCode && said != null) return said;

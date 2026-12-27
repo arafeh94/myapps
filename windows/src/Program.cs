@@ -15,7 +15,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        System.Net.ServicePointManager.DefaultConnectionLimit = 12; // one of them stays open to hear about new devices
+        System.Net.ServicePointManager.DefaultConnectionLimit = 24; // two stay open, to hear about new devices and questions, and four answers may each wait for a place at the server
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write(e.ExceptionObject);
         try
         {
