@@ -46,6 +46,8 @@ class ScreensTest {
     private fun key(n: Int) = Base64.getEncoder().encodeToString(ByteArray(384) { if (it == 0) -1 else (n * 2 + 1).toByte() })
     private val desk = AiPc("a".repeat(32), key(1)); private val laptop = AiPc("b".repeat(32), key(2)); private val unknown = AiPc("c".repeat(32), key(3))
     @Volatile private var email = "sam@example.com"; @Volatile private var out = false
+    /** While it is there, what the server says about the PC waits for it. */
+    @Volatile private var slow: java.util.concurrent.CountDownLatch? = null
     private fun token(sub: String) = "h." + Base64.getUrlEncoder().withoutPadding().encodeToString("""{"sub":"$sub","email":"sam@example.com"}""".toByteArray()) + ".s"
     @Volatile private var picked: AiPc? = null; @Volatile private var on = listOf<AiPc>(); @Volatile private var down = false; private val asked = java.util.Collections.synchronizedList(ArrayList<String>())
     private lateinit var server: HttpServer; private val open = ArrayList<ActivityController<*>>()
@@ -63,6 +65,7 @@ class ScreensTest {
                 "/v1/ai" -> """{"answering":${picked?.let { "\"${it.id}\"" }},"pcs":[${on.joinToString(transform = ::pc)}]}"""
                 else -> "{}"
             }.toByteArray()
+            if (x.requestURI.path == "/v1/ai") slow?.await(20, java.util.concurrent.TimeUnit.SECONDS)
             if (down) x.close() else if (out) { val no = """{"error":"Signed out","code":"signed-out"}""".toByteArray(); x.sendResponseHeaders(401, no.size.toLong()); x.responseBody.use { it.write(no) } } else { x.sendResponseHeaders(200, said.size.toLong()); x.responseBody.use { it.write(said) } }
         }
         server.start(); signIn("1")
@@ -70,7 +73,7 @@ class ScreensTest {
     private fun signIn(sub: String) { var done = false; CoroutineScope(Dispatchers.Main).launch { accounts.signIn("n", token(sub)); done = true }; until("signed in") { done && accounts.state.value.account != null } }
     private fun signedOutByTheServer() { out = true; accounts.load(); until("signed out") { !accounts.state.value.signedIn }; out = false }
     private fun readAgain() { var done = false; CoroutineScope(Dispatchers.Main).launch { accounts.refresh(); done = true }; until("read") { done } }
-    @After fun stop() { open.forEach { if (!it.get()!!.isDestroyed) it.pause().stop().destroy() }; repeat(20) { idle() }; server.stop(0) } // what Compose still has to do must be done, or it waits for it in the next test
+    @After fun stop() { slow?.countDown(); open.forEach { if (!it.get()!!.isDestroyed) it.pause().stop().destroy() }; repeat(20) { idle() }; server.stop(0) } // what Compose still has to do must be done, or it waits for it in the next test
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
     private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 15_000; while (true) { idle(); if (ok()) return; if (System.currentTimeMillis() > end) throw AssertionError("$what: ${asked.takeLast(6)} ${open.lastOrNull()?.let { words(it.get()!!) }}"); Thread.sleep(10) } }
@@ -116,7 +119,10 @@ class ScreensTest {
         assertTrue(words(a).any { "drawn over" in it }); picture(a, "8-drawn-over"); tap(a, "Allow"); known(desk, laptop)
     }
     @Test fun thePcIsOffOrNobodyIsReached() {
-        accounts.ai.pcs.accept(desk); picked = laptop; on = listOf(desk); val a = ask().get()!!; picture(a, "8-waiting"); until("off") { words(a).any { "PC is off" in it } }; picture(a, "8-off"); assertFalse("Allow" in words(a)); down = true; tap(a, "Try again"); until("no connection") { words(a).any { "Can't reach" in it } }
+        accounts.ai.pcs.accept(desk); picked = laptop; on = listOf(desk)
+        val hold = java.util.concurrent.CountDownLatch(1); slow = hold; val a = ask().get()!!; until("it asked") { "GET /v1/ai" in asked }; rest(); picture(a, "8-waiting")
+        words(a).let { assertTrue("while it waits: $it", "Its code" in it && "Allow" in it && "Try again" !in it && it.none { w -> "off" in w || "Can't reach" in w }) }; tap(a, "Allow"); assertFalse("nothing to allow yet", a.isFinishing); known(desk)
+        slow = null; hold.countDown(); until("off") { words(a).any { "PC is off" in it } }; picture(a, "8-off"); assertFalse("Allow" in words(a)); down = true; tap(a, "Try again"); until("no connection") { words(a).any { "Can't reach" in it } }
         down = false; on = listOf(laptop); tap(a, "Try again"); until("asked") { "Laptop" in words(a) }; known(desk)
     }
 
