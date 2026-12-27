@@ -196,19 +196,75 @@ test('limits: size, how many at once, how often, and everybody together', async 
 });
 
 test('who stops reading is cut off', async () => {
-  const p = await phone('tia'), one = s.make({ ai: { stall: 400, wait: 50 } }); await new Promise(r => one.listen(0, '127.0.0.1', r)); const at = { server: one, base: `http://127.0.0.1:${one.address().port}` }, w = await pc('tia', 'pc', at); await w.ready();
+  const p = await phone('tia'), one = s.make({ ai: { stall: 400, wait: 50, share: 2e6 } }); await new Promise(r => one.listen(0, '127.0.0.1', r)); const at = { server: one, base: `http://127.0.0.1:${one.address().port}` }, w = await pc('tia', 'pc', at); await w.ready();
   const all = [1, 2, 3, 4].map(() => id()); for (const q of all) { await ask(at, p.key, w.device, q); await w.say(q, 'answer', { box: 'A'.repeat(349612) }); } assert.equal(held(at).letters, 4 * 349612);
   // It asks for all four and reads none: more than the system between them takes in.
   const c = connect(new URL(at.base).port, '127.0.0.1'); c.on('error', () => {}); c.pause(); let ended = false; one.on('connection', x => x.on('close', () => { ended = true; })); c.write(all.map(q => `GET /v1/ai/questions/${q} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${p.key}\r\n\r\n`).join('')); await sleep(200); assert.ok(held(at).letters > 0, 'the system took it all in');
   await w.until(() => ended); assert.ok(held(at).letters > 0); c.destroy(); assert.ok((await Promise.all(all.map(q => get(at, p.key, q)))).some(r => r.state === 'answered')); assert.equal(held(at).letters, 0); one.hangUp(); one.closeAllConnections(); await new Promise(r => one.close(r)); // what did not leave can still be fetched
 });
 
+test('a PC that hears nothing loses its line at once, with the questions on their way to it', async () => {
+  const p = await phone('sam'), at = await another({ ai: { take: 300, wait: 50 } }), w = await pc('sam', 'pc', at), apps = JSON.stringify({ v: 1, key: pcKey.key, apps: { [CLIP]: 'ready' } }); let line; at.server.once('connection', x => { line = x; });
+  const c = start1(at, w.store, '/v1/ai/work', apps.length, apps); while (!c.got.includes('ready')) await sleep(20); c.pause(); // it sleeps
+  await Promise.all([1, 2, 3, 4].map(() => ask(at, p.key, w.device, id(), 'A'.repeat(80000)))); for (let i = 0; i < 50 && !line.destroyed; i++) await sleep(20); assert.ok(line.destroyed, 'its line is still there'); c.destroy(); await at.stop();
+});
+
+/** Another server on the same database, and how to stop it. */
+async function another(limits) { const one = s.make(limits); await new Promise(r => one.listen(0, '127.0.0.1', r)); return { server: one, base: `http://127.0.0.1:${one.address().port}`, async stop() { one.hangUp(); one.closeAllConnections(); await new Promise(r => one.close(r)); } }; }
+/** Sends only the start of something, and hears what comes back. */
+function start1(at, key, path, length, text = '{') {
+  const c = connect(new URL(at.base).port, '127.0.0.1'); c.got = ''; c.on('data', d => { c.got += d; }); c.on('error', () => {});
+  c.write(`POST ${path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${key}\r\ncontent-type: application/json\r\ncontent-length: ${length}\r\n\r\n${text}`); return c;
+}
+
 test('answers that nobody fetches count for their person, and one that must wait for room keeps its question alive', async () => {
-  const p = await phone('uma'), o = await phone('una'), one = s.make({ ai: { room: 350000, silent: 500, wait: 50 } }); await new Promise(r => one.listen(0, '127.0.0.1', r)); const at = { server: one, base: `http://127.0.0.1:${one.address().port}` }, w = await pc('uma', 'pc', at), wo = await pc('una', 'pc', at); await w.ready(); await wo.ready();
-  const mine = [1, 2, 3, 4].map(() => id()); for (const q of mine) { await ask(at, p.key, w.device, q); await w.say(q, 'answer', { box: q === mine[0] ? 'A'.repeat(349612) : 'AAAA' }); } assert.equal((await ask(at, p.key, w.device)).code, 'too-many');
-  const q = id(); await ask(at, o.key, wo.device, q); await wo.say(q, 'take'); for (let i = 0; i < 5; i++) { await sleep(200); const r = await wo.say(q, 'answer', { box: 'B'.repeat(80000) }); assert.deepEqual([r.status, r.code], [503, 'busy']); } // a second, twice as long as it may be silent
-  assert.equal((await get(at, p.key, mine[0])).box.length, 349612); assert.equal((await wo.say(q, 'answer', { box: 'B'.repeat(80000) })).status, 200); assert.equal((await get(at, o.key, q)).box.length, 80000); assert.equal((await ask(at, p.key, w.device)).state, 'working');
-  one.hangUp(); one.closeAllConnections(); await new Promise(r => one.close(r));
+  const p = await phone('uma'), at = await another({ ai: { room: 350000, silent: 500, wait: 50, queue: 100 } }), w = await pc('uma', 'pc', at); await w.ready();
+  const mine = [1, 2, 3, 4].map(() => id()); for (const q of mine) { await ask(at, p.key, w.device, q); await w.say(q, 'answer', { box: 'AAAA' }); } assert.equal((await ask(at, p.key, w.device)).code, 'too-many'); for (const q of mine) await get(at, p.key, q);
+  const big = id(), q = id(); await ask(at, p.key, w.device, big); await w.say(big, 'answer', { box: 'A'.repeat(300000) }); await ask(at, p.key, w.device, q); await w.say(q, 'take');
+  for (let i = 0; i < 5; i++) { await sleep(200); const r = await w.say(q, 'answer', { box: 'B'.repeat(80000) }); assert.deepEqual([r.status, r.code], [503, 'busy']); } // a second, twice as long as it may be silent
+  assert.equal((await get(at, p.key, big)).box.length, 300000); assert.equal((await w.say(q, 'answer', { box: 'B'.repeat(80000) })).status, 200); assert.equal((await get(at, p.key, q)).box.length, 80000); await at.stop();
+});
+
+test('an answer for which there is no room yet waits for it', async () => {
+  const p = await phone('kai'), at = await another({ ai: { room: 350000, wait: 50, queue: 5000 } }), w = await pc('kai', 'pc', at); await w.ready(); const a = id(), b = id(); await ask(at, p.key, w.device, a); await ask(at, p.key, w.device, b); await w.say(a, 'answer', { box: 'A'.repeat(300000) });
+  let said = null; w.say(b, 'answer', { box: 'B'.repeat(80000) }).then(r => { said = r; }); await sleep(700); assert.equal(said, null); await get(at, p.key, a); await w.until(() => said); assert.equal(said.status, 200); assert.equal((await get(at, p.key, b)).box.length, 80000); await at.stop();
+});
+
+test('a few people who fill all the room keep nobody out', async () => {
+  const at = await another({ ai: { wait: 50, queue: 1 } }), box = 'A'.repeat(349612), people = []; for (let n = 0; n < 9; n++) { const p = await phone(`hog${n}`), w = await pc(`hog${n}`, 'pc', at); await w.ready(); people.push([p, w]); }
+  let kept = 0; const first = []; for (const [p, w] of people) for (let i = 0; i < 4; i++) { const q = id(); await ask(at, p.key, w.device, q); const r = await w.say(q, 'answer', { box }); if (r.status === 200) { kept++; first.push([p, q]); } else assert.equal(r.code, 'busy'); }
+  assert.equal(kept, 18, 'two of the biggest for each'); // 18 * 350 KB is not full yet: 6 more people with one each
+  const more = []; for (let n = 0; n < 6; n++) { const p = await phone(`one${n}`), w = await pc(`one${n}`, 'pc', at); await w.ready(); const q = id(); await ask(at, p.key, w.device, q); assert.equal((await w.say(q, 'answer', { box })).status, 200); more.push([p, q]); }
+  const p = await phone('good'), w = await pc('good', 'pc', at); await w.ready(); const q = id(), sent = await ask(at, p.key, w.device, q, 'A'.repeat(80000)); assert.equal(sent.state, 'working'); await w.say(q, 'take'); assert.equal((await w.say(q, 'answer', { box })).status, 200);
+  assert.equal((await get(at, p.key, q)).box.length, box.length); for (const [o, x] of more) assert.equal((await get(at, o.key, x)).state, 'answered'); // only those with more gave way
+  const lost = []; for (const [o, x] of first) { const r = await get(at, o.key, x); if (r.state === 'failed') lost.push(r.code); } assert.ok(lost.length >= 1 && lost.length <= 2 && lost.every(c => c === 'expired')); assert.equal(held(at).letters, 18 * 4); await at.stop();
+});
+
+test('uploads that hardly move keep nobody out: neither the AI nor sync', async () => {
+  const at = await another({ slow: 500, send: 1500, wait: 3000, ai: { wait: 50 } }), bad = await phone('sly'), bp = await pc('sly', 'pc', at), good = await phone('ann'), gp = await pc('ann', 'pc', at); await bp.ready(); await gp.ready(); const all = [], big = 'A'.repeat(80000);
+  for (let i = 0; i < 60; i++) all.push(start1(at, bad.key, '/v1/ai/questions', 92000)); await sleep(300);
+  let t = Date.now(); assert.equal((await ask(at, good.key, gp.device, id(), big)).state, 'working'); assert.ok(Date.now() - t < 1000, 'the other person had to wait');
+  await sleep(1600); assert.ok(all.some(c => /^HTTP\/1.1 503[^]*busy/.test(c.got)), 'too slow, and nobody said so'); for (const c of all) c.destroy();
+  // Sync the same way, from two accounts: it takes all of the room, and gives way when somebody waits.
+  const crew = await phone('sly', CREW), two = await phone('sly2', CREW), sly = [...Array(30)].map((_, i) => start1(at, i % 2 ? crew.key : two.key, '/v1/sync', 24e6)); await sleep(300);
+  t = Date.now(); const r = await call(at, 'POST', '/v1/sync', good.key, { changes: [{ id: 'a', at: T, data: 'x'.repeat(70000) }] }); assert.equal(r.status, 200); assert.ok(Date.now() - t < 2500); for (const c of sly) c.destroy(); await at.stop();
+});
+
+test('an upload that is slow, but in nobody\'s way, is taken', async () => {
+  const at = await another({ slow: 100 }), p = await phone('lea', CREW), body = JSON.stringify({ changes: [{ id: 'a', at: T, data: 'x'.repeat(100000) }] }), c = start1(at, p.key, '/v1/sync', body.length, body.slice(0, 50000)); await sleep(1200); c.write(body.slice(50000));
+  for (let i = 0; i < 100 && !c.got; i++) await sleep(20); assert.match(c.got, /^HTTP\/1.1 200/); c.destroy(); await at.stop();
+});
+
+test('a phone that was signed out while it was sending gets no answer', async () => {
+  const p = await phone('rae'), w = await pc('rae'); await w.ready(); const q = id(), body = JSON.stringify({ id: q, to: w.device, box: 'AAAA' }), c = start1(s, p.key, '/v1/ai/questions', body.length, body.slice(0, 5)); await sleep(200);
+  const at = (await call(s, 'GET', '/v1/account', w.store)).devices.find(d => d.platform === 'android').id; assert.equal((await call(s, 'DELETE', `/v1/devices/${at}`, w.store)).status, 200); c.write(body.slice(5));
+  for (let i = 0; i < 100 && !c.got; i++) await sleep(20); assert.match(c.got, /^HTTP\/1.1 401[^]*signed-out/); assert.equal((await w.say(q, 'take')).code, 'gone'); c.destroy(); w.stop();
+});
+
+test('an id that somebody else used says nothing about them', async () => {
+  const a = await phone('noa'), b = await phone('ben'), wa = await pc('noa'), wb = await pc('ben'); await wa.ready({ [CLIP]: 'ready', [CREW]: 'ready' }); await wb.ready(); const q = id(), one = ask(s, a.key, wa.device, q); await wa.question(q);
+  const two = ask(s, b.key, wb.device, q, 'BBBB'); await wb.question(q); await wb.say(q, 'answer', { box: 'CCCC' }); assert.equal((await two).box, 'CCCC'); await call(s, 'DELETE', `/v1/ai/questions/${q}`, b.key);
+  await wa.say(q, 'answer', { box: 'DDDD' }); assert.equal((await one).box, 'DDDD'); assert.equal((await ask(s, (await phone('noa', CREW)).key, wa.device, q)).code, 'id-used'); wa.stop(); wb.stop(); // only another app or phone of the same person hears that
 });
 
 test('what makes no sense is refused', async () => {

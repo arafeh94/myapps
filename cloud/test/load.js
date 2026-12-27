@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 const many = Number(process.argv[2] ?? 24), MB = 1024 * 1024;
-const p = spawn(process.execPath, ['--max-old-space-size=256', fileURLToPath(new URL('./sdk-windows/serve.js', import.meta.url))], { stdio: ['ignore', 'pipe', 'inherit'] });
-const { server, control } = JSON.parse(await new Promise(ok => createInterface(p.stdout).once('line', ok))), tell = async q => (await fetch(control + q)).text();
+const p = spawn(process.execPath, ['--max-old-space-size=256', '--max-semi-space-size=4', '--expose-gc', fileURLToPath(new URL('./sdk-windows/serve.js', import.meta.url))], { stdio: ['ignore', 'pipe', 'inherit'] });
+const { server, control } = JSON.parse(await new Promise(ok => createInterface(p.stdout).once('line', ok))), tell = async q => (await fetch(control + q, { headers: { connection: 'close' } })).text();
 try {
   const keys = []; for (let i = 0; i < 6; i++) keys.push(JSON.parse(await tell(`/key?who=p${i}&machine=pc`)).key);
   console.log(`at rest ${await tell('/memory')} MB`);

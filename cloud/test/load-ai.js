@@ -7,11 +7,12 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { getHeapSpaceStatistics } from 'node:v8';
 const MB = 1024 * 1024, me = fileURLToPath(import.meta.url), sleep = ms => new Promise(r => setTimeout(r, ms));
 
 if (process.argv[2] === 'server') {
   const { start } = await import('./people.js'), s = await start(); let most = 0, room = 0, open = 0, top = null;
-  const look = () => { const m = process.memoryUsage.rss(); if (m > most) { most = m; top = process.memoryUsage(); } const h = s.server.ai.held; room = Math.max(room, h.letters); open = Math.max(open, h.open); }; setInterval(look, 20);
+  const look = () => { const m = process.memoryUsage.rss(); if (m > most) { most = m; top = process.memoryUsage(); top.young = getHeapSpaceStatistics().filter(x => /new/.test(x.space_name)).reduce((n, x) => n + x.space_size, 0); } const h = s.server.ai.held; room = Math.max(room, h.letters); open = Math.max(open, h.open); }; setInterval(look, 20);
   process.on('message', async ({ n, what, who, nonce }) => {
     let out = null;
     if (what === 'token') out = s.google.token(who, { nonce });
@@ -24,11 +25,11 @@ if (process.argv[2] === 'server') {
   process.send({ base: s.base });
 } else {
   const people = Number(process.argv[2] ?? 300), seconds = Number(process.argv[3] ?? 40), rest = Number(process.argv[4] ?? 330);
-  const child = fork(me, ['server'], { execArgv: ['--max-old-space-size=256', '--expose-gc'] }), asked = new Map(); let n = 0;
+  const child = fork(me, ['server'], { execArgv: [...(process.env.FLAGS ?? '--max-old-space-size=256 --max-semi-space-size=4').split(' '), '--expose-gc'] }), asked = new Map(); let n = 0;
   const base = await new Promise((ok, no) => { child.on('exit', c => no(new Error(`The server stopped: ${c}`))); child.on('message', m => { if (m.base) ok(m.base); else { asked.get(m.n)(m.out); asked.delete(m.n); } }); }), port = Number(new URL(base).port);
   child.on('exit', c => { if (c) { console.log(`THE SERVER FELL OVER: ${c}`); process.exit(1); } });
   const tell = (what, more) => new Promise(ok => { asked.set(++n, ok); child.send({ n, what, ...more }); }), mb = x => Math.round(x / MB), problems = new Map(), count = k => problems.set(k, (problems.get(k) ?? 0) + 1);
-  const show = async what => { const r = await tell('look'); console.log(`${what.padEnd(58)} most ${String(mb(r.most)).padStart(3)} MB (heap ${mb(r.top.heapTotal)}, buffers ${mb(r.top.external)}), now ${String(mb(r.now)).padStart(3)} (heap ${mb(r.heap)}, buffers ${mb(r.buffers)}); boxes ${(r.room / MB).toFixed(1)} MB, open ${r.open}, names ${r.held.questions}, lines ${r.held.lines}, sockets ${r.sockets}`); return r; };
+  const show = async what => { const r = await tell('look'); console.log(`${what.padEnd(58)} most ${String(mb(r.most)).padStart(3)} MB (heap ${mb(r.top.heapTotal)}, of it young ${mb(r.top.young)}, buffers ${mb(r.top.external)}), now ${String(mb(r.now)).padStart(3)} (heap ${mb(r.heap)}, buffers ${mb(r.buffers)}); boxes ${(r.room / MB).toFixed(1)} MB, open ${r.open}, names ${r.held.questions}, lines ${r.held.lines}, sockets ${r.sockets}`); return r; };
 
   // ---- the people. Everyone has an address of their own, as on the internet
   const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity }); let address = 0;
@@ -80,6 +81,7 @@ if (process.argv[2] === 'server') {
   const report = what => { console.log(`   ${what}: ${syncs} syncs (slowest ${slowest} ms), ${asks} questions, ${got} answers fetched of ${answers} given (longest ${longest} ms)${[...problems].map(([k, v]) => `; ${k}: ${v}`).join('')}`); problems.clear(); syncs = slowest = asks = got = answers = longest = 0; };
   const during = s => Date.now() + s * 1000;
 
+  if (process.env.ONLY === 'both') { slowPc = 5000; sync(during(seconds)); phones(during(seconds), 0.5); await sleep(seconds * 1000); await show('SYNC AND AI TOGETHER'); report('both'); child.removeAllListeners('exit'); child.send({ n: 0, what: 'quit' }); await new Promise(r => child.on('exit', r)); process.exit(0); }
   await sync(during(seconds)); const only = await show('sync alone, 40 at once'); report('sync');
   await phones(during(seconds), 0); const asking = await show('AI alone: biggest questions and answers'); report('AI');
   slowPc = 5000; await phones(during(seconds), 0.7); const full = await show('AI alone, slow PCs, and phones that leave their answer'); report('AI');
