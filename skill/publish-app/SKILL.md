@@ -79,6 +79,14 @@ For one person, without admin rights. Choose the first that fits, and put it in 
 - Only publish apps the user may share: their own, or ones whose license allows it.
 - `minOs`: the Windows build it needs: 18362 is Windows 10 (1903), 22000 is Windows 11.
 
+## AI
+
+`"ai": ["ask"]` in `store.json` (Android and Windows) declares that the app asks the AI on the person's PC through the SDK. It is signed in a text of its own
+(`docs/ai.md`), and the PC refuses an app without it. Only add it when the app has such a feature. The store's server must have been updated for it once
+(`deploy/server.sh`): when it was, the last line of publishing says `declared: ai=ask`. If it doesn't, tell the user.
+
+## Signature
+
 The signature covers the file, version, install mode and path. The Windows store refuses anything signed with another key.
 
 ## Rules

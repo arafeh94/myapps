@@ -7,7 +7,7 @@ nothing and opens no files on the PC. This page is what the server (`cloud/`), M
     phone:  app -> SDK -> My Apps for Android (adds the key, locks) -> server (passes on) -> My Apps for Windows (checks, unlocks) -> Relay
     PC:     app -> SDK -> My Apps for Windows (checks) -> Relay
 
-Status, 2026-12-27: the server side for text is built on the branch `apps-ai`. Everything else here is still to be built. Files are step 7.
+Status, 2026-12-27: on the branch `apps-ai` the server's part for text (`cloud/ai.js`) and the publishing part of section 7 are built. Nothing is online. My Apps for Windows is being built; My Apps for Android and the SDK are not. Files are step 7.
 
 **Who does what**
 - The **server** knows who asks (the key), passes locked boxes, and keeps them in memory only. It never stores or logs them. All it stores is which PC answers.
@@ -238,7 +238,7 @@ declaration is a **second signed text**, the same for Windows and Android, signe
 Six lines, in this order, each ended by `\n`. `ai` has the words sorted, with commas. Without `ai` in store.json there is no such text.
 
 **On its way:** `manifest.json` and `/api/apps` get `"may"` and `"maySignature"` in the release. Installed My Apps ignore fields they don't know (checked: `DataContractJsonSerializer`, `Model.kt`, `server/web`). The store's server only keeps and passes them on, in two new columns of `playstore_releases`, `may_text TEXT NULL` and
-`may_signature VARCHAR(1024) NULL`, added the way `signed_text` was. That is the one change of a table, in the store and not in accounts: the text belongs to one release and must appear together with it. `server/publish.js` checks that package, platform, versionCode and sha256 match. **The store's server is updated before the first app is published with `ai`**: an older `publish.js` would drop it silently.
+`may_signature VARCHAR(1024) NULL`, added the way `signed_text` was. That is the one change of a table, in the store and not in accounts: the text belongs to one release and must appear together with it. `server/publish.js` checks that package, platform, versionCode and sha256 match. **The store's server is updated before the first app is published with `ai`**: an older `publish.js` would drop it silently. The new one ends with `declared: ai=ask`.
 
 **Who checks: the PC.** My Apps for Windows takes both lists, and for each app the newest release:
 1. `may` and `maySignature` are there, and the signature is good for `release.pem`;

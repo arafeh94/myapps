@@ -14,7 +14,7 @@ async function memoryDb() {
     saveApp: async a => apps.set(a.package, { ...a, package_name: a.package }),
     releases: async pf => rel.filter(r => r.platform === pf).sort((a, b) => b.version_code - a.version_code),
     latest: async (p, pf) => rel.filter(r => r.package_name === p && r.platform === pf).sort((a, b) => b.version_code - a.version_code)[0],
-    addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, signed_text: r.signed, signature: r.signature, created_at: new Date() }),
+    addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, signed_text: r.signed, signature: r.signature, may_text: r.may, may_signature: r.maySignature, created_at: new Date() }),
     close: async () => {} };
 }
 const P = 'com.test.sample', cert = 'a'.repeat(64);
@@ -73,6 +73,15 @@ test('each platform has its own versions, and only sees its own', async () => {
     await send(code, body, { ...win, ext, signature, signed: signed.replace('versionCode=1', `versionCode=${code}`).replace(sha256, sum) });
     const r = (await of('windows')).releases[0]; assert.equal(r.file, `/files/${P}/windows-${code}.${ext}`); assert.equal(await (await fetch(base + r.file)).text(), body);
   }
+});
+test('what an app may ask for is passed on, for this release only, and a release without it looks as before', async () => {
+  const of = async p => (await (await fetch(`${base}/api/apps?platform=${p}`)).json()).apps.find(x => x.package === P).releases[0], sum = b => createHash('sha256').update(b).digest('hex');
+  assert.deepEqual(Object.keys(await of('android')).sort(), ['date', 'file', 'minOs', 'notes', 'sha256', 'size', 'versionCode', 'versionName']);
+  const may = (code, body, more = '') => `myapps-may 1\npackage=${P}\nplatform=android\nversionCode=${code}\nsha256=${sum(body)}\nai=ask\n${more}`, maySignature = 'B'.repeat(683) + '=', good = may(5, 'with ai');
+  for (const bad of [may(4, 'with ai'), may(5, 'other'), may(5, 'with ai', 'more=1\n'), good.trimEnd(), good.replace('android', 'windows'), good.replace(P, 'com.other.app'), good.replace('ask', ''), good.replace('may 1', 'may 2'), 5, null]) await assert.rejects(send(5, 'with ai', { may: bad, maySignature }), /does not match/, String(bad));
+  await assert.rejects(send(5, 'with ai', { may: good }), /maySignature/); await assert.rejects(send(5, 'with ai', { maySignature }), /does not match/);
+  assert.equal((await send(5, 'with ai', { may: good, maySignature })).may, 'ai=ask'); const r = await of('android'); assert.deepEqual([r.versionCode, r.may, r.maySignature, 'signed' in r], [5, good, maySignature, false]);
+  assert.equal((await send(6, 'without')).may, undefined); assert.equal('may' in await of('android'), false); // the newest release counts
 });
 test('nothing can be published over the web', async () => {
   for (const method of ['PUT', 'POST', 'DELETE']) for (const u of [`/api/apps/${P}`, `/api/apps/${P}/releases`, `/files/${P}/3.apk`])

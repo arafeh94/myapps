@@ -9,6 +9,7 @@ The app is sent over SSH and nowhere else: the store's web address can only list
 The project needs store/store.json (name, tagline, description, category Games|Tools, color),
 store/icon.png, and optionally store/banner.png and store/shot-0.png ... shot-9.png
 (store/windows-shot-0.png ... for Windows).
+"ai": ["ask"] in store.json declares that the app asks the AI on the person's PC (docs/ai.md). Without it, it is always refused.
 
 A Windows app's store.json also has "package" and "windows": {"build": "command, optional", "install": ..., "path": ..., "minOs": 18362, ...}
   "install": "copy",   "exe": "bin/App.exe",      "path": "App/App.exe"      one file; the store puts it in place
@@ -183,11 +184,24 @@ def package_app(info, w, work):
     body = work / "app.url"; body.write_text(f"[InternetShortcut]\nURL={w['get']}\n", encoding="ascii", newline="\r\n"); code, name = said_version(w["version"])
     return sign_windows(info, w, work, body, "url", code, name, 3, f"family={w['family']}\napp={w['app']}\nget={w['get']}\n")
 
+def sign_text(text, work):
+    f = work / "signed.txt"; f.write_text(text, encoding="utf-8", newline="\n")
+    return run([JAVA / "bin/java", SIGNER, KEYSTORE, SECRET, ALIAS, f]).split()
+
+MAY = ("ask",)  # what "ai" in store.json can have
+
+def may_text(info, m):
+    """A text of its own, for both platforms: installed versions of My Apps drop a release whose own signed text has a line more."""
+    return f"myapps-may 1\npackage={m['package']}\nplatform={m['platform']}\nversionCode={m['versionCode']}\nsha256={m['sha256']}\nai={','.join(sorted(info['ai']))}\n"
+
+def declare(info, m, work):
+    if not info.get("ai"): return {}
+    text = may_text(info, m); return dict(may=text, maySignature=sign_text(text, work)[1])
+
 def sign_windows(info, w, work, body, ext, code, name, kind, more):
     sha = sum_of(body)
     signed = f"myapps-release {kind}\npackage={info['package']}\nplatform=windows\nversionCode={code}\nsha256={sha}\ninstall={w['install']}\npath={w['path']}\n{more}"
-    text = work / "signed.txt"; text.write_text(signed, encoding="utf-8", newline="\n")
-    cert, signature = run([JAVA / "bin/java", SIGNER, KEYSTORE, SECRET, ALIAS, text]).split()
+    cert, signature = sign_text(signed, work)
     return body, dict(package=info["package"], versionCode=code, versionName=name, minOs=w["minOs"], platform="windows", ext=ext, cert=cert, sha256=sha, signed=signed, signature=signature)
 
 def android_app(project, info, work):
@@ -207,6 +221,8 @@ def store_files(project, wanted):
     info = json.loads((d / "store.json").read_text(encoding="utf-8"))
     for k in ("name", "tagline", "description", "category", "color"):
         if not info.get(k): fail(f"store.json needs {k}")
+    ai = info.get("ai", [])
+    if not isinstance(ai, list) or any(w not in MAY for w in ai) or len(set(ai)) != len(ai): fail(f'"ai" in store.json can only be {json.dumps(list(MAY))}')
     has = [p for p, ok in (("android", (project / "app/build.gradle.kts").exists() or (project / "app/build.gradle").exists()), ("windows", "windows" in info)) if ok]
     if not has: fail("this is neither an Android project nor one with a \"windows\" part in store.json")
     if wanted and wanted not in has: fail(f"this project has no {wanted} app")
@@ -247,9 +263,9 @@ def main():
     if not o.project or not o.notes: a.error("give the project folder and --notes")
     project = o.project.resolve(); platform, info, files = store_files(project, o.platform); ensure_key(o.new_key)
     with tempfile.TemporaryDirectory() as t:
-        body, about = (android_app if platform == "android" else windows_app)(project, info, Path(t))
+        body, about = (android_app if platform == "android" else windows_app)(project, info, Path(t)); about.update(declare(info, about, Path(t)))
         m = {**{k: info[k] for k in ("name", "tagline", "description", "category", "color")}, **about, "notes": o.notes.strip()}
-        print(f"{m['name']} {m['versionName']} (version code {m['versionCode']}), {body.stat().st_size / 1e6:.1f} MB, {m['package']} for {platform}")
+        print(f"{m['name']} {m['versionName']} (version code {m['versionCode']}), {body.stat().st_size / 1e6:.1f} MB, {m['package']} for {platform}" + (f", asks the AI: {', '.join(info['ai'])}" if "may" in m else ""))
         about = Path(t) / "manifest.json"; about.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
         parts = {"manifest.json": about, f"app.{m['ext']}": body, **files}
         if o.check:

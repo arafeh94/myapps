@@ -49,7 +49,7 @@ export function createApp({ db, filesDir, log = console.error, cacheMs = 0 }) {
         screenshots: (await Promise.all(shots.map(url))).filter(Boolean),
         releases: mine.map(r => ({ versionCode: r.version_code, versionName: r.version_name, notes: r.notes, size: Number(r.size),
           sha256: r.sha256, minOs: r.min_os, date: new Date(r.created_at).toISOString(), file: `/files/${p}/${r.file}`,
-          ...(r.signature && { signed: r.signed_text, signature: r.signature }) })),
+          ...(r.signature && { signed: r.signed_text, signature: r.signature }), ...(r.may_signature && { may: r.may_text, maySignature: r.may_signature }) })),
       };
     }))).filter(Boolean);
   }

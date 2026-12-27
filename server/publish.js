@@ -29,8 +29,15 @@ export async function publish({ db, filesDir, from }) {
     need(/^[A-Za-z0-9+/]{100,1000}={0,2}$/.test(m.signature || ''), 'signature is missing');
     need(typeof m.signed === 'string' && m.signed.length <= 2000 && [`package=${p}`, `versionCode=${m.versionCode}`, `sha256=${m.sha256}`].every(l => m.signed.split('\n').includes(l)), 'The signed text does not match this app');
   }
+  // What the app may ask for, on any platform. My Apps on the PC checks the signature; here only that it is for this very release.
+  const may = m.may !== undefined || m.maySignature !== undefined;
+  if (may) {
+    need(/^[A-Za-z0-9+/]{100,1000}={0,2}$/.test(m.maySignature || ''), 'maySignature is missing');
+    const [ai, end] = typeof m.may === 'string' && m.may.length <= 2000 ? m.may.split('\n').slice(5) : [];
+    need(/^ai=[a-z]+(,[a-z]+)*$/.test(ai ?? '') && m.may === `myapps-may 1\npackage=${p}\nplatform=${m.platform}\nversionCode=${m.versionCode}\nsha256=${m.sha256}\n${ai}\n` && end === '', 'What the app may do does not match this app');
+  }
   const app = { package: p, name, tagline: text(m.tagline ?? '', 120, 'tagline'), description: text(m.description ?? '', 4000, 'description'), category: m.category, color: m.color };
-  const release = { package: p, platform: m.platform, file: `${m.platform}-${m.versionCode}.${m.ext}`, versionCode: m.versionCode, versionName: text(m.versionName, 40, 'versionName'), notes: text(m.notes ?? '', 4000, 'notes'), minOs: m.minOs, cert: m.cert, ...(m.platform === 'windows' && { signed: m.signed, signature: m.signature }) };
+  const release = { package: p, platform: m.platform, file: `${m.platform}-${m.versionCode}.${m.ext}`, versionCode: m.versionCode, versionName: text(m.versionName, 40, 'versionName'), notes: text(m.notes ?? '', 4000, 'notes'), minOs: m.minOs, cert: m.cert, ...(m.platform === 'windows' && { signed: m.signed, signature: m.signature }), ...(may && { may: m.may, maySignature: m.maySignature }) };
 
   const last = await db.latest(p, m.platform);
   if (last) {
@@ -52,11 +59,11 @@ export async function publish({ db, filesDir, from }) {
   // The release row goes last: devices only see a version once all of it is in place.
   try { await db.saveApp(app); await db.addRelease(release); }
   catch (e) { await rm(path.join(home, release.file), { force: true }); throw e; }
-  return { package: p, platform: m.platform, versionCode: m.versionCode, versionName: release.versionName, size: release.size };
+  return { package: p, platform: m.platform, versionCode: m.versionCode, versionName: release.versionName, size: release.size, may: release.may?.split('\n')[5] };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { openDb } = await import('./db.js'); const db = await openDb();
-  try { await db.migrate(); const r = await publish({ db, filesDir: process.env.FILES_DIR || '/data', from: process.argv[2] }); console.log(`Published ${r.package} ${r.versionName} for ${r.platform} (${r.versionCode})`); }
+  try { await db.migrate(); const r = await publish({ db, filesDir: process.env.FILES_DIR || '/data', from: process.argv[2] }); console.log(`Published ${r.package} ${r.versionName} for ${r.platform} (${r.versionCode})${r.may ? `, declared: ${r.may}` : ''}`); }
   catch (e) { console.error(`Not published: ${e.message}`); process.exitCode = 1; } finally { await db.close(); }
 }

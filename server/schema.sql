@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS playstore_releases (
   created_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   signed_text  TEXT         NULL, -- Windows only: what tools/publish.py signed, checked by the app before it installs
   signature    VARCHAR(1024) CHARACTER SET ascii NULL,
+  may_text     TEXT         NULL, -- what the app may ask for, such as AI: signed too, and only for apps that declare it. See docs/ai.md
+  may_signature VARCHAR(1024) CHARACTER SET ascii NULL,
   UNIQUE KEY playstore_releases_version (package_name, platform, version_code),
   CONSTRAINT playstore_releases_app FOREIGN KEY (package_name) REFERENCES playstore_apps (package_name)
 ) DEFAULT CHARSET = utf8mb4;
