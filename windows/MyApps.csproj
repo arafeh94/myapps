@@ -10,7 +10,7 @@
     <RootNamespace>MyApps</RootNamespace>
     <AssemblyName>MyApps</AssemblyName>
     <!-- The store reads the version of an installed app from its file: raise this for every release. -->
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Product>My Apps</Product>
     <AssemblyTitle>My Apps</AssemblyTitle>
     <Company>My Apps</Company>
