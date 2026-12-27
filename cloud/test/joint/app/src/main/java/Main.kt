@@ -19,7 +19,7 @@ class Main : Activity(), CloudListener {
     private lateinit var cloud: Cloud; private val open = HashMap<String, Cloud.Question>(); private var next: Intent? = null
     private fun say(what: String, more: JSONObject.() -> Unit = {}) { Log.i("JOINT", JSONObject().put("say", what).put("at", System.currentTimeMillis()).apply(more).toString()) }
     override fun onCreate(state: Bundle?) {
-        super.onCreate(state); setContentView(Button(this).apply { text = "Ask"; setOnClickListener { next?.let(::ask) } })
+        super.onCreate(state); setContentView(Button(this).apply { text = "Ask"; isAllCaps = false; setOnClickListener { next?.let(::ask) } })
         cloud = Cloud(this, this) { Log.w("JOINT-problem", it) }; cloud.start(); cloud.live = true; run(intent)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); run(intent) }

@@ -21,7 +21,7 @@ A, S, WHO = "com.arafeh.clipvault.debug", "com.arafeh.myapps", "sam"; QUESTION, 
 env = {**os.environ, "JAVA_HOME": str(JBR), "ANDROID_HOME": str(SDK), "MYAPPS_SDK": str(o.sdk), "MYAPPS_TEST_ROOT": str(root), "MYAPPS_KEYS": str(work / "keys"), "MYAPPS_TEST_CERT": str(work / "test.pem"), "MYAPPS_TEST_MINUTE": "2", "FAKE_AI": str(ai),
        "RELAY_HOME": str(home), "RELAY_SECRETS_FILE": str(work / "secrets.json"), "RELAY_NO_TOAST": "1", "RELAY_EXE": str(bin_ / "relay.exe"), "MYAPPS_TEST_SERVER": f"http://127.0.0.1:{PORT}", "MYAPPS_TEST_CLOUD": f"http://127.0.0.1:{PORT}", "MYAPPS_TEST_CLOUD_CONTROL": f"http://127.0.0.1:{CONTROL}"}
 inside = {**env, "TEMP": str(work / "temp"), "TMP": str(work / "temp")} # so that what they leave there is looked at too
-passed = n = 0; servers = None; phone_id = port = None; quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW); found = []
+passed = n = 0; servers = None; phone_id = port = screen = None; quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW); found = []
 
 # ---- small things
 
@@ -75,7 +75,8 @@ def state(): return next((j["state"] for j in reversed(heard()) if j["say"] == "
 def becomes(what, want, seconds=30): t = time.time(); ok = wait(lambda: state() == want, seconds); return check(what, ok, f"{time.time() - t:.1f} s" if ok else state())
 def tap(*texts):
     """Presses the first of these that shows."""
-    adb("shell", "uiautomator", "dump", "/sdcard/look.xml"); page = adb("shell", "cat", "/sdcard/look.xml")
+    global screen
+    adb("shell", "rm", "-f", "/sdcard/look.xml"); said = adb("shell", "uiautomator", "dump", "/sdcard/look.xml"); page = adb("shell", "cat", "/sdcard/look.xml"); screen = re.findall(r'(?:text|package)="([^"]+)"', page) or said
     for text in texts:
         if m := re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', page): x1, y1, x2, y2 = map(int, m.groups()); adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)); time.sleep(1); return text
 def network(on):
@@ -243,7 +244,7 @@ try:
     prepare(); real() if o.real else everything(); leaks()
     print(f"\n{passed} checks passed" + (f", {len(found)} WRONG: {'; '.join(found)}" if found else ""))
 except BaseException:
-    print("--- the PC's log\n" + pc_log()[-3000:]); print("--- the phone\n" + ascii("\n".join(adb("logcat", "-d", "-v", "raw", "JOINT:V", "JOINT-problem:V", "AndroidRuntime:E", "*:S").splitlines()[-25:])) if port else ""); raise
+    print("--- the PC's log\n" + pc_log()[-3000:]); print("--- the phone\n" + ascii("\n".join(adb("logcat", "-d", "-v", "raw", "JOINT:V", "JOINT-problem:V", "AndroidRuntime:E", "*:S").splitlines()[-25:])) if port else "", "\n--- its screen when it was looked at last\n", ascii(screen)[:1500]); raise
 finally:
     # Only what this run started: the phone, programs in its own folder, and its servers.
     if phone_id: print(phone("stop", phone_id).stdout.strip())
