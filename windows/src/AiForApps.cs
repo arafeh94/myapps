@@ -69,7 +69,7 @@ sealed class AiForApps
         if (store.Apps == null || DateTime.UtcNow - Settings.CheckedAt > TimeSpan.FromHours(1)) await store.Refresh(); // an app that is new on the phone should not wait a day
     }
     /// <summary>Windows is about to sleep, or My Apps closes: who waits is told at once.</summary>
-    public void Sleep() { Stop(_ => true); line.Sleep(); Task.WhenAny(relay.Stopped, Task.Delay(1500)).Wait(); }
+    public void Sleep() { Stop(_ => true); line.Sleep(); relay.Stopped.Wait(1500); }
     public void Wake() { line.Wake(); if (On) _ = Look(); }
     void Stop(Func<AiApp, bool> which) { foreach (var r in running.Where(r => which(r.App)).ToList()) r.Stop.Cancel(); }
 
