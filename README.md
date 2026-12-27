@@ -7,7 +7,7 @@ A private app store for my own apps. One server, and a native app for each platf
 | `app/` | The Android store (Kotlin, Compose) |
 | `windows/` | The Windows store (C#, WPF, one small .exe) |
 | `server/` | Lists and serves apps (Node, MySQL). It can't be published to over the web |
-| `cloud/` | Accounts, devices and sync, for the SDK. Not live yet |
+| `cloud/` | Accounts, devices and sync, for the SDK. `sh deploy/cloud.sh` puts it on ocivm0; the first time, run `~/apps/myapps/setup-cloud.sh` there afterwards |
 | `tools/publish.py` | Builds, signs and publishes an app over SSH |
 | `deploy/` | How the server runs on ocivm0 |
 | `skill/publish-app/` | The skill that teaches agents to publish |

@@ -1,0 +1,40 @@
+# Accounts and sync, next to the store on ocivm0. The code is in /srv/myapps/cloud. The database login, the Google secret and the
+# master key are the secret "cloud", made by deploy/setup-cloud.sh; they are never written in this file.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cloud, namespace: myapps}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: cloud}}
+  template:
+    metadata: {labels: {app: cloud}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: ocivm0}
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 1001, runAsGroup: 1001, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: server
+          image: node:24-alpine
+          workingDir: /app
+          command: ["node", "server.js"]
+          envFrom: [{secretRef: {name: cloud}}]
+          env:
+            - {name: GOOGLE_WEB, value: "106179346401-5dc9vgmi5v00scoo15ivrbsrtsao4s2a.apps.googleusercontent.com"}
+            - {name: GOOGLE_WINDOWS, value: "106179346401-ubme1mokgu1ht0ffi5ob9ttlhtrhsfq7.apps.googleusercontent.com"}
+            - {name: PORT, value: "8080"}
+          ports:
+            - {containerPort: 8080, hostIP: 127.0.0.1, hostPort: 8084}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: app, mountPath: /app, readOnly: true}
+      volumes:
+        - name: app
+          hostPath: {path: /srv/myapps/cloud, type: Directory}

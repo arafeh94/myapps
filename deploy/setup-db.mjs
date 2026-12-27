@@ -27,7 +27,8 @@ const password = randomBytes(24).toString('base64url') + 'aA1!';
 await db.query(`CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4`);
 await db.query("CREATE USER IF NOT EXISTS 'playstore'@'%' IDENTIFIED BY ?", [password]);
 await db.query("ALTER USER 'playstore'@'%' IDENTIFIED BY ?", [password]);
-await db.query(`GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON \`${name.replace(/_/g, '\\_')}\`.* TO 'playstore'@'%'`);
+// Only its own tables: accounts are in the same database. A new table of the store has to be added here.
+for (const t of ['playstore_apps', 'playstore_releases']) await db.query(`GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON \`${name}\`.\`${t}\` TO 'playstore'@'%'`);
 await db.end();
 say(`Database "${name}" is ready.`);
 console.log(JSON.stringify({ DB_HOST: host, DB_USER: 'playstore', DB_PASSWORD: password, DB_NAME: name }));
