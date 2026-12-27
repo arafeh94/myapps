@@ -1,8 +1,9 @@
 # My Apps SDK: design
 
-Status, 2026-12-27: built and tested on the user's PC with a stand-in for Google: the server (`cloud/`), the Windows SDK (its own
-project, github.com/arafeh94/myapps-sdk), sign-in and the account page in My Apps for Windows, and ClipVault's automatic sync (branch
-`claude/my-apps-sync`). Not live yet, and never tried with the real Google. Not built: Android, Notify, Files, services that apps add themselves.
+Status, 2026-12-27: live, for Windows and Android. Built: the server (`cloud/`), the Windows SDK (its own
+project, github.com/arafeh94/myapps-sdk), sign-in and the account page in My Apps for Windows and Android, the Android SDK, and ClipVault's
+sync on both. The Android sign-in was tested with a stand-in for Google only. On Android there is no Google push yet: apps listen while they are on
+the screen, through `CloudProvider` in My Apps. Not built: push, Notify, Files, services that apps add themselves.
 
     APPS  ->  SDK (Android, Windows)  ->  OCIVM0, one door  ->  SERVICES
 
