@@ -196,7 +196,7 @@ def everything():
     publish(2, True); quit_store(); becomes("no My Apps on the PC: off", "Off"); check("a question is refused", code(ask()) == "off"); open_store(); becomes("declared: it needs Allow", "NeedsAllow", 60); check("a question is refused", code(ask()) == "needs-allow"); check("the AI was not asked until now", calls() == [], calls())
     allow("Don't allow"); time.sleep(4); check("Don't allow", state() == "NeedsAllow", state()); allow(); becomes("Allow on the PC, and the phone knows", "Ready"); play.unlink()
 
-    news(12)
+    news(5)
     do("closing"); j = wait(lambda: next((j for j in heard() if j["say"] == "closed"), None), 120) or {}; check("closing a pipe always wakes who reads it", j.get("slow") == 0, j)
     do("stall"); wait(lambda: len([j for j in heard() if j["say"] == "stalled"]) == 2, 30); s = {j["tag"]: (j["code"], j["ms"]) for j in heard() if j["say"] == "stalled"}; check("a question that stops in the middle ends after 10 seconds", len(s) == 2 and all(c == "expired" and 9500 < ms < 12500 for c, ms in s.values()), s); check("and the next one is answered", right(end(ask("after it")), "after it"))
 
