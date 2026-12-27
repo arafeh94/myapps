@@ -42,8 +42,8 @@ sealed class RelayLook(RelayState state, List<AiModel>? models = null, Dictionar
 sealed class AiAnswer(string text, List<KeyValuePair<string, string>>? parts = null) { public readonly string Text = text; public readonly List<KeyValuePair<string, string>>? Parts = parts; }
 
 /// <summary>
-/// Relay did not answer because of itself, not because of the question. Again: it is worth asking once more. Unfit: Relay tried the AI and found that it does
-/// more than answer, so it gets no questions until that is mended.
+/// Relay did not answer because of itself, not because of the question. Again: it is worth asking once more. Unfit: the AI is signed out,
+/// or Relay tried it and found that it does more than answer. It gets no questions until that is mended.
 /// </summary>
 sealed class RelayProblem(string what, bool again, bool unfit = false) : Exception(what) { public readonly bool Again = again, Unfit = unfit; }
 
@@ -257,7 +257,7 @@ sealed class RelayLink : IRelay
         var kind = "an error"; var says = text;
         try { if (Account.Parse(text)["error"] is Dictionary<string, object> e) { if (e["kind"] is string k && Regex.IsMatch(k, @"\A[a-z_]{1,20}\z")) kind = k; says = e["message"] as string ?? ""; } } catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException) { }
         if (Regex.Match(says, @"\A(no_answer_mode|not_answer_only|answer_check_failed):") is { Success: true } known) kind = known.Groups[1].Value;
-        return new RelayProblem(kind, kind == "not_answer_only" && says.EndsWith("ask again, and it is checked first", StringComparison.Ordinal), kind == "answer_check_failed"); // again: its AI was updated just now
+        return new RelayProblem(kind, kind == "not_answer_only" && says.EndsWith("ask again, and it is checked first", StringComparison.Ordinal), kind is "auth" or "answer_check_failed"); // again: its AI was updated just now; auth: it is signed out
     }
 
     public Task Stopped { get; private set; } = Task.CompletedTask;

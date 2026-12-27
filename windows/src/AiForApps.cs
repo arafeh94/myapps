@@ -69,18 +69,20 @@ sealed class AiForApps
         if (store.Apps == null || DateTime.UtcNow - Settings.CheckedAt > TimeSpan.FromHours(1)) await store.Refresh(); // an app that is new on the phone should not wait a day
     }
     /// <summary>Windows is about to sleep, or My Apps closes: who waits is told at once.</summary>
-    public void Sleep() { Stop(_ => true); line.Sleep(); relay.Stopped.Wait(1500); }
+    public void Sleep() { Stop(_ => true); line.Sleep(); Task.WhenAny(relay.Stopped, Task.Delay(1500)).Wait(); }
     public void Wake() { line.Wake(); if (On) _ = Look(); }
     void Stop(Func<AiApp, bool> which) { foreach (var r in running.Where(r => which(r.App)).ToList()) r.Stop.Cancel(); }
 
     /// <summary>Looks at Relay again. Several who want that at once get the same answer.</summary>
     public Task<RelayLook> Look() => looking ??= Looked();
+    /// <summary>How it is now, and not how it was when a look began that still runs.</summary>
+    async Task<RelayLook> LookNow() { if (looking is { } before) await before; return await Look(); }
     async Task<RelayLook> Looked()
     {
         await Task.Yield(); // so `looking` is set before this can end
         try
         {
-            var had = Relay; Relay = await relay.Look(); lookedAt = DateTime.UtcNow; if (key == null && On) await (making ??= Make());
+            var had = Relay; Relay = await relay.Look(); lookedAt = DateTime.UtcNow; if (!had.Models.Any(m => m.Provider == unfit.Provider)) unfit = default; if (key == null && On) await (making ??= Make());
             if (had.State != Relay.State || !had.Models.Select(m => m.Key).SequenceEqual(Relay.Models.Select(m => m.Key))) { if (had.State != Relay.State) Log.Write($"AI for apps: Relay is {Relay.State}"); Say(); } else line.Update();
             return Relay;
         }
@@ -115,7 +117,7 @@ sealed class AiForApps
     static string Today => Now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public static int CountOf(AiApp a) => a.Day == Today ? a.Count : 0;
 
-    /// <summary>Relay found that the AI of the model does more than answer. After five minutes a question may try it again; Relay then looks again too.</summary>
+    /// <summary>A question showed that the AI of the model is signed out or not fit, whatever Relay says of it. After five minutes a question may try it again, or as soon as Relay saw it go and come back.</summary>
     public bool Unfit => Model is { } m && m.Provider == unfit.Provider && Now() < unfit.Until;
     (string Provider, DateTime Until) unfit;
     /// <summary>Relay is there, and the model that has to answer.</summary>
@@ -175,14 +177,14 @@ sealed class AiForApps
         {
             async Task<AiAnswer> Once()
             {
-                var m = Model!; try { return await relay.Ask(m, text, instructions, parts, own.Token); } catch (RelayProblem p) when (p.Unfit) { Log.Write("Relay: " + p.Message); unfit = (m.Provider, Now().AddMinutes(5)); Say(); throw No(NoAi); }
+                var m = Model!; try { return await relay.Ask(m, text, instructions, parts, own.Token); } catch (RelayProblem p) when (p.Unfit) { Log.Write("Relay: " + p.Message); unfit = (m.Provider, Now().AddMinutes(5)); Say(); _ = LookNow(); throw No(NoAi); }
             }
             AiAnswer answer;
             try { answer = await Once(); }
             catch (RelayProblem p)
             {
-                Log.Write("Relay: " + p.Message); await Look(); own.Token.ThrowIfCancellationRequested(); if (!Able) throw No(NoAi); if (!p.Again) throw No(Failed); if (!Allowed(e)) throw No(NeedsAllow); // another model was picked
-                try { answer = await Once(); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); throw No(Failed); }
+                Log.Write("Relay: " + p.Message); await LookNow(); own.Token.ThrowIfCancellationRequested(); if (!Able) throw No(NoAi); if (!p.Again) throw No(Failed); if (!Allowed(e)) throw No(NeedsAllow); // another model was picked
+                try { answer = await Once(); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); await LookNow(); own.Token.ThrowIfCancellationRequested(); throw No(Able ? Failed : NoAi); }
             }
             own.Token.ThrowIfCancellationRequested(); return Size(Reply(answer)) > MostAnswer ? throw No("answer-too-big") : answer;
         }

@@ -42,6 +42,7 @@ const relay = createServer(async (req, res) => {
   const text = (o, isError) => say({ content: [{ type: 'text', text: JSON.stringify(o) }], ...(isError && { isError }) });
   if (a.prompt.includes('CHECK FAILED')) return say({ content: [{ type: 'text', text: 'answer_check_failed: mode "answer" can\'t be used with claude: its CLI 2.1 sends the model a file that the prompt only names' }], isError: true });
   if (a.prompt.includes('UPDATED') && !updated) { updated = true; return text({ answer: null, error: { kind: 'config', message: 'not_answer_only: claude was stopped, its CLI is version 2 and Relay had checked 1: ask again, and it is checked first' } }, true); }
+  if (a.prompt.includes('SIGNED OUT')) return text({ answer: null, error: { kind: 'auth', message: 'not signed in (sign in with: claude auth login): 401' } }, true);
   if (a.prompt.includes('HAS TOOLS')) return text({ answer: null, error: { kind: 'config', message: 'not_answer_only: claude was stopped, its CLI started with the tool "Bash"; fix [answer] in its file' } }, true);
   if (a.prompt.includes('PLEASE FAIL')) return text({ answer: null, error: { kind: 'limit', message: `about ${a.prompt}` } }, true); if (a.prompt.includes('OTHER MODE')) return text({ answer: 'no', mode: 'auto' });
   if (schema && !a.prompt.includes('NO PARTS')) {
