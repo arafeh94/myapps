@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace MyApps;
 
@@ -14,7 +15,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        System.Net.ServicePointManager.DefaultConnectionLimit = 12; // one of them stays open to hear about new devices
+        System.Net.ServicePointManager.DefaultConnectionLimit = 24; // two stay open, to hear about new devices and questions, and four answers may each wait for a place at the server
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write(e.ExceptionObject);
         try
         {
@@ -45,7 +46,7 @@ static class Program
 /// <summary>Stays in memory without a window when "Start with Windows" is on, to look for updates once a day.</summary>
 sealed class StoreProgram : Application
 {
-    readonly Store store; readonly Account account = new(); readonly CancellationTokenSource closing = new(); MainWindow? window; Window? toast; AskWindow? asking; int answering;
+    readonly Store store; readonly Account account = new(); readonly AiForApps ai; readonly CancellationTokenSource closing = new(); MainWindow? window; Window? toast; Card? asking; int answering;
 
     public StoreProgram(bool background, EventWaitHandle show, EventWaitHandle quit)
     {
@@ -53,18 +54,29 @@ sealed class StoreProgram : Application
         DispatcherUnhandledException += (_, e) => { Log.Write(e.Exception); e.Handled = true; };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write(e.Exception); e.SetObserved(); };
         Theme.Start(this);
-        store = new Store(Trust.BuiltIn(), Settings.Load()); store.Hidden = () => window == null;
+        store = new Store(Trust.BuiltIn(), Settings.Load()); store.Hidden = () => window == null; ai = new AiForApps(store, account, new RelayLink()) { Ask = AskAi };
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Dispatcher.BeginInvoke(new Action(() => Show())), null, -1, false);
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(new Action(() => Shutdown())), null, -1, true);
-        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(1) }; timer.Tick += (_, _) => Tick();
-        account.DeviceAdded += Added; Exit += (_, _) => closing.Cancel();
-        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); timer.Start(); if (!background) Show(); else Native.GiveBackMemory(); };
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = Minute }; timer.Tick += (_, _) => Tick();
+        account.DeviceAdded += Added; Exit += (_, _) => { ai.Sleep(); closing.Cancel(); };
+        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); if (!background) Show(); else Native.GiveBackMemory(); };
         SessionEnding += (_, _) => Shutdown();
+        SystemEvents.PowerModeChanged += (_, e) => { if (e.Mode == PowerModes.StatusChange) return; var sleeps = e.Mode == PowerModes.Suspend; Dispatcher.Invoke(() => { if (sleeps) ai.Sleep(); else ai.Wake(); }); };
     }
+
+    /// <summary>Without a window. While apps may ask the AI somebody has to answer them, also when My Apps doesn't start with Windows.</summary>
+    bool Stays => store.Settings.StartWithWindows || ai.On;
+
+#if TEST
+    static TimeSpan Minute => TimeSpan.FromSeconds(double.TryParse(Environment.GetEnvironmentVariable("MYAPPS_TEST_MINUTE"), out var s) ? s : 60);
+#else
+    static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
+#endif
 
     async void Tick()
     {
-        try { if (window == null && asking == null && answering == 0 && !store.Busy && !store.Settings.StartWithWindows) { Shutdown(); return; } // an app started it, and it does not stay
+        try { if (window == null && asking == null && answering == 0 && !store.Busy && !Stays) { Shutdown(); return; } // an app started it, and it does not stay
+            ai.Tick();
             await store.Tick(Native.Idle()); Tell(); if (window == null && toast == null) Native.GiveBackMemory(); }
         catch (Exception e) { Log.Write(e); }
     }
@@ -73,12 +85,12 @@ sealed class StoreProgram : Application
     {
         if (window == null)
         {
-            window = new MainWindow(store, account) { AskSignIn = () => _ = SignIn() };
+            window = new MainWindow(store, account, ai) { AskSignIn = () => _ = SignIn() };
             window.Closed += async (_, _) =>
             {
                 window = null; while (store.Busy) await Task.Delay(200); // never stops in the middle of putting an app in place
                 if (window != null) return; await Rest();
-                if (window != null) return; if (store.Settings.StartWithWindows) _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); else Shutdown();
+                if (window != null) return; if (Stays) _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); else Shutdown();
             };
             window.Show();
         }
@@ -92,29 +104,54 @@ sealed class StoreProgram : Application
     /// <summary>Waits until nobody is being asked anything.</summary>
     async Task Rest() { while (asking != null) await Task.Delay(200); }
 
-    async Task<bool> Asked(StoreApp? app, CancellationToken left = default)
+    Task<bool> Asked(StoreApp? app, CancellationToken left = default) => Asked(() => new AskWindow(account, app, left), true);
+    async Task<bool> Asked(Func<Card> make, bool here)
     {
         if (asking != null) { Front(asking); throw new Refusal("busy", "My Apps is already asking you something. Answer that first."); }
-        asking = new AskWindow(account, app, left); asking.Closed += (_, _) => asking = null; asking.Show(); Front(asking); return await asking.Answer;
+        asking = make(); asking.Closed += (_, _) => asking = null; asking.Show(); Front(asking, here); return await asking.Answer;
     }
-    static void Front(Window w)
+    async Task<bool> AskAi(StoreApp app, string from, CancellationToken left)
+    {
+        if (app.IsPhone) for (var i = 0; asking != null && i < 600; i++) await Task.Delay(200); // nobody at the phone could say "answer that first"
+        return await Asked(() => new AiAskWindow(app, ai, from, left), !app.IsPhone);
+    }
+    static void Front(Window w, bool keyboard = true)
     {
 #if !TEST
-        w.Activate(); w.Topmost = true; w.Topmost = false; // Windows may keep the app that asked in front
+        if (keyboard) w.Activate(); w.Topmost = true; w.Topmost = false; // Windows may keep the app that asked in front
 #endif
     }
-    async Task SignIn() { try { if (await Asked(null)) window?.GoAccount(); } catch (Refusal) { } }
+    async Task SignIn() { try { if (await Asked(null) && window is { InAi: false } w) w.GoAccount(); } catch (Refusal) { } }
 
     /// <summary>What other apps on this PC may ask. Only the store's own copy of an app is believed to be that app.</summary>
-    async Task<Dictionary<string, object>> Answer(string want, string package, Caller who, CancellationToken left)
+    async Task<Dictionary<string, object>> Answer(string want, string package, Dictionary<string, object> ask, Caller who, CancellationToken left)
     {
         if (want == "open") { Show(); if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
-        if (want != "key") throw new Refusal("not-understood", "My Apps does not know that yet. Update it, then try again.");
+        var forAi = want is "ai-state" or "ai-allow" or "ai-ask"; if (want != "key" && !forAi) throw new Refusal("not-understood", "My Apps does not know that yet. Update it, then try again.");
         if (store.Apps?.Any(a => a.Id == package) != true && !await store.Refresh()) throw new Refusal("offline", "Can't reach My Apps. Check your connection, then try again.");
         var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.IsStore || !who.Is(app.Latest.Proof!)) { Log.Write($"{who.Program} {who.Family} says it is {package}"); throw new Refusal("unknown-app", app?.Latest.Proof!.Mode == InstallMode.Package ? $"My Apps does not know this copy of {app.Name}." : "My Apps does not know this app. Install it from My Apps."); }
+        if (forAi) return await AnswerAi(want, app, ask, left);
         answering++;
         try { if (!await Asked(app, left)) throw new Refusal("cancelled", "You did not sign in."); left.ThrowIfCancellationRequested(); return new() { ["key"] = await account.KeyFor(package), ["name"] = account.Name, ["email"] = account.Email }; }
         finally { answering--; }
+    }
+
+    /// <summary>docs/ai.md, "On the PC". It never opens a window by itself, only when the app says that the person pressed Allow there.</summary>
+    async Task<Dictionary<string, object>> AnswerAi(string want, StoreApp app, Dictionary<string, object> ask, CancellationToken left)
+    {
+        if (ai.On && ai.Relay.State == RelayState.Unknown) await Task.WhenAny(ai.Look(), Task.Delay(8000, left)); // My Apps just started
+        if (!app.Latest.AsksAi && DateTime.UtcNow - store.Settings.CheckedAt > TimeSpan.FromMinutes(10) && await store.Refresh()) app = store.Apps!.Find(a => a.Id == app.Id) ?? app; // it may be newer than the list
+        try
+        {
+            if (want == "ai-ask")
+            {
+                if (AiForApps.Read(ask) is not { } q) throw new ArgumentException("Not a question"); using var time = CancellationTokenSource.CreateLinkedTokenSource(left); time.CancelAfter(AiForApps.Seconds * 1000);
+                try { var a = await ai.Answer(app, q.Text, q.Instructions, q.Parts, time.Token); return a.Parts == null ? new() { ["answer"] = a.Text } : new() { ["parts"] = a.Parts.ToDictionary(p => p.Key, p => p.Value) }; } catch (OperationCanceledException) when (!left.IsCancellationRequested) { throw AiForApps.No("expired"); }
+            }
+            var state = want == "ai-allow" ? await ai.Wants(app, left) : ai.StateOf(app);
+            return new() { ["state"] = state, ["limits"] = new Dictionary<string, object> { ["question"] = AiForApps.MostQuestion, ["answer"] = AiForApps.MostAnswer, ["seconds"] = AiForApps.Seconds } };
+        }
+        catch (OperationCanceledException) { throw AiForApps.No("cancelled"); }
     }
 
     void Added(Device d)

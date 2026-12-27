@@ -181,9 +181,9 @@ sealed partial class MainWindow
         ToggleButton Choice(string title, string text, bool on, Action<bool> set)
         {
             var b = new ToggleButton { IsChecked = on, Height = 76, Margin = new Thickness(22, 0, 22, 0), Content = Ui.Stack(Ui.Words(title, 16, bold: true), Ui.Words(text, 14, Theme.Muted)) }.Named(title); System.Windows.Automation.AutomationProperties.SetHelpText(b, text); b.SetResourceReference(StyleProperty, "Switch");
-            b.Click += (_, _) => { set(b.IsChecked == true); v.Save(); }; return b;
+            b.Checked += (_, _) => { set(true); v.Save(); }; b.Unchecked += (_, _) => { set(false); v.Save(); }; return b; // also when a screen reader does it, which is no click
         }
-        var choices = Ui.Box(Lines([Choice("Update apps by themselves", "They update when you are not using them", v.AutoUpdate, x => v.AutoUpdate = x), Choice("Start with Windows", "Looks for updates once a day", v.StartWithWindows, x => { v.StartWithWindows = x; v.ApplyStartup(); }), Choice("Tell me about updates", "A small message, once for each version", v.Tell, x => v.Tell = x)]), 0);
+        var choices = Ui.Box(Lines([Choice("Update apps by themselves", "They update when you are not using them", v.AutoUpdate, x => v.AutoUpdate = x), Choice("Start with Windows", "Looks for updates once a day", v.StartWithWindows, x => { v.StartWithWindows = x; v.ApplyStartup(); }), Choice("Tell me about updates", "A small message, once for each version", v.Tell, x => v.Tell = x), AiRow()]), 0);
         Button? copy = null; copy = Ui.Button("Copy link", "Soft", () => { try { Clipboard.SetText(Places.ShareLink); copy!.Content = "Copied"; } catch (COMException e) { Log.Write(e); Say("The link was not copied. Try again."); } }, "Copy link"); copy.HorizontalAlignment = HorizontalAlignment.Left; copy.MinWidth = 120;
         var texts = Ui.Stack(Ui.Words(Places.ShareLink.Replace("https://", ""), 22, bold: true), Ui.Words("Scan the code, or type this in any browser.", 15, Theme.Muted, wrap: true).At(0, 2, 0, 14), copy).At(26); texts.VerticalAlignment = VerticalAlignment.Center;
         var version = FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location);

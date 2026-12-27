@@ -57,7 +57,7 @@ sealed class Store
         {
             var windows = web.GetStringAsync("/api/apps?platform=windows"); var phone = web.GetStringAsync("/api/apps?platform=android");
             await Task.WhenAll(windows, phone);
-            (Apps, PhoneApps) = await Task.Run(() => (trust.Keep(Model.Parse(windows.Result, false)), Model.Parse(phone.Result, true).Where(a => !a.IsStore).ToList()));
+            (Apps, PhoneApps) = await Task.Run(() => (trust.Declared(trust.Keep(Model.Parse(windows.Result, false))), trust.Declared(Model.Parse(phone.Result, true).Where(a => !a.IsStore).ToList())));
             Offline = false; Settings.CheckedAt = DateTime.UtcNow; Settings.Save(); return true;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or SerializationException or FormatException) { Log.Write(e); Offline = true; return false; }

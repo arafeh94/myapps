@@ -15,8 +15,8 @@ android {
         // 36 on purpose: apps that target 37 can't reach local addresses without ACCESS_LOCAL_NETWORK,
         // and Google doesn't say if Tailscale's 100.x addresses count. Try it on a phone before raising this.
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 7
+        versionName = "1.6"
         buildConfigField("String", "SERVER", "\"https://ocivm0.tail663633.ts.net:10000\"")
         buildConfigField("String", "GOOGLE", "\"106179346401-5dc9vgmi5v00scoo15ivrbsrtsao4s2a.apps.googleusercontent.com\"") // "web" in docs/google-clients.json: Google makes its answers for our server
     }

@@ -41,9 +41,9 @@ private class Phone(val who: String, val machine: String, @Volatile var most: In
         } catch (_: IOException) { Cloud.Answer(0, 0, ByteArrayInputStream(ByteArray(0))) }
     }
 }
-private class App(who: String, machine: String, most: Int = 25 * MB) : CloudListener {
+private class App(who: String, machine: String, most: Int = 25 * MB, database: String? = null) : CloudListener {
     val has = HashMap<String, Pair<String, Long>>(); val phone = Phone(who, machine, most); val log = java.util.Collections.synchronizedList(ArrayList<Throwable>()); var sentAll = 0; var limitThen = 0; var out = 0
-    val cloud: Cloud = Cloud(RuntimeEnvironment.getApplication() as Context, this, null, phone) { log.add(it) }
+    val cloud: Cloud = Cloud(RuntimeEnvironment.getApplication() as Context, this, database, phone) { log.add(it) }
     override fun changed(changes: List<CloudChange>) { changes.forEach { if (it.text == null) has.remove(it.id) else has[it.id] = it.text!! to it.at } }
     override fun sendEverything() { sentAll++; limitThen = cloud.itemLimit; cloud.save(has.filter { it.value.first.toByteArray().size <= limitThen }.map { CloudChange(it.key, it.value.first, it.value.second) }) }
     override fun signedOut() { out++ }
@@ -89,6 +89,27 @@ class SdkTest {
         a.put("x", "\u0001".repeat(Cloud.MAX_ITEM)); until("512 KB") { b["x"]?.length == Cloud.MAX_ITEM }
         b.put("y", "y".repeat(4 * MB)); until("bigger ones still arrive") { a["y"]?.length == 4 * MB }
         a.phone.most = 25 * MB; a.put("z", "z"); until("My Apps was updated") { a.cloud.itemLimit == 4 * MB }
+    }
+
+    // ---------------- an account that has nothing for this app yet: the server's epoch is null, which is not the word "null"
+
+    private fun file(epoch: String? = null): String? = (RuntimeEnvironment.getApplication() as Context).openOrCreateDatabase("empty.db", Context.MODE_PRIVATE, null).use { db ->
+        if (epoch != null) for ((k, v) in listOf("signedIn" to "1", "epoch" to epoch, "fresh" to "0", "last" to "0")) db.execSQL("INSERT OR REPLACE INTO state VALUES ('$k', '$v')")
+        db.rawQuery("SELECT v FROM state WHERE k = 'epoch'", null).use { if (it.moveToFirst()) it.getString(0) else null }
+    }
+    private fun kept(who: String) = App(who, "p1", database = "empty.db").also { apps.add(it) }
+    @Test fun anEmptyAccountKeepsNoEpoch() {
+        val a = kept("quin"); a.cloud.start(); a.signIn(); until("in") { a.quiet && !a.cloud.firstTime }; assertEquals(null, file()); a.cloud.close()
+    }
+    @Test fun anEmptyAccountAfterSending() { // no server does this now
+        val a = object : CloudListener { override fun changed(changes: List<CloudChange>) = Unit; override fun sendEverything() = Unit }
+        val c = Cloud(RuntimeEnvironment.getApplication() as Context, a, "empty.db", object : Cloud.Door { override fun ask(what: String, body: String?) = if ("after=0" !in what) Cloud.Answer(200, 0, ByteArrayInputStream("""{"epoch":null,"last":0,"results":[]}""".toByteArray())) else throw IOException("nothing more") })
+        c.signedIn(null); c.save("a", "b"); c.start(); until("sent") { c.notSent == 0 }; c.close(); assertEquals(null, file())
+    }
+    /** An older SDK kept the word, and My Apps lets no app ask with it: such an app never got anything until it had something to send. */
+    @Test fun theWordThatAnOlderSdkKept() {
+        kept("ruth").cloud.close(); file("null"); val a = kept("ruth"); a.phone.allow(); a.cloud.start(); until("in", 15) { a.quiet }; assertEquals(0, a.sentAll); assertTrue("${a.log}", a.log.isEmpty()); assertEquals(null, file())
+        val b = app("ruth", "p2"); b.signIn(); until("b") { b.quiet }; b.put("x", "1"); a.cloud.live = true; until("it arrives") { a["x"] == "1" }; until("a real one is kept") { file().orEmpty().length == 16 }
     }
 
     @Test fun aServerThatIsFull() {

@@ -43,6 +43,9 @@ sealed class Account
     public bool SignedIn => key != null;
     public string Name { get; private set; } = "";
     public string Email { get; private set; } = "";
+    /// <summary>Tells accounts apart in the settings, without saying whose they are. Empty while nobody is signed in.</summary>
+    public string Tag { get { if (key == null) return ""; if (tagOf != Email) { using var sha = SHA256.Create(); tag = Url64(sha.ComputeHash(Encoding.UTF8.GetBytes("myapps|" + Email.ToLowerInvariant()))).Substring(0, 22); tagOf = Email; } return tag; } }
+    string? tagOf; string tag = "";
     public string Initial => (Name != "" ? Name : Email).Trim() is { Length: > 0 } n ? new StringInfo(n).SubstringByTextElements(0, 1).ToUpperInvariant() : "?";
     public List<Device>? Devices { get; private set; }
     public List<AccountApp> Apps { get; private set; } = [];
@@ -100,7 +103,7 @@ sealed class Account
         }
         finally { door.Stop(); }
     }
-    static void OpenBrowser(string url)
+    internal static void OpenBrowser(string url)
     {
 #if TEST
         if (Hooks.Browser != null) { Hooks.Browser(url); return; }
@@ -165,9 +168,28 @@ sealed class Account
     public async Task Delete(CancellationToken stop) { await Do(HttpMethod.Post, "/v1/delete-account", await AskGoogle(stop)); Forget(); }
     public async Task<string> KeyFor(string package) { var k = (string)(await Do(HttpMethod.Post, "/v1/apps", new() { ["app"] = package }))["key"]; _ = Refresh(); return k; }
 
-    async Task<Dictionary<string, object>> Do(HttpMethod m, string path, Dictionary<string, object>? body)
+    // ---- for AI for apps: see AiLine
+
+    /// <summary>What the server calls this PC. Null until the list of devices was here once.</summary>
+    public string? PcId => Devices?.Find(d => d.ThisOne)?.Id;
+    /// <param name="patience">In milliseconds, when the server may take longer than usual.</param>
+    internal Task<Dictionary<string, object>> Ai(HttpMethod m, string path, Dictionary<string, object>? body, int patience = Usual) => Do(m, "/v1/ai" + path, body, patience);
+    /// <summary>The same without the window's thread, for the moment before Windows sleeps or My Apps closes.</summary>
+    internal Task LastWords(IEnumerable<string> paths, Dictionary<string, object> body)
     {
-        try { return await Send(m, path, body, key, default); } catch (Refusal e) when (e.Code == "signed-out") { Forget(); throw; }
+        var k = key; return Task.WhenAll(paths.Select(p => Task.Run(async () => { try { await Send(HttpMethod.Post, "/v1/ai" + p, body, k, default); } catch (Exception e) when (Expected(e)) { } })));
+    }
+    /// <summary>An answer that stays open.</summary>
+    internal async Task<HttpResponseMessage> AiLine(Dictionary<string, object> body, CancellationToken stop)
+    {
+        using var ask = new HttpRequestMessage(HttpMethod.Post, "/v1/ai/work") { Content = new StringContent(Json().Serialize(body), Encoding.UTF8, "application/json") }; ask.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        var a = await web.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead, stop); if (a.IsSuccessStatusCode) return a;
+        using (a) { if (a.StatusCode == HttpStatusCode.Unauthorized) _ = Refresh(); throw new HttpRequestException($"/v1/ai/work: {(int)a.StatusCode}"); }
+    }
+
+    async Task<Dictionary<string, object>> Do(HttpMethod m, string path, Dictionary<string, object>? body, int patience = Usual)
+    {
+        try { return await Send(m, path, body, key, default, patience); } catch (Refusal e) when (e.Code == "signed-out") { Forget(); throw; }
     }
     void Forget() { if (key == null) return; key = null; Name = Email = ""; Devices = null; Apps = []; known = []; listening.Cancel(); Save(); Changed?.Invoke(); }
 
@@ -202,10 +224,11 @@ sealed class Account
     /// <summary>What to tell the person when something did not work.</summary>
     public static string Say(Exception e) => e switch { Refusal r => r.Message, System.ComponentModel.Win32Exception => "The browser did not open.", _ => "Can't reach My Apps. Check your connection, then try again." };
 
-    static async Task<Dictionary<string, object>> Send(HttpMethod m, string path, Dictionary<string, object>? body, string? key, CancellationToken stop)
+    internal const int Usual = 20000;
+    static async Task<Dictionary<string, object>> Send(HttpMethod m, string path, Dictionary<string, object>? body, string? key, CancellationToken stop, int patience = Usual)
     {
         using var ask = new HttpRequestMessage(m, path); if (body != null) ask.Content = new StringContent(Json().Serialize(body), Encoding.UTF8, "application/json"); if (key != null) ask.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var time = CancellationTokenSource.CreateLinkedTokenSource(stop); time.CancelAfter(20000);
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(stop); time.CancelAfter(patience);
         using var a = await web.SendAsync(ask, time.Token); var text = await a.Content.ReadAsStringAsync(); Dictionary<string, object>? said = null;
         try { said = Parse(text); } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
         if (a.IsSuccessStatusCode && said != null) return said;

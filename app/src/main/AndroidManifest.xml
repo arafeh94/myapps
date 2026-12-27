@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Nothing may be drawn over the question about a new PC. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- The store has to see which of its apps are installed; it is not on Google Play. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
@@ -29,6 +31,13 @@
         <activity android:name=".SignInActivity" android:exported="true">
             <intent-filter>
                 <action android:name="com.arafeh.myapps.SIGN_IN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- "Answer from a new PC?". Any app can open it: that only asks. -->
+        <activity android:name=".NewPcActivity" android:exported="true" android:launchMode="singleTask" android:taskAffinity="" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="com.arafeh.myapps.AI_ALLOW" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

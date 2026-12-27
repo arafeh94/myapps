@@ -24,7 +24,7 @@ namespace MyApps;
 /// Only in test builds, driven by test/run.py. Windows stay far off the screen and never take the keyboard, and buttons are
 /// pressed through the same interface a screen reader uses, so the person at this PC is not disturbed.
 /// </summary>
-static class Hooks
+static partial class Hooks
 {
     public static Action<string>? Browser = url => _ = At("browser", url);
     static string Person => File.ReadAllLines(PlayFile)[0]; static string PlayFile => Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "play.txt");
@@ -50,6 +50,12 @@ static class Hooks
                 case "tick": Drive(async (_, s) => await Ticks(s, text)); break;
                 case "account": Drive(async (a, s) => await AccountPages(a, s, args[3], text)); break;
                 case "shots": Drive(async (a, s) => await Shots(a, s, args[3], text)); break;
+                case "ai-unit": AiUnit(args[3], text); break;
+                case "ai": Drive(async (a, s) => await Ai(a, s, args[3], text)); break;
+                case "ai-relay": Drive(async (_, _) => await AiRelay(text)); break;
+                case "ai-real": Drive(async (_, _) => await AiReal(text)); break;
+                case "ai-ready": Drive(async (_, s) => await AiReady(s)); break;
+                case "ai-joint": Drive(async (_, s) => await AiJoint(s, args[3])); break;
                 default: throw new ArgumentException(args[1]);
             }
         }
@@ -170,7 +176,7 @@ static class Hooks
 
     static async Task Shots(Application app, Store s, string folder, StringBuilder text)
     {
-        var w = new MainWindow(s, new Account()); w.Show(); var view = (FrameworkElement)w; var names = new HashSet<string>();
+        var me = new Account(); var w = new MainWindow(s, me, new AiForApps(s, me, new RelayLink())); w.Show(); var view = (FrameworkElement)w; var names = new HashSet<string>();
         async Task Shot(string name) { await Task.Delay(350); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(view, Path.Combine(folder, name + ".png")); foreach (var c in All(w).OfType<Control>().Where(c => c.Focusable && c.IsVisible && c is ButtonBase or TextBox && string.IsNullOrEmpty(AutomationProperties.GetName(c)))) names.Add($"{name}: {c}"); }
         Theme.Use(false); await Slow(true); var loading = s.Refresh(); await Task.Delay(250); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded); Save(view, Path.Combine(folder, "loading-light.png")); await loading; await Slow(false); await Task.Delay(1200);
         foreach (var dark in new[] { false, true })
@@ -181,6 +187,14 @@ static class Hooks
             await Press(w, All(w).OfType<RadioButton>().Select(AutomationProperties.GetName).First(n => n.StartsWith("Updates"))); await Shot("updates" + t); await Press(w, "Settings"); await Shot("settings" + t); await Press(w, "Apps");
             var toast = new Toast(s.Apps!.First(a => a.Name == "ClipVault"), () => { }); toast.Show(); await Task.Delay(300); Save(toast, Path.Combine(folder, $"message{t}.png")); toast.Close();
         }
+        // The places on the left: each one selected, with the pointer over another one.
+        var tabs = All(w).OfType<RadioButton>().Where(r => r.GroupName == "places").ToArray(); var over = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+        foreach (var dark in new[] { false, true }) for (var i = 0; i < 3; i++)
+        {
+            Theme.Use(dark); await Press(w, AutomationProperties.GetName(tabs[i])); var other = tabs[i == 0 ? 1 : 0]; other.SetValue(over, true); await Shot($"tab-{i + 1}" + (dark ? "-dark" : "-light")); other.ClearValue(over);
+            Is(string.Join(",", tabs.Select(r => ((ISelectionItemProvider)UIElementAutomationPeer.CreatePeerForElement(r).GetPattern(PatternInterface.SelectionItem)).IsSelected)), string.Join(",", tabs.Select((_, j) => j == i)), "what a screen reader hears");
+        }
+        Theme.Use(false); await Press(w, "Apps"); text.AppendLine("ok the places");
         // The outline shows for the keyboard only.
         var nav = All(w).OfType<RadioButton>().First(n => AutomationProperties.GetName(n) == "Settings"); double Ring() { w.UpdateLayout(); return ((Border)nav.Template.FindName("f", nav)).Opacity; }
         var source = PresentationSource.FromVisual(w)!; Keyboard.Focus(nav); text.AppendLine($"focused {nav.IsKeyboardFocused}"); Is(Ring(), 0d, "no outline after a click");
@@ -205,7 +219,7 @@ static class Hooks
     {
         async Task Shot(FrameworkElement e, string name) { await Task.Delay(300); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(e, Path.Combine(folder, name + ".png")); foreach (var c in All(e).OfType<ButtonBase>().Where(c => c.Focusable && c.IsVisible && string.IsNullOrEmpty(AutomationProperties.GetName(c)) && c.Name == "")) throw new Exception($"{name}: a button without a name"); }
         async Task Both(FrameworkElement e, string name) { Theme.Use(false); await Shot(e, name + "-light"); Theme.Use(true); await Shot(e, name + "-dark"); Theme.Use(false); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
-        await s.Refresh(); var clip = s.Apps!.First(a => a.Name == "ClipVault"); var me = new Account(); Is(me.SignedIn, false, "nobody at first"); var asked = 0; var w = new MainWindow(s, me); w.AskSignIn = () => asked++; w.Show(); await Shot(w, "signed-out"); await Press(w, "Sign in"); Is(asked, 1, "sign in"); 
+        await s.Refresh(); var clip = s.Apps!.First(a => a.Name == "ClipVault"); var me = new Account(); Is(me.SignedIn, false, "nobody at first"); var asked = 0; var w = new MainWindow(s, me, new AiForApps(s, me, new RelayLink())); w.AskSignIn = () => asked++; w.Show(); await Shot(w, "signed-out"); await Press(w, "Sign in"); Is(asked, 1, "sign in"); 
 
         var who = "nobody"; Browser = null; Action<string> go = url => _ = At("browser", url, who); Browser = _ => { };
         var own = new AskWindow(me, null); own.Show(); await Both(own, "sign-in-store"); await Press(own, "Not now"); Is(await own.Answer, false, "not now");

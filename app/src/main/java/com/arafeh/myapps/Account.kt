@@ -21,6 +21,10 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.arafeh.myapps.ai.Ai
+import com.arafeh.myapps.ai.AiLock
+import com.arafeh.myapps.ai.AiPc
+import com.arafeh.myapps.ai.AiPcs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +39,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
 
 data class Device(val id: String, val platform: String, val name: String, val os: String, val seen: Instant, val thisOne: Boolean)
@@ -42,7 +47,24 @@ data class Device(val id: String, val platform: String, val name: String, val os
 data class AccountApp(val id: String, val used: Long, val limit: Long = 0)
 data class Account(val devices: List<Device>, val apps: List<AccountApp>)
 /** Who is signed in on this phone. [account] is null until the server told more. */
-data class AccountState(val signedIn: Boolean = false, val name: String = "", val email: String = "", val account: Account? = null, val offline: Boolean = false, val busy: Boolean = false, val problem: String? = null)
+data class AccountState(val signedIn: Boolean = false, val name: String = "", val email: String = "", val account: Account? = null, val offline: Boolean = false, val busy: Boolean = false, val problem: String? = null, val pc: PcNow? = null)
+
+/** The PC that answers the apps' questions to the AI, or would when it is on. [pc] has its key, when that is known. */
+data class PcNow(val id: String, val on: Boolean, val pc: AiPc?)
+/**
+ * From what the server says: the PC that was picked, or else the first that is ready. [known] are this phone's, for the code of one that is off. While
+ * nobody picked one, a PC that is alone is it, also when it is off, as long as it is one of the [devices].
+ */
+fun pcNow(said: JSONObject, known: List<AiPc>, devices: Set<String>): PcNow? {
+    val on = said.getJSONArray("pcs").let { a -> List(a.length()) { i -> a.getJSONObject(i).run { AiPc(getString("id"), getString("key")) } } }.filter { AiLock.isKey(it.key) }
+    val id = if (said.isNull("answering")) on.firstOrNull()?.id ?: known.filter { it.id in devices }.singleOrNull()?.id ?: return null else said.getString("answering")
+    val now = on.find { it.id == id }; return PcNow(id, now != null, now ?: known.find { it.id == id })
+}
+
+/** Who signed in, from what Google gave to this phone itself. It is the same for as long as the Google account is there, also with a new email. */
+fun googleSub(idToken: String): String? = try {
+    JSONObject(String(java.util.Base64.getUrlDecoder().decode(idToken.split('.')[1]))).opt("sub") as? String
+} catch (_: IllegalArgumentException) { null } catch (_: IndexOutOfBoundsException) { null } catch (_: JSONException) { null }?.ifEmpty { null }
 
 /** What the server said when it refused something. */
 class Refused(message: String, val code: String?) : IOException(message)
@@ -72,6 +94,24 @@ class Accounts(private val app: Application) {
         if (keyOf(pkg) != key) return
         if (pkg == app.packageName) forget() else p.edit { remove("app.$pkg") }
     }
+    /** Which PCs this phone knows stays when somebody signs out: a server that was taken over could otherwise sign everybody out to be the first again. */
+    private val aiPrefs = app.getSharedPreferences("ai", Context.MODE_PRIVATE)
+    /**
+     * Whose they are: the person as Google named them to this phone. Never what the server says, such as the email, because it could then change that to start
+     * a new list. "" for somebody who signed in before this was written down; that can't become another person without signing in.
+     */
+    val who get() = p.getString(WHO, "")!!
+    private fun aiPlace() = "pcs.$who"
+    /** Questions for the AI on the person's PC. */
+    val ai = Ai(AiPcs({ aiPrefs.all.isEmpty() }, { aiPrefs.getStringSet(aiPlace(), null).orEmpty() }, { aiPrefs.edit(commit = true) { putBoolean("any", true); putStringSet(aiPlace(), it) } }), ::ended, ::request)
+    /** The PC that answers now, or null when it is off. [Ai.pcs] says whether this phone knows it, and accepts it. */
+    suspend fun answeringPc(): AiPc? = pcNow(asMe("GET", "/v1/ai"), emptyList(), emptySet())?.takeIf { it.on }?.pc
+    /** For the account's page. When it can't be read, what was known stays. */
+    suspend fun lookAtPc() {
+        if (!state.value.signedIn) return
+        try { val now = pcNow(asMe("GET", "/v1/ai"), ai.pcs.all, state.value.account?.devices.orEmpty().mapTo(HashSet()) { it.id }); state.update { if (it.signedIn) it.copy(pc = now) else it }
+        } catch (e: IOException) { android.util.Log.w("MyApps", "Can't read which PC answers", e) } catch (e: JSONException) { android.util.Log.w("MyApps", "Can't read which PC answers", e) }
+    }
     private fun forget() { p.edit(commit = true) { clear() }; state.value = AccountState(); AccountJob.schedule(app, false) }
 
     // ---------------- signing in
@@ -79,10 +119,11 @@ class Accounts(private val app: Application) {
     suspend fun nonce(): String = ask("POST", "/v1/nonce", null).getString("nonce")
 
     suspend fun signIn(nonce: String, idToken: String) {
+        val sub = googleSub(idToken) ?: throw Refused("Google didn't say who you are. Try again.", null)
         val me = JSONObject().put("app", app.packageName).put("nonce", nonce).put("idToken", idToken).put("device", JSONObject()
             .put("platform", "android").put("name", phoneName()).put("os", "Android ${androidName(Build.VERSION.SDK_INT)}").put("machine", machine()))
         val said = ask("POST", "/v1/sign-in", null, me)
-        p.edit(commit = true) { clear(); putString(KEY, said.getString("key")); putString("name", said.getString("name")); putString("email", said.getString("email")) }
+        p.edit(commit = true) { clear(); putString(KEY, said.getString("key")); putString(WHO, AiLock.hex(MessageDigest.getInstance("SHA-256").digest(sub.toByteArray()))); putString("name", said.getString("name")); putString("email", said.getString("email")) }
         state.value = AccountState(true, said.getString("name"), said.getString("email")); AccountJob.schedule(app, true)
         load()
     }
@@ -124,7 +165,7 @@ class Accounts(private val app: Application) {
     /** Google says again who this is, so an unlocked phone is not enough to delete everything. */
     fun deleteAccount(from: Activity) = run {
         val n = nonce(); val token = Google.ask(from, n) ?: return@run
-        asMe("POST", "/v1/delete-account", JSONObject().put("nonce", n).put("idToken", token)); forget()
+        asMe("POST", "/v1/delete-account", JSONObject().put("nonce", n).put("idToken", token)); aiPrefs.edit { remove(aiPlace()) }; forget()
     }
     fun seen() = state.update { it.copy(problem = null) }
 
@@ -143,7 +184,7 @@ class Accounts(private val app: Application) {
     }
 
     companion object {
-        private const val KEY = "key"
+        private const val KEY = "key"; private const val WHO = "who"
         fun words(e: IOException) = (e as? Refused)?.message ?: "Can't reach My Apps. Check the connection and try again."
         /** Test builds of an app stand in for the real one, but only in a test build of My Apps. */
         fun storeName(pkg: String) = if (BuildConfig.DEBUG) pkg.removeSuffix(".debug") else pkg

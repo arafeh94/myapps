@@ -149,7 +149,7 @@ itself, and what a caller puts there is thrown away. So 8 MB parts and downloads
    the read-only code, and not inside `/srv/myapps/data`, which the store shows to everybody.
 2. Rights of the database login on the new tables `files_items` and `files_days`: run `~/apps/myapps/setup-cloud.sh` again. Until then Files is off.
 3. Who may use it: `setup-cloud.sh` asks that too. Until it is answered, nobody may.
-4. My Apps for Android with the new calls in `CloudProvider.kt`; older ones make the SDK say `old-store`.
+4. My Apps for Android with the new calls in `CloudProvider.kt`; that is 1.6; older ones make the SDK say `old-store`.
 
 **Who may use Files** is `FILES_PEOPLE`: Google addresses with commas between them; `*` is everybody, empty or missing is nobody. It is kept only in the
 cluster's secret `cloud`, and its addresses are never logged. To change it, run `setup-cloud.sh` again and type the whole list; Enter leaves it as it is, `-` is nobody.

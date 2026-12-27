@@ -81,13 +81,9 @@ class SignInActivity : ComponentActivity() {
         lifecycleScope.launch { try { what() } catch (e: IOException) { problem = Accounts.words(e) } finally { busy = false } }
     }
 
-    @Composable private fun Sheet(content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize().background(LocalPalette.current.background).safeDrawingPadding()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 56.dp, bottom = 24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally, content)
-        Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { IconTap(Icons.Close, "Close") { finish() } }
-    }
     @Composable private fun Trouble() = problem?.let { Words(it, 14, LocalPalette.current.alert, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }, align = TextAlign.Center) }
 
-    @Composable private fun SignIn(app: String?, self: Boolean) = Sheet {
+    @Composable private fun SignIn(app: String?, self: Boolean) = Sheet(::finish) {
         val p = LocalPalette.current
         Image(painterResource(R.drawable.sync), null, Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(p.tonal).height(300.dp), contentScale = ContentScale.Fit)
         Words(if (app == null) "Sync your apps" else "Sync $app", 30, bold = true, modifier = Modifier.padding(top = 28.dp), align = TextAlign.Center)
@@ -102,10 +98,10 @@ class SignInActivity : ComponentActivity() {
             if (!busy) Image(painterResource(R.drawable.google), null, Modifier.size(22.dp))
             Words(if (busy) "Signing in" else "Continue with Google", 16, Color(0xFF1F1F1F), true)
         }
-        Quiet("Not now")
+        Quiet("Not now", ::finish)
     }
 
-    @Composable private fun Allow(app: String, icon: androidx.compose.ui.graphics.ImageBitmap, s: AccountState, pkg: String) = Sheet {
+    @Composable private fun Allow(app: String, icon: androidx.compose.ui.graphics.ImageBitmap, s: AccountState, pkg: String) = Sheet(::finish) {
         val p = LocalPalette.current
         Row(Modifier.padding(top = 32.dp, bottom = 32.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Image(icon, null, Modifier.size(88.dp).clip(RoundedCornerShape(18.dp)))
@@ -125,10 +121,16 @@ class SignInActivity : ComponentActivity() {
         }
         Spacer(Modifier.height(40.dp)); Trouble()
         Pill(if (busy) "One moment" else "Allow", Modifier.fillMaxWidth().padding(horizontal = 8.dp)) { attempt { accounts.allow(pkg); done() } }
-        Quiet("Don't allow")
+        Quiet("Don't allow", ::finish)
     }
-    @Composable private fun Quiet(text: String) = Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { finish() }.padding(horizontal = 20.dp), Alignment.Center) { Words(text, 15, LocalPalette.current.accent, true) }
 }
+
+/** A page with one question. The other pages that another app opens look the same. */
+@Composable fun Sheet(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize().background(LocalPalette.current.background).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 56.dp, bottom = 24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally, content)
+    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { IconTap(Icons.Close, "Close", close) }
+}
+@Composable fun Quiet(text: String, onClick: () -> Unit) = Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp), Alignment.Center) { Words(text, 15, LocalPalette.current.accent, true) }
 
 /** The first letter of the person's name, always in the same colour. */
 @Composable fun Face(name: String, size: Int) = Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF7E74CB)), Alignment.Center) {

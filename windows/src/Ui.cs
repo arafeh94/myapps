@@ -50,13 +50,31 @@ static class Ui
     static readonly Dictionary<string, Geometry> shapes = new Dictionary<string, string>
     {
         ["find"] = "M12,7 A5.5,5.5 0 1 1 1,7 A5.5,5.5 0 1 1 12,7 M10.5,11 L15,15.5", ["back"] = "M7,0 L0,7 L7,14", ["updates"] = "M8,0 V12 M2,6.5 L8,12.5 L14,6.5 M1,17 H15", ["settings"] = "M0,4 H18 M0,13 H18",
-        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10",
+        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
     }.ToDictionary(x => x.Key, x => Geometry.Parse(x.Value));
     /// <summary>A line drawing in the colour of the text around it.</summary>
     public static Path Line(string shape, double thick = 2.2)
     {
         var p = new Path { Data = shapes[shape], StrokeThickness = thick, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         p.SetBinding(Shape.StrokeProperty, new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self }); return p;
+    }
+
+    public static Border Tick()
+    {
+        var b = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Child = Line("tick", 2), VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Tonal); return b.Colour(System.Windows.Documents.TextElement.ForegroundProperty, Theme.OnTonal);
+    }
+
+    /// <summary>Relay has no icon of its own yet: a stand-in, one block that hands a piece to the next.</summary>
+    public static Border Relay(double size)
+    {
+        var c = new Canvas { Width = 100, Height = 100 };
+        foreach (var (fill, shape) in new[] { ("#2415131A", "M65.16,40 L87.89,53.12 L37.01,82.5 L14.28,69.38 Z"), ("#A39EDC", "M65.16,19.38 L82.48,29.38 L67.32,38.12 L50,28.12 Z"), ("#7F78CF", "M50,28.12 L67.32,38.12 L67.32,61.88 L50,51.88 Z"), ("#5F5A99", "M82.48,29.38 L67.32,38.12 L67.32,61.88 L82.48,53.12 Z"),
+            ("#F5D694", "M53.79,37.81 L63.53,43.44 L48.38,52.19 L38.63,46.56 Z"), ("#F1C66B", "M38.63,46.56 L48.38,52.19 L48.38,59.69 L38.63,54.06 Z"), ("#AF9053", "M63.53,43.44 L48.38,52.19 L48.38,59.69 L63.53,50.94 Z"),
+            ("#85C8BA", "M34.84,36.88 L52.17,46.88 L37.01,55.62 L19.69,45.62 Z"), ("#56B39F", "M19.69,45.62 L37.01,55.62 L37.01,79.38 L19.69,69.38 Z"), ("#428377", "M52.17,46.88 L37.01,55.62 L37.01,79.38 L52.17,70.62 Z") })
+        {
+            var b = (Brush)new BrushConverter().ConvertFromString(fill); c.Children.Add(new Path { Data = Geometry.Parse(shape), Fill = b, Stroke = fill.Length > 7 ? null : b, StrokeThickness = 1.2, StrokeLineJoin = PenLineJoin.Round });
+        }
+        return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .21), VerticalAlignment = VerticalAlignment.Center, Child = new Viewbox { Child = c } }.Colour(Border.BackgroundProperty, Theme.RelayBack);
     }
 
     static readonly Dictionary<string, Task<ImageSource?>> pictures = [];

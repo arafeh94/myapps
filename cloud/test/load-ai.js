@@ -1,6 +1,6 @@
 // How much memory the server needs when everything that AI may take is taken, while sync is as busy as in load.js, and whether it comes back:
 //   node test/load-ai.js [people] [seconds for each busy part] [seconds to rest at the end]
-// ONLY=three: sync and AI together, then the same with every place of Files taken too, by 20 others who send and get, a third of what they get slowly. FILES_PACE=6: with that many MB/s for all of it. MYSQL_FLAGS=--innodb-flush-log-at-trx-commit=0: the
+// ONLY=three: sync and AI together, without Files, with it, and without again, as the database gets slower by itself. With it means every place of Files taken too, by 20 others who send and get, a third of what they get slowly. FILES_PACE=6: with that many MB/s for all of it. MYSQL_FLAGS=--innodb-flush-log-at-trx-commit=0: the
 // database doesn't wait for the disk, which it shares with Files here and not in the real place.
 // 300 people: a PC with its line and its account's listener, and a phone that listens. The questions and answers are the biggest that are allowed.
 // The server runs apart, with the heap that Node gives itself in the pod (256 MB of its 512). What it says is all of its memory, looked at 50 times a second.
@@ -103,7 +103,7 @@ if (process.argv[2] === 'server') {
     const keys = []; for (const p of folk.slice(-20)) keys.push((await json('POST', '/v1/apps', p.phone, { app: 'com.arafeh.downloader' })).key);
     const others = fork(me, ['files']), said = () => new Promise(ok => others.once('message', ok)), mine = () => { const c = process.cpuUsage(), t = performance.now(); return () => Math.round((process.cpuUsage(c).user + process.cpuUsage(c).system) / 10 / (performance.now() - t)); };
     const ready = said(); others.send({ port, keys, seconds }); await ready; await tell('look'); slowPc = 5000; const pace = process.env.FILES_PACE ? `, at most ${process.env.FILES_PACE} MB/s` : '';
-    for (const three of [false, true]) { const until = during(seconds), used = mine(), over = three && said(); if (three) others.send('go'); await Promise.all([sync(until), phones(until, 0.5)]); const busy = used(), f = await over; await show(three ? `SYNC, AI AND FILES TOGETHER${pace}` : 'sync and AI together'); report(`together (this side's processor ${busy}%)`); if (f) console.log(`   Files: ${f}`); }
+    for (const three of [false, true, false]) { const until = during(seconds), used = mine(), over = three && said(); if (three) others.send('go'); await Promise.all([sync(until), phones(until, 0.5)]); const busy = used(), f = await over; await show(three ? `SYNC, AI AND FILES TOGETHER${pace}` : 'sync and AI together'); report(`together (this side's processor ${busy}%)`); if (f) console.log(`   Files: ${f}`); }
     others.kill(); const r = await tell('look'); console.log(`most ever ${mb(r.max)} MB; problems in the server: ${r.errors.join('\n') || 'none'}`); child.removeAllListeners('exit'); child.send({ n: 0, what: 'quit' }); await new Promise(r => child.on('exit', r)); process.exit(0);
   }
   if (process.env.ONLY === 'both') { slowPc = 5000; sync(during(seconds)); phones(during(seconds), 0.5); await sleep(seconds * 1000); await show('SYNC AND AI TOGETHER'); report('both'); child.removeAllListeners('exit'); child.send({ n: 0, what: 'quit' }); await new Promise(r => child.on('exit', r)); process.exit(0); }
