@@ -65,6 +65,22 @@ private class Store(who: String, private val old: Boolean = false) : Cloud.Door 
         val s = if (method == "ai-allow") ai.allow(APP, key) else ai.state(APP, key); return Cloud.AiAnswer(s.state, s.where, s.question, s.answer, s.offline)
     }
 }
+/**
+ * For an app's own debug build, without My Apps, a server or a PC: `Cloud(context, listener, null, FakeAi())`, then `cloud.signedIn(null)` once. Set [state] to see
+ * each state, [error] for an error, and [wait] to have time to cancel.
+ */
+class FakeAi(@Volatile var state: String = "ready", @Volatile var error: String? = null, @Volatile var wait: Long = 800) : Cloud.Door {
+    override fun ask(what: String, body: String?) = if ("/v1/listen" in what) Cloud.Answer(0, 0, ByteArrayInputStream(ByteArray(0))) else
+        Cloud.Answer(200, 0, ByteArrayInputStream("""{"epoch":"1","changes":[],"last":0,"more":false}""".toByteArray()))
+    override fun ai(method: String, id: String?, body: String?): Cloud.AiAnswer {
+        if (method == "ai-allow") state = "ready"
+        if (method != "ai-ask") return Cloud.AiAnswer(state)
+        val asked = JSONObject(body!!); val parts = asked.optJSONArray("parts"); val e = error ?: state.takeIf { it != "ready" }; Thread.sleep(wait)
+        val said = if (e != null) JSONObject().put("error", e).put("message", "Pretend: $e") else if (parts == null) JSONObject().put("answer", "A pretend answer to: " + asked.getString("text"))
+            else JSONObject().put("parts", JSONObject().apply { for (i in 0 until parts.length()) put(parts.getString(i), "Pretend, ${parts.getString(i)}: " + asked.getString("text")) })
+        return Cloud.AiAnswer(body = ByteArrayInputStream(said.toString().toByteArray()))
+    }
+}
 private class Keyboard(val store: Cloud.Door) : CloudListener {
     val told: MutableList<CloudAi> = Collections.synchronizedList(ArrayList()); val log: MutableList<Throwable> = Collections.synchronizedList(ArrayList())
     val cloud = Cloud(RuntimeEnvironment.getApplication() as Context, this, null, store) { log += it }
@@ -173,6 +189,12 @@ class AiTest {
         pc("gus", "&do=new-key"); assertEquals("!needs-allow", k.says("e")); assertEquals(listOf("needs-allow", "phone"), s.ai.state(APP, s.key).let { listOf(it.state, it.where) }); assertEquals(2, pc("gus").getJSONArray("asked").length()) // nothing for the new key; what was locked for the old one it can't open
        
         s.ai.pcs.accept(there()); assertEquals("|f", k.says("f")); assertEquals(2, s.kept.size); assertTrue(s.ai.pcs.knows(AiPc(laptop.getString("device"), s.ai.pcs.all.first { it.id == laptop.getString("device") }.key)))
+    }
+
+    @Test fun theFakeForAnAppsOwnTests() {
+        val f = FakeAi("needs-allow", wait = 100); val k = keyboard(f); k.cloud.start(); k.cloud.signedIn(null); k.cloud.ai; until("Allow") { k.cloud.ai.state == AiState.NeedsAllow }; assertEquals("!needs-allow", k.says("x"))
+        k.cloud.allowAi(); until("ready") { k.cloud.ai.state == AiState.Ready }; assertEquals("A pretend answer to: x", k.says("x")); var got: Map<String, String>? = null; k.cloud.askParts("x", "y", listOf("a", "b")) { got = it }; until("parts") { got == mapOf("a" to "Pretend, a: x", "b" to "Pretend, b: x") }
+        f.error = "expired"; assertEquals("!expired", k.says("x")); assertTrue(k.cloud.isSignedIn)
     }
 
     @Test fun oneAppNeverSeesTheOther() {
