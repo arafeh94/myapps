@@ -10,7 +10,7 @@ nothing and opens no files on the PC. This page is what the server (`cloud/`), M
 Status, 2026-12-27: the server side for text is built on the branch `apps-ai`. Everything else here is still to be built. Files are step 7.
 
 **Who does what**
-- The **server** knows who asks (the key), passes locked boxes, and keeps them in memory only. It never stores or logs them.
+- The **server** knows who asks (the key), passes locked boxes, and keeps them in memory only. It never stores or logs them. All it stores is which PC answers.
 - **My Apps for Android** locks and unlocks, and remembers which PC it trusts. The app and its SDK never see a key or a box.
 - **My Apps for Windows** decides: it checks the signed declaration, the person's Allow and the day's limit before *every* question, whatever the server said.
 
@@ -22,9 +22,9 @@ Words: *PC* is a Windows device signed in to My Apps with "AI for apps" on. *Lin
 |---|---|---|
 | `ready` | A PC is there and the person allowed this app | ask |
 | `needs-allow` | The person has not allowed it yet. `where`: `pc`, or `phone` when this phone must first accept a new PC | offer "Allow", which calls `allow` |
-| `off` | No PC is there: off, asleep, offline, signed out, or "AI for apps" is off | say "Your PC is off" |
+| `off` | The answering PC isn't there: off, asleep, offline, signed out, or "AI for apps" is off. Another PC that is on doesn't step in | say "Your PC is off" |
 | `not-declared` | The app's release doesn't declare `ai` | hide the feature; this is a mistake of the app's maker |
-| `limit` | This app asked as much as it may today (200) | say so, try tomorrow |
+| `limit` | This app asked as much as it may today | say so, try tomorrow |
 
 `ready` is what was true a moment ago. A PC that lost its power is only noticed at the first question, which then fails with `off` within 8 seconds.
 
@@ -56,7 +56,7 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | Questions open: one person / everybody | 4 / 200 | `AI.open`, `AI.all` |
 | Boxes held, all together | 8 MB | `AI.room` |
 | New questions: one app of a person / one person | 20 / 40 a minute | `AI.app`, `AI.person` |
-| Questions a day: one app | 200, counted by the PC | My Apps for Windows |
+| Questions a day, for each app by itself | one number that the person sets, 200 to begin with; the answering PC keeps and counts it | My Apps for Windows |
 
 Apps never write these numbers down: the state brings `limits`.
 
@@ -79,7 +79,8 @@ app asked. *Answering* routes take only My Apps' own key on a **Windows** device
 
 | Event | Data | What the PC does |
 |---|---|---|
-| `ready` | `{}` | nothing; it counts now |
+| `ready` | `{}` | nothing; the line is open |
+| `answering` | `{ "pc": "<32 hex>" }` or `{ "pc": null }` | the PC the person picked, right after `ready` and whenever it changes. `null`: nobody picked yet |
 | `question` | `{ "id", "app", "left", "box" }` (`left`: milliseconds until it expires) | take it at once |
 | `cancelled` | `{ "id" }` | stop the AI, forget it |
 | `wants` | `{ "app" }` | the person pressed Allow in an app on a phone: ask here, when it is still `needs-allow` |
@@ -90,6 +91,8 @@ A comment line comes every 25 seconds. Nothing for 70 seconds, or an end: connec
 
 **`POST /v1/ai/apps`** `{ "apps": { ... } }` replaces the list when something changed (Allow, the switch, the limit, a new release) and **every 5 minutes in any case**: a line that
 was not heard of for 11 minutes is closed. 409 `off`: there is no line, so connect again.
+
+**`POST /v1/ai/answering`** `{ "pc": "<device id>" }`: the person picked the answering PC. It may be any Windows device of theirs, also one that is off now; 404 `no-such-pc` otherwise. Works without a line. Answers `{ "answering": "<id>" }`.
 
 **`POST /v1/ai/questions/<id>/take`** `{}` within 8 seconds, then every 10 seconds while the AI works. Answers `{ "left": 95000 }`. A 404 `gone`, or a 410 with the
 code it ended with (`cancelled`, `expired`, `off`, `given`): stop, nobody waits for it.
@@ -103,12 +106,12 @@ Turning it off, closing My Apps and going to sleep: answer `off` for what is in 
 
 **`GET /v1/ai`** the state.
 
-    { "state": "ready", "pcs": [ { "id": "<32 hex>", "key": "..." } ], "limits": { "question": 65536, "answer": 262144, "seconds": 120 } }
+    { "state": "ready", "pc": { "id": "<32 hex>", "key": "..." }, "limits": { "question": 65536, "answer": 262144, "seconds": 120 } }
 
-`pcs` are the ready PCs that share the best state, the preferred one first (see "Several PCs"). With `off` it is empty.
-With My Apps' own key the same route gives `{ "pcs": [ ... ] }`, all PCs that are ready now, for the account page.
+`pc` is the answering PC, with every state but `off`; then it is `null`.
+With My Apps' own key, on any device, the same route gives `{ "answering": "<id>" or null, "pcs": [ { "id", "key" } ] }`: the choice, and all PCs that have a line now. The PC's settings page uses it, also while "AI for apps" is off there; names come from `/v1/account`.
 
-**`POST /v1/ai/questions`** `{ "id": "<32 hex, new and random, lower case>", "to": "<the PC's id>", "box": "..." }`. Nothing is sent to a PC whose state isn't `ready`: 409 `off`, 403 `needs-allow` or `not-declared`, 429 `limit`.
+**`POST /v1/ai/questions`** `{ "id": "<32 hex, new and random, lower case>", "to": "<the PC's id>", "box": "..." }`. `to` must be the answering PC, and nothing is sent when the state isn't `ready`: 409 `off`, 403 `needs-allow` or `not-declared`, 429 `limit`.
 It answers when there is an answer, and after 25 seconds at the latest:
 
     { "state": "working" }                        still waiting: GET it
@@ -121,14 +124,18 @@ The same `id` again from the same app never makes a second question: it waits fo
 
 **`DELETE /v1/ai/questions/<id>`** cancels. Always `{}`, also when it is over or never arrived; one that arrives after it was cancelled is not asked. (Of ids the server doesn't know it takes 40 a minute.)
 
-**`POST /v1/ai/allow`** `{}` the person pressed Allow in the app: the ready PCs hear `wants`. Answers `{ "state": ... }`; 3 in 10 minutes.
+**`POST /v1/ai/allow`** `{}` the person pressed Allow in the app: the answering PC hears `wants`. Answers `{ "state": ... }`; 3 in 10 minutes.
 
 **`GET /v1/listen?ai=1`** is the listening of today, and also gives `event: ai` with `{ "state": "ready" }` at the start and whenever it changes. **Only a listener that asks with `ai=1` ever gets it.** (The apps that are out
 now would ignore it: both SDKs and both My Apps compare the lines they know and skip the rest. It is still not sent to them.)
 
 ### Several PCs
-The server puts PCs where this app is `ready` first, then `limit`, `needs-allow`, `not-declared`; among equals the one whose line has been open longest, so that opening a laptop doesn't take over. The phone uses the
-first of `pcs` that it trusts. A question is locked for one PC, so it never moves to another. When it fails with `off`, that PC was dropped: My Apps on the phone gets the state again and, if there is another PC, asks that one once, with a new id.
+**One PC answers: the one the person picked** as "Answering PC" in My Apps for Windows. When it is off the state is `off`; another PC never takes over, and My Apps on the phone never asks a second one.
+- Nobody picked yet: a PC that is alone just answers. When a second PC gets ready while the first one's line is open, the server keeps the first as the choice, so that nothing changes by itself later, not after a restart either. Both hear `answering`, and the person can pick the other.
+- The choice belongs to the account, so all PCs show the same one. Every PC with "AI for apps" on keeps its line open; the ones that don't answer get no questions and no `wants`, and hear about a new choice at once.
+- A new choice counts for new questions. What a PC already has, it finishes.
+- When the chosen PC is signed out of My Apps, there is no choice any more.
+- It is stored in one new column, `account_users.answering_pc`, the only thing of AI in the database. It has to survive a restart and be the same on all PCs, so it can't be in memory or on a PC. A column and not a table, because the server's login has rights for each table by name, and a new one would need the database's admin.
 
 ### When something breaks
 
@@ -169,7 +176,7 @@ My Apps for Android (minSdk 26), not in the apps, so ClipVault's minSdk 21 doesn
 
 **Noticing a swapped key.** The server hands out the PC's key, so a server that somebody took over could hand out its own and read along. So:
 1. The phone remembers `id` and `key` of the first PC it uses, for this account. This one it accepts without a question.
-2. A PC with another id, or the same id with another key, is not used until the person accepts it once: `needs-allow` with `where: "phone"`. My Apps on the phone then says "Answer from a new PC?" with its code. A trusted PC that is ready is used meanwhile.
+2. A PC with another id, or the same id with another key, is not used until the person accepts it once: `needs-allow` with `where: "phone"`. My Apps on the phone then says "Answer from a new PC?" with its code. So picking another answering PC asks once on each phone. PCs that were accepted stay accepted.
 3. Both My Apps show the code of the PC's key on their AI page: six groups of four digits. Same digits = nobody in between. Comparing is optional.
 
        h = SHA-256("myapps ai pc key 1\n" + the 384 bytes);  group n (0 to 5) = (h[2n] * 256 + h[2n+1]) mod 10000, four digits
@@ -197,7 +204,7 @@ Through `CloudProvider`, as today; new values for `method` in `call`. A My Apps 
 
 - When the app closes the answer's pipe or dies, My Apps cancels the question.
 - `state` is `signed-out` when the app has no key: signing in comes first.
-- My Apps does the waiting, the trusted PC, the one retry after `off` or `unreadable`, and the same id again after `gone`.
+- My Apps does the waiting, the trusted PC, the one retry after `unreadable` (with the state asked again and a new id), and the same id again after `gone`.
 
 ## 6. On the PC: SDK and My Apps for Windows
 
