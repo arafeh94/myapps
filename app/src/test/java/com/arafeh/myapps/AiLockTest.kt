@@ -1,8 +1,11 @@
 package com.arafeh.myapps
 
+import com.arafeh.myapps.ai.Ai
 import com.arafeh.myapps.ai.AiLock
 import com.arafeh.myapps.ai.AiPc
 import com.arafeh.myapps.ai.AiPcs
+import com.arafeh.myapps.ai.AiProblem
+import com.arafeh.myapps.ai.readQuestion
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -49,10 +52,25 @@ class AiLockTest {
         for (key in listOf("", "AAAA", "no", text(ByteArray(384)), text(ByteArray(384) { 2 }))) assertThrows(AiLock.Unreadable::class.java) { AiLock.lockQuestion(key, where, ByteArray(1)) }
     }
     @Test fun aNewPcWaitsForThePerson() {
-        var kept = emptySet<String>(); fun pcs() = AiPcs({ kept }, { kept = it })
+        var kept = emptySet<String>(); var any = false; fun pcs() = AiPcs({ !any }, { kept }, { kept = it; any = true })
         val a = AiPc("a", "key1"); val swapped = AiPc("a", "key2"); val b = AiPc("b", "key3")
         assertTrue(pcs().knows(a)); assertTrue(kept.isEmpty()); assertTrue(pcs().use(a)); assertEquals(setOf("a key1"), kept) // the first one, when it is used
         assertFalse(pcs().knows(swapped)); assertFalse(pcs().use(swapped)); assertFalse(pcs().use(b)); assertEquals(setOf("a key1"), kept)
         pcs().accept(b); assertTrue(pcs().use(a) && pcs().use(b)); pcs().accept(swapped); assertTrue(pcs().use(swapped) && pcs().use(b)); assertFalse(pcs().use(a)); assertEquals(2, pcs().all.size)
+        kept = emptySet(); assertFalse("no list for this account, but this phone had one", pcs().knows(a) || pcs().use(a)); assertTrue(kept.isEmpty()); pcs().accept(a); assertTrue(pcs().use(a))
+    }
+    @Test fun aQuestionThatNeverEndsIsGivenUp() {
+        val out = java.io.PipedOutputStream(); val pipe = java.io.PipedInputStream(out); val comes = { ms: Int -> val end = System.nanoTime() + ms * 1_000_000L; while (pipe.available() == 0 && System.nanoTime() < end) Thread.sleep(5); pipe.available() > 0 }
+        out.write(ByteArray(10)); val from = System.nanoTime(); assertEquals("expired", assertThrows(AiProblem::class.java) { readQuestion(pipe, 100, 200, comes) }.code)
+        // a byte now and then doesn't help
+        val drops = kotlin.concurrent.thread { try { while (true) { out.write(1); out.flush(); Thread.sleep(20) } } catch (_: InterruptedException) { } catch (_: java.io.IOException) { } }
+        assertEquals("expired", assertThrows(AiProblem::class.java) { readQuestion(pipe, 1000, 300, comes) }.code); drops.interrupt(); assertTrue(System.nanoTime() - from < 5_000_000_000)
+        assertEquals("whole", String(readQuestion("whole".byteInputStream(), 5) { true })); assertEquals("question-too-big", assertThrows(AiProblem::class.java) { readQuestion("whole".byteInputStream(), 4) { true } }.code)
+    }
+    @Test fun oneAppCantTakeAllPlaces() {
+        var kept = emptySet<String>(); val ai = Ai(AiPcs({ true }, { kept }, { kept = it }), { _, _ -> }, { _, _, _, _ -> throw java.io.IOException() }); fun ask(app: String, n: Int) = ai.question(app, app, "k", "$n".repeat(32))
+        fun no(app: String, n: Int) = assertEquals("too-many", assertThrows(AiProblem::class.java) { ask(app, n) }.code)
+        val first = ask("a", 1); ask("a", 2); no("a", 3); ask("b", 3); ask("b", 4); no("c", 5) // four together, as the server has it
+        assertThrows(AiProblem::class.java) { first.answer { throw AiProblem("expired") } }; no("b", 6); ask("a", 7) // and the place is free again
     }
 }

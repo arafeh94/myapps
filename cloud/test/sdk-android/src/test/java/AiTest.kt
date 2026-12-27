@@ -44,7 +44,7 @@ private fun request(method: String, path: String, key: String?, body: ByteArray?
 /** My Apps on the phone: its own code for the AI, and what CloudProvider.kt does around it, with a stream in the place of the pipe. */
 private class Store(who: String, private val old: Boolean = false) : Cloud.Door {
     var kept: Set<String> = emptySet(); @Volatile var key: String? = null; val asked: MutableList<String> = Collections.synchronizedList(ArrayList()); var ended = 0
-    val ai = Ai(AiPcs({ kept }, { kept = it }), { _, _ -> ended++; key = null }, ::request); private val me = who; var last: InputStream? = null; @Volatile var done = 0
+    val ai = Ai(AiPcs({ kept.isEmpty() }, { kept }, { kept = it }), { _, _ -> ended++; key = null }, ::request); private val me = who; var last: InputStream? = null; @Volatile var done = 0
     fun allow() { key = JSONObject(tell("/key?who=$me&machine=p1")).getString("key") }
     override fun ask(what: String, body: String?): Cloud.Answer {
         asked += what.substringBefore("?after"); if (old && "ai" in what) throw IllegalArgumentException("Not allowed: $what")
@@ -169,7 +169,7 @@ class AiTest {
         a.q.cancel(); a.q.cancel(); until("the PC heard") { pc("eli").getJSONArray("stopped").list() == listOf(id) }; pc("eli", "&do=let-go"); Thread.sleep(500); until("quiet") { true }; assertEquals(0, a.times)
         val b = Asked(k, "two"); until("again") { pc("eli").getJSONArray("asked").length() == 2 }; s.last!!.close(); until("the app closed its end") { pc("eli").getJSONArray("stopped").length() == 2 }; until("told") { b.said == "!cancelled" }
         repeat(8) { val q = Asked(k, "quick $it"); Thread.sleep(it * 4L); q.q.cancel() }; Thread.sleep(2500); val now = pc("eli"); val going = now.getJSONArray("asked").list().map { (it as JSONObject).getString("id") } - now.getJSONArray("stopped").list().toSet(); assertTrue("still going: $going", going.isEmpty())
-        val five = List(5) { Asked(k, "n$it") }; until("four at once") { five.count { it.said == "!too-many" } == 1 && pc("eli").getJSONArray("asked").list().count { (it as JSONObject).getString("text").startsWith("n") } == 4 }; pc("eli", "&do=let-go"); until("the others") { five.count { it.said?.startsWith("|n") == true } == 4 }; assertTrue(five.all { it.times == 1 })
+        val five = List(5) { Asked(k, "n$it") }; until("two at once for one app") { five.count { it.said == "!too-many" } == 3 && pc("eli").getJSONArray("asked").list().count { (it as JSONObject).getString("text").startsWith("n") } == 2 }; pc("eli", "&do=let-go"); until("the others") { five.count { it.said?.startsWith("|n") == true } == 2 }; assertTrue(five.all { it.times == 1 })
     }
 
     @Test fun theServerRestartsOrTheConnectionBreaks() {
@@ -191,6 +191,13 @@ class AiTest {
         s.ai.pcs.accept(there()); assertEquals("|f", k.says("f")); assertEquals(2, s.kept.size); assertTrue(s.ai.pcs.knows(AiPc(laptop.getString("device"), s.ai.pcs.all.first { it.id == laptop.getString("device") }.key)))
     }
 
+    /** Both PCs are ready all the time, so only the server's news of another one can tell. */
+    @Test fun anotherPcIsToldByItself() {
+        val (k, s) = with("noa"); k.cloud.start(); k.cloud.ai; until("ready") { k.told.lastOrNull()?.state == AiState.Ready }; assertEquals("|a", k.says("a")); k.cloud.live = true; pc("noa", "&name=laptop"); Thread.sleep(1500); s.asked.clear()
+        pc("noa", "&name=laptop&do=pick"); val from = System.nanoTime(); until("told") { k.told.last() == CloudAi(AiState.NeedsAllow, onPhone = true) }; assertTrue("at once", System.nanoTime() - from < 5_000_000_000); assertTrue("${s.asked}", s.asked.count { it == "ai-state" } in 1..2)
+        s.ai.pcs.accept(s.ai.state(APP, s.key).pc!!); pc("noa", "&do=pick"); until("the first one again") { k.told.last().state == AiState.Ready }; assertEquals("|b", k.says("b"))
+    }
+
     @Test fun theFakeForAnAppsOwnTests() {
         val f = FakeAi("needs-allow", wait = 100); val k = keyboard(f); k.cloud.start(); k.cloud.signedIn(null); k.cloud.ai; until("Allow") { k.cloud.ai.state == AiState.NeedsAllow }; assertEquals("!needs-allow", k.says("x"))
         k.cloud.allowAi(); until("ready") { k.cloud.ai.state == AiState.Ready }; assertEquals("A pretend answer to: x", k.says("x")); var got: Map<String, String>? = null; k.cloud.askParts("x", "y", listOf("a", "b")) { got = it }; until("parts") { got == mapOf("a" to "Pretend, a: x", "b" to "Pretend, b: x") }
@@ -198,7 +205,7 @@ class AiTest {
     }
 
     @Test fun oneAppNeverSeesTheOther() {
-        pc("hal"); val keys = JSONObject(tell("/two-apps?who=hal")); val ai = Ai(AiPcs({ emptySet() }, {}), { _, _ -> }, ::request)
+        pc("hal"); val keys = JSONObject(tell("/two-apps?who=hal")); val ai = Ai(AiPcs({ true }, { emptySet() }, {}), { _, _ -> }, ::request)
         assertEquals("needs-allow or not declared for the other", "not-declared", ai.state("com.arafeh.crew", keys.getString("crew")).state); assertEquals("ready", ai.state(APP, keys.getString("clip")).state)
     }
 }
