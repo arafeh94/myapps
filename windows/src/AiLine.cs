@@ -16,7 +16,7 @@ namespace MyApps;
 sealed class AiLine(AiForApps ai, Account account)
 {
     /// <summary>In milliseconds. Tests don't wait that long.</summary>
-    internal static int Beat = 10000, Silent = 70000, Second = 1000, Often = 300000, Remember = 600000, Keep = 120000;
+    internal static int Beat = 10000, Silent = 70000, Second = 1000, Often = 300000, Patience = 60000, Remember = 600000, Keep = 120000;
 
     /// <summary>A question this PC has or had. It is never asked twice: after a restart of the server the phone may send it again.</summary>
     sealed class Job { public DateTime At = DateTime.UtcNow, DoneAt; public DateTime Until; public readonly CancellationTokenSource Stop = new(); public Dictionary<string, object>? Reply; public bool Done, Taken; }
@@ -121,7 +121,7 @@ sealed class AiLine(AiForApps ai, Account account)
             if (j.Done) await Send(id, j, j.Reply ?? Just("failed", AiForApps.Failed)); return;
         }
         jobs[id] = j = new Job { Until = DateTime.UtcNow.AddMilliseconds(left) }; j.Stop.CancelAfter(left);
-        if (await Say(id, j, "take") != "") { jobs.Remove(id); return; } if (j.Done) return; j.Taken = true; Working(id, j); // not asked yet, so it may come again
+        if (await Say(id, j, "take") != "") { jobs.Remove(id); return; } if (j.Done) return; j.Taken = true; Working(id, j, j.Stop.Token); // not asked yet, so it may come again
         Dictionary<string, object> reply;
         try
         {
@@ -134,13 +134,13 @@ sealed class AiLine(AiForApps ai, Account account)
         if (j.Done) return; j.Reply = reply; End(j); await Send(id, j, reply);
     }
 
-    /// <summary>Says every ten seconds that this PC still works on it. After a restart the server doesn't know the question; the phone may bring it back, so the AI goes on.</summary>
-    async void Working(string id, Job j)
+    /// <summary>Says every ten seconds that this PC still works on it, or still has its answer to give. After a restart the server doesn't know the question; the phone may bring it back, so the AI goes on.</summary>
+    async void Working(string id, Job j, CancellationToken until, bool sending = false)
     {
         while (true)
         {
-            try { await Task.Delay(Beat, j.Stop.Token); } catch (OperationCanceledException) { return; }
-            if (j.Done) return; var over = await Say(id, j, "take"); if (j.Done) return; if (over is not ("" or "gone")) { End(j); j.Stop.Cancel(); return; }
+            try { await Task.Delay(Beat, until); } catch (OperationCanceledException) { return; }
+            if (j.Done != sending) return; var over = await Say(id, j, "take"); if (j.Done != sending || until.IsCancellationRequested) return; if (over is not ("" or "gone")) { if (!sending) { End(j); j.Stop.Cancel(); } return; }
         }
     }
     /// <summary>"" when the server heard it, or why it did not want it. Without a connection it is tried again until the question's time is over.</summary>
@@ -148,12 +148,13 @@ sealed class AiLine(AiForApps ai, Account account)
     {
         for (var wait = 1; ; wait = Math.Min(8, wait * 2))
         {
-            try { await account.Ai(HttpMethod.Post, $"/questions/{id}/{what}", body ?? []); return ""; }
+            try { await account.Ai(HttpMethod.Post, $"/questions/{id}/{what}", body ?? [], what == "answer" ? Patience : Account.Usual); return ""; }
             catch (Refusal e) when (e.Code != "busy") { return e.Code; }
             catch (Refusal) { wait = 1; }
             catch (Exception e) when (Account.Expected(e)) { Log.Write("A question: " + (e is HttpRequestException ? "can't say " + what : e.GetType().Name)); }
             if (DateTime.UtcNow.AddMilliseconds(wait * Second) > j.Until || what == "take" && j.Done && j.Reply == null) return "expired"; await Task.Delay(wait * Second);
         }
     }
-    async Task Send(string id, Job j, Dictionary<string, object> reply) { var said = await Say(id, j, "answer", reply); if (said is not ("" or "answered")) Log.Write("An answer was not wanted: " + said); }
+    /// <summary>A full server lets the answer wait up to 25 seconds before it reads it, so this one gets a minute and the server goes on hearing that this PC is there.</summary>
+    async Task Send(string id, Job j, Dictionary<string, object> reply) { using var sent = new CancellationTokenSource(); Working(id, j, sent.Token, true); var said = await Say(id, j, "answer", reply); sent.Cancel(); if (said is not ("" or "answered")) Log.Write("An answer was not wanted: " + said); }
 }
