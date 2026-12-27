@@ -61,7 +61,8 @@ data class StoreState(
 
 class StoreApplication : Application() {
     lateinit var store: Store; private set
-    override fun onCreate() { super.onCreate(); store = Store(this); CheckJob.schedule(this, store.prefs) }
+    lateinit var accounts: Accounts; private set
+    override fun onCreate() { super.onCreate(); store = Store(this); accounts = Accounts(this); CheckJob.schedule(this, store.prefs) }
 }
 
 class Prefs(context: Context) {

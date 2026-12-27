@@ -18,12 +18,14 @@ android {
         versionCode = 2
         versionName = "1.1"
         buildConfigField("String", "SERVER", "\"https://ocivm0.tail663633.ts.net:10000\"")
+        buildConfigField("String", "GOOGLE", "\"106179346401-5dc9vgmi5v00scoo15ivrbsrtsao4s2a.apps.googleusercontent.com\"") // "web" in docs/google-clients.json: Google makes its answers for our server
     }
 
     buildTypes {
         debug {
             // Try the app against a server on this PC: gradlew installDebug -Pserver=http://10.0.2.2:8099
             (findProperty("server") as String?)?.let { buildConfigField("String", "SERVER", "\"$it\"") }
+            buildConfigField("String", "STAND_IN", "\"${findProperty("google") ?: ""}\"") // cloud/test/phone.js
         }
         release {
             optimization {
@@ -48,6 +50,9 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play)
+    implementation(libs.googleid)
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }

@@ -1,4 +1,5 @@
 // The real server for the SDK's test, with a stand-in for Google. Run by run.py.
+// For the Android apps in an emulator: PORTS=8098,8097 node serve.js, and build with -Pserver=http://10.0.2.2:8098 -Pgoogle=http://10.0.2.2:8097
 import { createServer } from 'node:http';
 import { start, CLIP } from '../people.js';
 
@@ -10,6 +11,7 @@ const control = createServer(async (req, res) => {
       if (who === 'nobody') out = JSON.stringify({ error: 'cancelled', message: 'You did not sign in.' });
       else { const me = await s.signIn(who, u.searchParams.get('machine')), k = await s.call('POST', '/v1/apps', { app: CLIP }, me.key); out = JSON.stringify({ key: k.key, name: me.name, email: me.email }); }
     }
+    if (u.pathname === '/token') out = s.google.token(who, { nonce: u.searchParams.get('nonce') }); // what Google's sheet gives an Android app
     // For the test of My Apps itself (windows/test/run.py): the person at Google, and the same person on a phone.
     if (u.pathname === '/browser') {
       const g = new URL(u.searchParams.get('url')), p = g.searchParams, back = p.get('redirect_uri');
@@ -35,5 +37,6 @@ const open = new Set();
 import { connect, createServer as createDoor } from 'node:net';
 const door = createDoor(c => { c.on('error', () => {}); if (down) return c.destroy(); const t = connect(new URL(s.base).port, '127.0.0.1'); open.add(c); c.on('close', () => { open.delete(c); t.destroy(); }); t.on('error', () => {}); t.on('close', () => c.destroy()); c.pipe(t).pipe(c); });
 setInterval(() => { if (down) for (const c of open) c.destroy(); }, 20);
-await new Promise(r => door.listen(0, '127.0.0.1', r)); await new Promise(r => control.listen(0, '127.0.0.1', r));
+const [here, there] = (process.env.PORTS ?? '0,0').split(',').map(Number);
+await new Promise(r => door.listen(here, '127.0.0.1', r)); await new Promise(r => control.listen(there, '127.0.0.1', r));
 console.log(JSON.stringify({ server: `http://127.0.0.1:${door.address().port}`, control: `http://127.0.0.1:${control.address().port}` }));

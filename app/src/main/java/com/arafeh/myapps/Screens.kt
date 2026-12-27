@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -87,29 +88,34 @@ private fun checked(ms: Long): String {
 
 private class Actions(val store: Store, val open: (String) -> Unit, val uninstall: (String) -> Unit, val show: (String) -> Unit)
 
-@Composable fun StoreScreen(store: Store, tab: Int, setTab: (Int) -> Unit, open: (String) -> Unit, uninstall: (String) -> Unit, darkHeader: (Boolean) -> Unit) {
-    val s by store.state.collectAsState()
+@Composable fun StoreScreen(store: Store, accounts: Accounts, tab: Int, setTab: (Int) -> Unit, account: Boolean, showAccount: (Boolean) -> Unit, open: (String) -> Unit, uninstall: (String) -> Unit, darkHeader: (Boolean) -> Unit) {
+    val s by store.state.collectAsState(); val me by accounts.state.collectAsState()
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
     val act = remember(store) { Actions(store, open, uninstall) { page = it } }
     val shown = s.apps?.find { it.id == page }
     val p = LocalPalette.current
     BackHandler(page != null || searching || tab != 0) { if (page != null) page = null else if (searching) searching = false else setTab(0) }
-    LaunchedEffect(shown != null && !s.offline) { darkHeader(shown != null && !s.offline) }
+    val inAccount = account && me.signedIn
+    BackHandler(inAccount) { showAccount(false) }
+    LaunchedEffect(me.signedIn) { if (!me.signedIn && account) showAccount(false) } // signed out, here or from another device
+    val dark = shown != null && !s.offline && !inAccount
+    LaunchedEffect(dark) { darkHeader(dark) }
     Column(Modifier.fillMaxSize().background(p.background)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                tab == 2 && page == null -> Settings(store, s)
+                inAccount -> AccountPage(accounts, me, s.apps.orEmpty()) { showAccount(false) }
+                tab == 2 && page == null -> Settings(store, s, me) { showAccount(true) }
                 s.offline -> Offline(s.loading, store::load)
                 s.apps == null -> Skeleton()
                 shown != null -> AppPage(shown, s, act, { page = null }, { page = null; searching = true })
                 searching -> Search(s, act) { searching = false }
                 tab == 1 -> Updates(s, act)
-                else -> Home(s, act) { searching = true }
+                else -> Home(s, act, me, { showAccount(true) }) { searching = true }
             }
             s.message?.let { Message(it) { store.say(null) } }
         }
-        BottomBar(tab, store.updates(s).size) { page = null; searching = false; setTab(it) }
+        BottomBar(tab, store.updates(s).size) { page = null; searching = false; showAccount(false); setTab(it) }
     }
 }
 
@@ -166,19 +172,20 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
         MainButton(a, s, act, Modifier.width(96.dp))
     }
 
-@Composable private fun SearchBox(modifier: Modifier = Modifier, onClick: () -> Unit) = Row(modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape)
-    .background(LocalPalette.current.card).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-    Glyph(Icons.Search, null, LocalPalette.current.muted, 22.dp); Words("Search your apps", 16, LocalPalette.current.muted)
+@Composable private fun SearchBox(me: AccountState, account: () -> Unit, modifier: Modifier = Modifier, onClick: () -> Unit) = Row(modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape)
+    .background(LocalPalette.current.card).clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 2.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Glyph(Icons.Search, null, LocalPalette.current.muted, 22.dp); Words("Search your apps", 16, LocalPalette.current.muted, modifier = Modifier.weight(1f))
+    if (me.signedIn) Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Your account", onClick = account).semantics { contentDescription = "Your account" }, Alignment.Center) { Face(me.name, 32) }
 }
 
-@Composable private fun Home(s: StoreState, act: Actions, search: () -> Unit) {
+@Composable private fun Home(s: StoreState, act: Actions, me: AccountState, account: () -> Unit, search: () -> Unit) {
     val p = LocalPalette.current; val all = s.apps.orEmpty()
     var group by rememberSaveable { mutableStateOf("All") }
     val recent = remember(all) { Instant.now().minusSeconds(14 * 86_400) }
     val apps = when (group) { "All" -> all; "New" -> all.filter { it.latest.date > recent }; else -> all.filter { it.category == group } }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.background(p.header).statusBarsPadding()) {
-            SearchBox(onClick = search)
+            SearchBox(me, account, onClick = search)
             Row(Modifier.padding(horizontal = 12.dp)) {
                 listOf("All", "Games", "Tools", "New").forEach { g ->
                     val on = g == group
@@ -345,7 +352,7 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
     }
 }
 
-@Composable private fun Settings(store: Store, s: StoreState) {
+@Composable private fun Settings(store: Store, s: StoreState, me: AccountState, account: () -> Unit) {
     val p = LocalPalette.current; val prefs = store.prefs; val context = androidx.compose.ui.platform.LocalContext.current
     @Composable fun choice(title: String, sub: String, start: Boolean, save: (Boolean) -> Unit) {
         var on by remember { mutableStateOf(start) }
@@ -357,6 +364,7 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
     @Composable fun fact(title: String, sub: String) = Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) { Words(title, 16, bold = true); Words(sub, 13, p.muted) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(vertical = 16.dp), Arrangement.spacedBy(12.dp)) {
         Words("Settings", 28, bold = true, modifier = Modifier.padding(horizontal = 24.dp))
+        AccountCard(me, account)
         Card {
             Heading("Updates")
             choice("Check every day", "Looks for new versions", prefs.checkDaily) { prefs.checkDaily = it }
