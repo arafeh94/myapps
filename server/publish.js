@@ -23,9 +23,14 @@ export async function publish({ db, filesDir, from }) {
   need(Object.hasOwn(PLATFORMS, m.platform ?? ''), 'platform must be android or windows');
   need(PLATFORMS[m.platform].includes(m.ext), `${m.platform} apps are ${PLATFORMS[m.platform].join(', ')} files`);
   need(Number.isInteger(m.minOs), 'minOs is missing');
-  need(/^[0-9a-f]{64}$/.test(m.cert || '') || (m.platform === 'windows' && m.cert === ''), 'cert is missing');
+  need(/^[0-9a-f]{64}$/.test(m.cert || ''), 'cert is missing');
+  // Windows has no signature of its own that we can rely on, so the app checks this one. The server only passes it on.
+  if (m.platform === 'windows') {
+    need(/^[A-Za-z0-9+/]{100,1000}={0,2}$/.test(m.signature || ''), 'signature is missing');
+    need(typeof m.signed === 'string' && m.signed.length <= 2000 && [`package=${p}`, `versionCode=${m.versionCode}`, `sha256=${m.sha256}`].every(l => m.signed.split('\n').includes(l)), 'The signed text does not match this app');
+  }
   const app = { package: p, name, tagline: text(m.tagline ?? '', 120, 'tagline'), description: text(m.description ?? '', 4000, 'description'), category: m.category, color: m.color };
-  const release = { package: p, platform: m.platform, file: `${m.platform}-${m.versionCode}.${m.ext}`, versionCode: m.versionCode, versionName: text(m.versionName, 40, 'versionName'), notes: text(m.notes ?? '', 4000, 'notes'), minOs: m.minOs, cert: m.cert };
+  const release = { package: p, platform: m.platform, file: `${m.platform}-${m.versionCode}.${m.ext}`, versionCode: m.versionCode, versionName: text(m.versionName, 40, 'versionName'), notes: text(m.notes ?? '', 4000, 'notes'), minOs: m.minOs, cert: m.cert, ...(m.platform === 'windows' && { signed: m.signed, signature: m.signature }) };
 
   const last = await db.latest(p, m.platform);
   if (last) {

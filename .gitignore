@@ -7,3 +7,5 @@ local.properties
 node_modules/
 *.jks
 __pycache__/
+/windows/bin/
+/windows/obj/

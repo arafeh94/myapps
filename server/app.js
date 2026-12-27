@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 // Anyone on the internet can read this server and nobody can write to it. Publishing happens over SSH: see publish.js.
 export const PACKAGE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 /** What each platform installs. A new platform starts here. */
-export const PLATFORMS = { android: ['apk'], windows: ['exe', 'msi', 'zip'] };
+export const PLATFORMS = { android: ['apk'], windows: ['exe'] };
 const TYPES = { png: 'image/png', apk: 'application/vnd.android.package-archive' };
 // The web version: a fixed set of files next to this one.
 const WEB = fileURLToPath(new URL('./web/', import.meta.url));
@@ -16,7 +16,7 @@ const WEB_TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=ut
 const WEB_FILE = /^[a-z-]+\.(css|js|mjs|svg|png|woff2)$/;
 const SAFE = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
-const FILE = /^(icon\.png|banner\.png|[a-z]+-shot-\d\.png|[a-z]+-\d+\.(apk|exe|msi|zip))$/;
+const FILE = /^(icon\.png|banner\.png|[a-z]+-shot-\d\.png|[a-z]+-\d+\.(apk|exe))$/;
 export const STORE_PACKAGE = 'com.arafeh.myapps';
 
 class Refused extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -48,7 +48,8 @@ export function createApp({ db, filesDir, log = console.error, cacheMs = 0 }) {
         icon: await url('icon.png'), banner: await url('banner.png'),
         screenshots: (await Promise.all(shots.map(url))).filter(Boolean),
         releases: mine.map(r => ({ versionCode: r.version_code, versionName: r.version_name, notes: r.notes, size: Number(r.size),
-          sha256: r.sha256, minOs: r.min_os, date: new Date(r.created_at).toISOString(), file: `/files/${p}/${r.file}` })),
+          sha256: r.sha256, minOs: r.min_os, date: new Date(r.created_at).toISOString(), file: `/files/${p}/${r.file}`,
+          ...(r.signature && { signed: r.signed_text, signature: r.signature }) })),
       };
     }))).filter(Boolean);
   }

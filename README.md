@@ -5,6 +5,7 @@ A private app store for my own apps. One server, and a native app for each platf
 | Part | Where |
 |---|---|
 | `app/` | The Android store (Kotlin, Compose) |
+| `windows/` | The Windows store (C#, WPF, one small .exe) |
 | `server/` | Lists and serves apps (Node, MySQL). It can't be published to over the web |
 | `tools/publish.py` | Builds, signs and publishes an app over SSH |
 | `deploy/` | How the server runs on ocivm0 |
@@ -14,7 +15,7 @@ A private app store for my own apps. One server, and a native app for each platf
 Address: https://ocivm0.tail663633.ts.net:10000. Anyone can open it and download (Tailscale Funnel); only publishing is private, over SSH.
 Short link to share: https://is.gd/appstor (it can't be edited, so a new address needs a new short link).
 My Apps 1.0 still uses the old Tailscale-only port 8445, so keep both.
-A new Android device opens `/get/android` once. After that, My Apps updates itself.
+A new device opens `/get/android` or `/get/windows` once. After that, My Apps updates itself.
 
 ## Data
 
@@ -29,7 +30,26 @@ cd server && npm install && npm test              # in memory; set DB_HOST, DB_U
 gradlew testDebugUnitTest assembleDebug -Pserver=http://10.0.2.2:8099    # the emulator's name for this PC
 ```
 
+```
+dotnet build windows -c Release                  # windows/bin/Release/MyApps.exe
+python windows/test/run.py --shots pictures      # installs, updates, tampering, every screen; nothing touches your own apps
+```
+
+The Windows tests use a separate build (`-c Test`) that only knows a temporary folder, a test registry key, a throwaway signing
+key and a local server. Opening the normal `MyApps.exe` installs it, so don't open it just to look. Set `JSQR` to the folder of the
+npm package `jsqr` to have the scan codes read back too.
+
 The app targets SDK 36 on purpose: see the comment in `app/build.gradle.kts`.
+
+## How the Windows store installs
+
+Everything is for one user, in `%LOCALAPPDATA%\Programs`, without admin rights. `publish.py` signs a short text for each release
+(package, version, SHA-256, how and where to install) with the key below, and the app has the public certificate built in
+(`windows/art/release.pem`). It hides releases whose signature is wrong and checks the file before running or copying it, so a
+break-in on the server can't put a program on a PC. The installed version is read from the .exe itself.
+
+It updates apps after five minutes without mouse or keyboard, and never one whose window is open.
+A raised `<Version>` in `windows/MyApps.csproj` is a new version of the store. Settings, log: `%LOCALAPPDATA%\MyApps`.
 
 ## Signing key
 

@@ -13,6 +13,11 @@ export async function openDb(env = process.env) {
     async migrate() {
       const sql = (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).replace(/--.*$/gm, '');
       for (const s of sql.split(';').map(x => x.trim()).filter(Boolean)) await pool.query(s);
+      // Tables made before Windows apps existed. Two servers may do this at once, so "already there" is fine.
+      for (const c of ['signed_text TEXT NULL', 'signature VARCHAR(1024) CHARACTER SET ascii NULL']) {
+        const [there] = await pool.query('SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?', ['playstore_releases', c.split(' ')[0]]);
+        if (!there.length) await pool.query(`ALTER TABLE playstore_releases ADD COLUMN ${c}`).catch(e => { if (e.code !== 'ER_DUP_FIELDNAME') throw e; });
+      }
     },
     ping: () => q('SELECT 1'),
     apps: () => q('SELECT * FROM playstore_apps ORDER BY name'),
@@ -22,8 +27,8 @@ export async function openDb(env = process.env) {
       category = VALUES(category), color = VALUES(color)`, [a.package, a.name, a.tagline, a.description, a.category, a.color]),
     releases: platform => q('SELECT * FROM playstore_releases WHERE platform = ? ORDER BY version_code DESC', [platform]),
     latest: async (p, platform) => (await q('SELECT * FROM playstore_releases WHERE package_name = ? AND platform = ? ORDER BY version_code DESC LIMIT 1', [p, platform]))[0],
-    addRelease: r => q(`INSERT INTO playstore_releases (package_name, platform, version_code, version_name, notes, file, size, sha256, cert_sha256, min_os)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`, [r.package, r.platform, r.versionCode, r.versionName, r.notes, r.file, r.size, r.sha256, r.cert, r.minOs]),
+    addRelease: r => q(`INSERT INTO playstore_releases (package_name, platform, version_code, version_name, notes, file, size, sha256, cert_sha256, min_os, signed_text, signature)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, [r.package, r.platform, r.versionCode, r.versionName, r.notes, r.file, r.size, r.sha256, r.cert, r.minOs, r.signed ?? null, r.signature ?? null]),
     close: () => pool.end(),
   };
 }

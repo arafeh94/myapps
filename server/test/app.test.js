@@ -14,7 +14,7 @@ async function memoryDb() {
     saveApp: async a => apps.set(a.package, { ...a, package_name: a.package }),
     releases: async pf => rel.filter(r => r.platform === pf).sort((a, b) => b.version_code - a.version_code),
     latest: async (p, pf) => rel.filter(r => r.package_name === p && r.platform === pf).sort((a, b) => b.version_code - a.version_code)[0],
-    addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, created_at: new Date() }),
+    addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, signed_text: r.signed, signature: r.signature, created_at: new Date() }),
     close: async () => {} };
 }
 const P = 'com.test.sample', cert = 'a'.repeat(64);
@@ -52,15 +52,20 @@ test('old versions, other keys, damaged uploads and bad names are refused and le
   assert.deepEqual((await readdir(path.join(dir, P))).sort(), ['android-1.apk', 'android-2.apk', 'android-shot-0.png', 'android-shot-1.png', 'icon.png']);
 });
 test('each platform has its own versions, and only sees its own', async () => {
-  await assert.rejects(send(1, 'x', { platform: 'windows' }), /exe, msi, zip/);
+  await assert.rejects(send(1, 'x', { platform: 'windows' }), /windows apps are exe files/);
   await assert.rejects(send(1, 'x', { platform: 'toaster' }), /platform/);
   await assert.rejects(send(9, 'x', { cert: '' }), /cert/);
   const of = async p => (await (await fetch(`${base}/api/apps?platform=${p}`)).json()).apps.find(x => x.package === P);
   assert.equal(await of('windows'), undefined);
-  await send(1, 'windows one', { platform: 'windows', ext: 'exe', minOs: 22000, cert: '' }, { 'shot-0.png': 'w' });
+  const sha256 = createHash('sha256').update('windows one').digest('hex'), win = { platform: 'windows', ext: 'exe', minOs: 22000 };
+  const signed = `myapps-release 1\npackage=${P}\nplatform=windows\nversionCode=1\nsha256=${sha256}\ninstall=copy\npath=Sample/Sample.exe\n`, signature = 'A'.repeat(683) + '=';
+  await assert.rejects(send(1, 'windows one', win), /signature is missing/);
+  await assert.rejects(send(1, 'windows one', { ...win, signature, signed: signed.replace('versionCode=1', 'versionCode=2') }), /does not match/);
+  await send(1, 'windows one', { ...win, signature, signed }, { 'shot-0.png': 'w' });
   const w = await of('windows'), a = await of('android');
   assert.deepEqual([w.releases.length, w.releases[0].minOs, w.screenshots.length], [1, 22000, 1]);
-  assert.deepEqual([a.releases.length, a.screenshots.length], [2, 2]);
+  assert.deepEqual([w.releases[0].signed, w.releases[0].signature], [signed, signature]);
+  assert.deepEqual([a.releases.length, a.screenshots.length, 'signed' in a.releases[0]], [2, 2, false]);
   assert.equal(await (await fetch(base + w.releases[0].file)).text(), 'windows one');
   assert.equal((await fetch(`${base}/api/apps`)).status, 400);
 });
