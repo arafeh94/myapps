@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import { AI } from '../ai.js';
 import { codeOf, lockAnswer, lockQuestion, newPcKey, openAnswer, openQuestion, secretFrom } from './ai-box.js';
@@ -11,7 +12,7 @@ let s, quick; const pcKey = newPcKey(), printed = [], real = {};
 before(async () => {
   for (const k of ['log', 'info', 'warn', 'error', 'debug']) { real[k] = console[k]; console[k] = (...a) => { printed.push(a.join(' ')); }; }
   s = await start({ limits: { ai: { app: 1000, person: 1000 } } });
-  const q = s.make({ ai: { take: 250, silent: 400, life: 1500, keep: 400, wait: 150, remember: 1500, quiet: 700, beat: 50 } }); await new Promise(r => q.listen(0, '127.0.0.1', r)); quick = { server: q, base: `http://127.0.0.1:${q.address().port}` };
+  const q = s.make({ ai: { take: 250, silent: 400, life: 1500, keep: 400, wait: 150, remember: 1500, quiet: 700, beat: 50, stall: 300 } }); await new Promise(r => q.listen(0, '127.0.0.1', r)); quick = { server: q, base: `http://127.0.0.1:${q.address().port}` };
 });
 after(async () => { Object.assign(console, real); quick.server.hangUp(); quick.server.closeAllConnections(); await new Promise(r => quick.server.close(r)); await s.stop(); });
 
@@ -83,7 +84,7 @@ test('two PCs: only the one that was picked answers, also after a restart, and n
   await a.ready(); assert.deepEqual([...await state(), await choice()], ['ready', a.device, null]); await b.ready(); await b.until(() => last(a) === a.device && last(b) === a.device); assert.deepEqual([...await state(), await choice()], ['ready', a.device, a.device]); // now it is settled
   assert.equal((await ask(s, p.key, b.device)).code, 'off'); assert.ok(!b.heard.some(h => h[0] === 'question'));
   await a.apps({ [CLIP]: 'needs-allow' }); assert.deepEqual(await state(), ['needs-allow', a.device]); assert.deepEqual([(await ask(s, p.key, a.device)).status, (await ask(s, p.key, a.device)).code], [403, 'needs-allow']); // though b would be ready
-  await call(s, 'POST', '/v1/ai/allow', p.key, {}); await a.until(() => a.heard.some(h => h[0] === 'wants')); assert.ok(!b.heard.some(h => h[0] === 'wants')); await a.apps({ [CLIP]: 'limit' }); assert.equal((await ask(s, p.key, a.device)).status, 429); await a.apps({}); assert.equal((await ask(s, p.key, a.device)).code, 'not-declared'); await a.apps({ [CLIP]: 'ready' });
+  await call(s, 'POST', '/v1/ai/allow', p.key, {}); const [, wants] = await a.until(() => a.heard.find(h => h[0] === 'wants')), phones = (await call(s, 'GET', '/v1/account', a.store)).devices.filter(d => d.platform === 'android'); assert.deepEqual(wants, { app: CLIP, from: phones[0].id }); assert.ok(!b.heard.some(h => h[0] === 'wants')); await a.apps({ [CLIP]: 'limit' }); assert.equal((await ask(s, p.key, a.device)).status, 429); await a.apps({}); assert.equal((await ask(s, p.key, a.device)).code, 'not-declared'); await a.apps({ [CLIP]: 'ready' });
   const q = id(), waiting = ask(s, p.key, a.device, q); await a.question(q); const ears = await s.hear(p.key, '?ai=1'); assert.equal((await pick(a, b.device)).answering, b.device); await b.until(() => last(a) === b.device && last(b) === b.device); assert.deepEqual(await state(), ['ready', b.device]);
   assert.equal((await b.say(q, 'answer', { box: 'EVIL' })).code, 'gone'); await a.say(q, 'answer', { box: 'GOOD' }); assert.equal((await waiting).box, 'GOOD'); // what it has it finishes
   b.stop(); await ears.until(() => ears.heard.at(-1)[1].state === 'off'); assert.deepEqual(await state(), ['off', undefined]); assert.equal((await ask(s, p.key, a.device)).code, 'off'); assert.equal((await a.apps({ [CLIP]: 'ready' })).status, 200); ears.stop();
@@ -118,6 +119,18 @@ test('an answer in parts goes through the same lock, and the server sees nothing
   const p = await phone('sue'), w = await pc('sue'); await w.ready(); const where = { id: id(), app: CLIP, pc: w.device }, asked = '{"v":1,"text":"see you","parts":["formal","casual"]}', said = '{"v":1,"parts":{"formal":"Goodbye.","casual":"Bye!"}}';
   const mine = lockQuestion(pcKey.key, where, asked), waiting = ask(s, p.key, w.device, where.id, mine.box), [, q] = await w.question(where.id), got = openQuestion(pcKey.secret, where, q.box); assert.equal(got.text, asked); assert.deepEqual(Object.keys(q).sort(), ['app', 'box', 'id', 'left']);
   await w.say(q.id, 'answer', { box: lockAnswer(got.k, where, said) }); assert.equal(openAnswer(mine.k, where, (await waiting).box), said); w.stop();
+});
+
+test('another PC that answers is news, also when the state stays the same', async () => {
+  const p = await phone('vic'), a = await pc('vic', 'desk'), b = await pc('vic', 'laptop'); await a.ready(); await b.ready(); const ears = await s.hear(p.key, '?ai=1'), states = () => ears.heard.filter(h => h[0] === 'ai').map(h => h[1]); await ears.until(() => states().length === 1);
+  await call(s, 'POST', '/v1/ai/answering', a.store, { pc: b.device }); await ears.until(() => states().length === 2); assert.deepEqual(states(), [{ state: 'ready' }, { state: 'ready' }]); assert.equal((await call(s, 'GET', '/v1/ai', p.key)).pc.id, b.device);
+  await call(s, 'POST', '/v1/ai/answering', a.store, { pc: b.device }); await b.apps({ [CLIP]: 'ready' }); await a.apps({ [CLIP]: 'limit' }); await sleep(100); assert.equal(states().length, 2); // nothing new for this phone
+  await b.ready({ [CLIP]: 'ready' }, newPcKey().key); await ears.until(() => states().length === 3); ears.stop(); a.stop(); b.stop(); // the same PC with a new key
+});
+
+test('who hangs up while sending is not an error of the server', async () => {
+  const p = await phone('wes'), was = s.errors.length; for (const path of ['/v1/ai/questions', '/v1/sync', '/v1/sign-in']) { let closed; const c = connect(new URL(s.base).port, '127.0.0.1'), gone = new Promise(r => { closed = r; }); s.server.once('connection', x => x.on('close', closed)); c.on('error', () => {});
+    c.write(`POST ${path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${p.key}\r\ncontent-type: application/json\r\ncontent-length: 5000\r\n\r\n{"id":`); await sleep(150); c.resetAndDestroy(); await gone; } await sleep(50); assert.equal(s.errors.length, was);
 });
 
 test('no answer in time: it expires, and a late answer goes nowhere', async () => {
@@ -180,6 +193,22 @@ test('limits: size, how many at once, how often, and everybody together', async 
   const tight = s.make({ ai: { app: 3, all: 1, room: 100 } }); await new Promise(r => tight.listen(0, '127.0.0.1', r)); const at = { base: `http://127.0.0.1:${tight.address().port}` }, t = await pc('ned', 'pc', at), o = await phone('oda'), to = await pc('oda', 'pc', at); await t.ready(); await to.ready();
   const mine = id(), wait = ask(at, p.key, t.device, mine); await t.question(mine); assert.deepEqual([(await ask(at, o.key, to.device)).status, (await t.say(mine, 'answer', { box: 'A'.repeat(104) })).code], [503, 'busy']); await t.say(mine, 'answer', { box: 'GOOD' }); assert.equal((await wait).box, 'GOOD');
   assert.equal((await ask(at, p.key, t.device, id(), 'A'.repeat(104))).code, 'busy'); await ask(at, p.key, 'nobody'); assert.equal((await ask(at, p.key, t.device)).code, 'slow-down'); tight.hangUp(); tight.closeAllConnections(); await new Promise(r => tight.close(r)); w.stop();
+});
+
+test('who stops reading is cut off', async () => {
+  const p = await phone('tia'), one = s.make({ ai: { stall: 400, wait: 50 } }); await new Promise(r => one.listen(0, '127.0.0.1', r)); const at = { server: one, base: `http://127.0.0.1:${one.address().port}` }, w = await pc('tia', 'pc', at); await w.ready();
+  const all = [1, 2, 3, 4].map(() => id()); for (const q of all) { await ask(at, p.key, w.device, q); await w.say(q, 'answer', { box: 'A'.repeat(349612) }); } assert.equal(held(at).letters, 4 * 349612);
+  // It asks for all four and reads none: more than the system between them takes in.
+  const c = connect(new URL(at.base).port, '127.0.0.1'); c.on('error', () => {}); c.pause(); let ended = false; one.on('connection', x => x.on('close', () => { ended = true; })); c.write(all.map(q => `GET /v1/ai/questions/${q} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${p.key}\r\n\r\n`).join('')); await sleep(200); assert.ok(held(at).letters > 0, 'the system took it all in');
+  await w.until(() => ended); assert.ok(held(at).letters > 0); c.destroy(); assert.ok((await Promise.all(all.map(q => get(at, p.key, q)))).some(r => r.state === 'answered')); assert.equal(held(at).letters, 0); one.hangUp(); one.closeAllConnections(); await new Promise(r => one.close(r)); // what did not leave can still be fetched
+});
+
+test('answers that nobody fetches count for their person, and one that must wait for room keeps its question alive', async () => {
+  const p = await phone('uma'), o = await phone('una'), one = s.make({ ai: { room: 350000, silent: 500, wait: 50 } }); await new Promise(r => one.listen(0, '127.0.0.1', r)); const at = { server: one, base: `http://127.0.0.1:${one.address().port}` }, w = await pc('uma', 'pc', at), wo = await pc('una', 'pc', at); await w.ready(); await wo.ready();
+  const mine = [1, 2, 3, 4].map(() => id()); for (const q of mine) { await ask(at, p.key, w.device, q); await w.say(q, 'answer', { box: q === mine[0] ? 'A'.repeat(349612) : 'AAAA' }); } assert.equal((await ask(at, p.key, w.device)).code, 'too-many');
+  const q = id(); await ask(at, o.key, wo.device, q); await wo.say(q, 'take'); for (let i = 0; i < 5; i++) { await sleep(200); const r = await wo.say(q, 'answer', { box: 'B'.repeat(80000) }); assert.deepEqual([r.status, r.code], [503, 'busy']); } // a second, twice as long as it may be silent
+  assert.equal((await get(at, p.key, mine[0])).box.length, 349612); assert.equal((await wo.say(q, 'answer', { box: 'B'.repeat(80000) })).status, 200); assert.equal((await get(at, o.key, q)).box.length, 80000); assert.equal((await ask(at, p.key, w.device)).state, 'working');
+  one.hangUp(); one.closeAllConnections(); await new Promise(r => one.close(r));
 });
 
 test('what makes no sense is refused', async () => {
