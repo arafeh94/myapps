@@ -20,6 +20,9 @@ the request to a service. Services are separate and can be added or restarted on
 ## Decided by the user
 - The drawing above: apps, SDK for Android and Windows, ocivm0 in the middle, services behind it.
 - There is a sign-in, with Google. (The store itself stays open: browse, download and update without an account.)
+- Only My Apps signs in with Google. Other apps have "Sign in with My Apps": My Apps asks the person once and gives the app
+  its own key. So signing in needs My Apps on the device; after that the app talks to the server by itself.
+- ClipVault syncs only this way. Its API key, passphrase, Push and Pull go away.
 - Signing in with Google is enough on a new device. No recovery code and no approval from another device; the other
   devices only show "Laptop was added", with a button to sign it out.
 - ClipVault's data is encrypted with a random key for each account. The server keeps those keys, locked with a master key
@@ -28,7 +31,6 @@ the request to a service. Services are separate and can be added or restarted on
 
 ## Assumed until the user says otherwise
 - Every app's data is encrypted the same way.
-- ClipVault may keep its passphrase as an optional extra, for people who don't want the server to be able to read it.
 - 100 MB for each person.
 - Sleeping Android phones are woken with Google's push service, which only carries "something changed".
 - When two devices change the same item, the newer change wins.
@@ -39,7 +41,8 @@ the request to a service. Services are separate and can be added or restarted on
   address). The server checks Google's token once, then gives the device its own key. Keys are stored only as hashes
   and can be cancelled one device at a time. Google is asked only for the id, name and email address.
 - **One sign-in per device:** My Apps holds it. Another app asks My Apps, the person allows it once, and that app gets a
-  key that reaches only its own data. Without My Apps installed, the SDK signs in by itself.
+  key that reaches only its own data. Without My Apps, the app offers to
+  get it.
 - **Sync:** every change gets the next number for that person and app. A device sends changes, is told "something
   changed", and asks for everything after the last number it has. Missed signals therefore lose nothing. Changes made
   offline wait on the device. Deleted items leave a marker, so an old device can't bring them back.
