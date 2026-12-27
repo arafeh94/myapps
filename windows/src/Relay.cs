@@ -32,7 +32,7 @@ sealed class AiModel(string provider, string id)
     static string Words(string id) => string.Join(" ", id.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries).Select(w => w is "gpt" or "glm" ? w.ToUpperInvariant() : char.ToUpperInvariant(w[0]) + w.Substring(1)));
 }
 
-/// <summary>Logins: for each AI that is not signed in, the command that signs it in.</summary>
+/// <summary>Logins: the AIs that are not signed in and can be, each with its own settings folder, or "" for the usual one.</summary>
 sealed class RelayLook(RelayState state, List<AiModel>? models = null, Dictionary<string, string>? logins = null)
 {
     public readonly RelayState State = state; public readonly List<AiModel> Models = models ?? []; public readonly Dictionary<string, string> Logins = logins ?? [];
@@ -87,7 +87,7 @@ sealed class RelayLink : IRelay
             var here = Each(all["providers"]).ToList(); var able = here.Where(p => p["features"] is IEnumerable f && f.Cast<object>().Contains(Mode)).ToList();
             var before = here.Any(p => p["name"] is string n && n.Split('-')[0] == "claude" && !able.Contains(p)); if (able.Count == 0 && here.Count > 0) return new RelayLook(RelayState.Old); // its files are from before the mode
             string State(Dictionary<string, object> p) => p["auth"] is Dictionary<string, object> a ? a["state"] as string ?? "" : ""; var logins = new Dictionary<string, string>();
-            foreach (var p in able) if (State(p) == "signed_out" && ((Dictionary<string, object>)p["auth"]).TryGetValue("login_hint", out var h) && h is string hint && Regex.IsMatch(hint, @"\A[a-z0-9]+([ -]+[a-z0-9]+){0,5}\z")) logins[(string)p["name"]] = hint;
+            foreach (var p in able) if (State(p) == "signed_out" && ((Dictionary<string, object>)p["auth"]).TryGetValue("login_hint", out var h) && FolderOf(h as string) is { } folder) logins[(string)p["name"]] = folder;
             var signed = able.Where(p => State(p) is "signed_in" or "not_applicable" && p["reachable"] is true).Select(p => (string)p["name"]).ToList(); if (signed.Count == 0) return logins.Count == 0 && before ? new RelayLook(RelayState.Old) : new RelayLook(RelayState.NoAi, logins: logins);
             if (Run("--json models") is not { } list) return new RelayLook(RelayState.Silent); var models = new List<AiModel>();
             foreach (var p in Each(Account.Parse("{\"all\":" + list + "}")["all"])) if (signed.Contains((string)p["provider"])) models.AddRange(Each(p["models"]).Select(m => new AiModel((string)p["provider"], (string)m["model"])));
@@ -96,6 +96,20 @@ sealed class RelayLink : IRelay
         }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or ArgumentException or InvalidOperationException or KeyNotFoundException or InvalidCastException or UnauthorizedAccessException) { Log.Write("Looking at Relay: " + e.GetType().Name); return new RelayLook(RelayState.Silent); }
     });
+    /// <summary>
+    /// Relay says how to sign in as a command line. It is never run: only its two known forms count, and all that is taken from them is a folder.
+    /// Null for anything else.
+    /// </summary>
+    internal static string? FolderOf(string? hint)
+    {
+        if (hint == SignIn) return ""; if (hint == null) return null; var m = Regex.Match(hint, @"\Acmd /c ""set CLAUDE_CONFIG_DIR=([A-Za-z]:\\[\w .()\\-]{1,200})&& claude auth login""\z"); return m.Success && !m.Groups[1].Value.Contains("..") ? m.Groups[1].Value : null;
+    }
+    const string SignIn = "claude auth login";
+    /// <summary>A terminal in which Claude's sign-in runs, for the account that lives in `folder`. The command is always the same; the folder goes along as a variable, where nothing can be read as a command.</summary>
+    internal static ProcessStartInfo Terminal(string folder)
+    {
+        var how = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /k " + SignIn) { UseShellExecute = false, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) }; if (folder != "") how.EnvironmentVariables["CLAUDE_CONFIG_DIR"] = folder; return how;
+    }
     static IEnumerable<Dictionary<string, object>> Each(object list) => list is IEnumerable l ? l.OfType<Dictionary<string, object>>() : [];
 
     // ---- the key

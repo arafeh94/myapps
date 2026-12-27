@@ -55,7 +55,8 @@ sealed class AiForApps
     public void Start() { if (On) { _ = Look(); if (store.Apps == null) _ = store.Refresh(); } }
     public void Turn(bool on)
     {
-        if (on == On) return; Settings.Ai = on; Settings.Save(); if (on) line.Again(); else Stop(_ => true); Say(); if (on) Start();
+        if (on == On) return; Settings.Ai = on; if (on && !Settings.StartWithWindows) { Settings.StartWithWindows = true; Settings.ApplyStartup(); } // or phones would find this PC off after a restart; only now, so it can be switched off again
+        Settings.Save(); if (on) line.Again(); else Stop(_ => true); Say(); if (on) Start();
     }
     /// <summary>Every minute: a new day, what Relay has now, a new list.</summary>
     public async void Tick()
@@ -86,11 +87,11 @@ sealed class AiForApps
     /// <summary>A terminal with the sign-in of the chosen AI, already running.</summary>
     public void SignIn()
     {
-        var all = Relay.Logins; var chosen = Settings.AiModel.Split('/')[0]; var how = all.TryGetValue(chosen, out var h) || all.TryGetValue("claude", out h) ? h : all.Values.FirstOrDefault() ?? "claude auth login";
+        var all = Relay.Logins; var chosen = Settings.AiModel.Split('/')[0]; var folder = all.TryGetValue(chosen, out var f) || all.TryGetValue("claude", out f) ? f : all.Values.FirstOrDefault() ?? ""; var how = RelayLink.Terminal(folder);
 #if TEST
         if (Hooks.Terminal != null) { Hooks.Terminal(how); return; }
 #endif
-        using (Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/k " + how) { UseShellExecute = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) })) { }
+        using (Process.Start(how)) { }
     }
     /// <summary>From the store when it has Relay, otherwise from its own page.</summary>
     public void GetRelay()
@@ -121,16 +122,19 @@ sealed class AiForApps
     public void Allow(AiApp e, bool yes) { if (e.Allowed == yes) return; e.Allowed = yes; Settings.Save(); if (!yes) Stop(x => x == e); Say(); }
 
     /// <summary>The app offers "Allow" and the person pressed it there. Answers with the state afterwards.</summary>
-    public async Task<string> Wants(StoreApp a, CancellationToken left = default)
+    /// <param name="phone">The device that asks, by its id. The server may not know to say it.</param>
+    public async Task<string> Wants(StoreApp a, CancellationToken left = default, string? phone = null)
     {
-        if (StateOf(a) != NeedsAllow) return StateOf(a); Seen(a); var phones = account.Devices?.Where(d => d.Platform == "android").ToList() ?? [];
-        if (await Ask(a, !a.IsPhone ? "On this PC" : phones.Count == 1 ? $"From your {phones[0].Name}" : "From your phone", left)) Allow(Entry(a), true); return StateOf(a);
+        if (StateOf(a) != NeedsAllow) return StateOf(a); Seen(a); List<Device> Phones() => account.Devices?.Where(d => d.Platform == "android").ToList() ?? [];
+        if (phone != null && Phones().All(d => d.Id != phone)) await account.Refresh(); // signed in a moment ago
+        var from = phone != null ? Phones().Find(d => d.Id == phone) : Phones() is { Count: 1 } one ? one[0] : null;
+        if (await Ask(a, !a.IsPhone ? "On this PC" : from != null ? $"From your {from.Name}" : "From your phone", left)) Allow(Entry(a), true); return StateOf(a);
     }
     /// <summary>The same from a phone, which hears of the answer by itself.</summary>
-    internal async void WantsFromPhone(string id)
+    internal async void WantsFromPhone(string id, string? phone)
     {
         if (Find(id, true) is not { } a || !wanting.Add(id)) return;
-        try { await Wants(a); } catch (Refusal e) { Log.Write("Allow from a phone: " + e.Code); } catch (OperationCanceledException) { } finally { wanting.Remove(id); }
+        try { await Wants(a, default, phone); } catch (Refusal e) { Log.Write("Allow from a phone: " + e.Code); } catch (OperationCanceledException) { } finally { wanting.Remove(id); }
     }
 
     public void SetModel(string key) { Settings.AiModel = key; Settings.Save(); Say(); }
