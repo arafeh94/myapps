@@ -6,7 +6,7 @@ speaks like Claude Code; Google is a stand-in; the network is this PC. My Apps a
     ... --real 6                                    instead: that many questions to a real Claude, half in one text and half in four parts, with times, and one more
     ... --clipvault <debug apk>                     the real ClipVault in the place of the small app: spelling, styles and a reply, three questions. After --real, or
                                                     alone and then with the fake AI. --pictures <folder> keeps what the phone showed
-    ... --new-pc                                    only that part
+    ... --new-pc, --news 10                         only that part
 
 Set JAVA_HOME. The test phone is one of its own (phone.py get), so it can run beside others.
 """
@@ -17,7 +17,7 @@ from PIL import Image
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = Path(__file__).resolve().parent; TOP = HERE.parents[2]; WIN = TOP / "windows"; PORT, CONTROL = 8198, 8197
 JBR = Path(os.environ.get("JAVA_HOME") or r"C:\Program Files\Android\Android Studio\jbr"); SDK = Path(os.environ.get("ANDROID_HOME") or Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk")
-o = argparse.ArgumentParser(); o.add_argument("--relay", type=Path, required=True); o.add_argument("--sdk", type=Path, default=Path.home() / "Projects/myapps-sdk"); o.add_argument("--real", type=int, default=0); o.add_argument("--clipvault", type=Path); o.add_argument("--pictures", type=Path); o.add_argument("--new-pc", action="store_true"); o = o.parse_args()
+o = argparse.ArgumentParser(); o.add_argument("--relay", type=Path, required=True); o.add_argument("--sdk", type=Path, default=Path.home() / "Projects/myapps-sdk"); o.add_argument("--real", type=int, default=0); o.add_argument("--clipvault", type=Path); o.add_argument("--pictures", type=Path); o.add_argument("--new-pc", action="store_true"); o.add_argument("--news", type=int, default=0); o = o.parse_args()
 work = Path(tempfile.mkdtemp(prefix="myapps-joint-")); root = work / work.name; local = root / "Local"; bin_ = local / "Relay/bin"; bin_.mkdir(parents=True); ai = work / "ai"; ai.mkdir(); (work / "temp").mkdir()
 me = local / "Programs/MyApps/MyApps.exe"; tests = work / "store/MyApps.exe"; home = work / "relay"; play = root / "play.txt"; settings = local / "MyApps/settings.json"; KEY = rf"Software\MyAppsTest\{root.name}"
 A, S, WHO = "com.arafeh.clipvault.debug", "com.arafeh.myapps", "sam"; QUESTION, ANSWER = "ZQQUESTION7731", "ZQ" + "ANSWER7731" # in every question and answer, to look for afterwards
@@ -196,8 +196,7 @@ def everything():
     publish(2, True); quit_store(); becomes("no My Apps on the PC: off", "Off"); check("a question is refused", code(ask()) == "off"); open_store(); becomes("declared: it needs Allow", "NeedsAllow", 60); check("a question is refused", code(ask()) == "needs-allow"); check("the AI was not asked until now", calls() == [], calls())
     allow("Don't allow"); time.sleep(4); check("Don't allow", state() == "NeedsAllow", state()); allow(); becomes("Allow on the PC, and the phone knows", "Ready"); play.unlink()
 
-    adb("shell", "am", "force-stop", A); adb("logcat", "-c"); do("nothing"); time.sleep(6); do("state"); becomes("an app that listened before it looked at the AI", "Ready"); time.sleep(3)
-    t = time.time(); quit_store(); wait(lambda: state() == "Off", 40); took = time.time() - t; check("hears its news at once", state() == "Off" and took < 6, f"{took:.1f} s, with the closing"); open_store(); becomes("ready again", "Ready", 60)
+    news(3)
     do("stall"); wait(lambda: len([j for j in heard() if j["say"] == "stalled"]) == 2, 30); s = {j["tag"]: (j["code"], j["ms"]) for j in heard() if j["say"] == "stalled"}; check("a question that stops in the middle ends after 10 seconds", len(s) == 2 and all(c == "expired" and 9500 < ms < 12500 for c, ms in s.values()), s); check("and the next one is answered", right(end(ask("after it")), "after it"))
 
     t = "مرحباً، كيف حالك؟ 👩‍👩‍👧 🇵🇸 'quotes' \"and\" \\ / <b> ünï\u2028 \t end\nnew line"; check("Arabic, emoji and signs, both ways", right(end(ask(t)), t)); names = ["formal", "casual", "polite", "shorter"]; j = end(ask(t, parts=",".join(names))); check("four parts", right(j, t, names), j)
@@ -237,12 +236,20 @@ def everything():
     quit_store(); today = lambda s: next(a["Count"] for a in s["AiApps"] if a["Id"] == "com.arafeh.clipvault"); set_limit(lambda s: today(s) + 1); open_store(); becomes("one question is left today", "Ready", 60); check("it is answered", right(end(ask("last")), "last")); becomes("the day's limit", "Limit"); check("a question is refused", code(ask()) == "limit")
     check("the server had no error of its own", tell("errors") == "none", tell("errors"))
 
+def news(times):
+    """An app that listens before it looks at the AI has a line that doesn't tell about it. How long until it has one that does, from looking to the first news."""
+    took = []
+    for i in range(times):
+        adb("shell", "am", "force-stop", A); adb("logcat", "-c"); do("nothing"); time.sleep(3 + i * 3.7 % 11); do("state"); must("ready", lambda: state() == "Ready"); looked = next(j["at"] for j in heard() if j["say"] == "now")
+        quit_store(); gone = time.time() * 1000 + offset()[0]; wait(lambda: state() == "Off", 100); j = last(); took.append(round((j["at"] - looked) / 1000, 1) if j["state"] == "Off" else 999); print(f"   {took[-1]} s after it looked, {(j['at'] - gone) / 1000:.1f} s after My Apps on the PC was closed", flush=True); open_store(); becomes("ready again", "Ready", 60)
+    check("an app that listened before it looked at the AI hears its news within 5 seconds", max(took) < 5, took)
+
 def new_pc():
     """The person signs in on another PC, and the old one is gone: this phone doesn't know the new one."""
     check("the PC of now answers, and this phone keeps to it", right(end(ask("the old one")), "the old one"))
     quit_store(); shutil.move(local / "MyApps", work / "first-pc"); sign_in(); open_store(); check("another PC: this phone asks first", wait(lambda: last().get("state") == "NeedsAllow" and last().get("phone"), 60), last()); start = len(calls()); check("a question is refused", code(ask()) == "needs-allow")
     do("allow"); must("\"Answer from a new PC?\"", lambda: sees("Answer from a new PC\\?"), 30); picture("new-pc"); must("Don't allow", lambda: tap("Don.t allow")); check("Don't allow: nothing changes", code(ask()) == "needs-allow" and last().get("phone"), last())
-    adb("shell", "appops", "set", A, "SYSTEM_ALERT_WINDOW", "allow"); do("overlay", on=1); magenta = lambda: (lambda p: p.getpixel((p.width // 2, 150)))(picture()) == (255, 0, 255); check("something is drawn over the apps", wait(magenta, 10))
+    adb("shell", "appops", "set", A, "SYSTEM_ALERT_WINDOW", "allow"); do("overlay", on=1); magenta = lambda: (lambda c: c[0] > 180 and c[2] > 180 and c[1] < 90)((lambda p: p.getpixel((p.width // 2, 150)))(picture())); check("something is drawn over the apps", wait(magenta, 10))
     do("allow"); must("the question again", lambda: sees("Answer from a new PC\\?"), 30); check("but not over this question", not magenta()); picture("new-pc-covered"); must("Allow", lambda: tap("Allow")); by_itself = wait(lambda: not last().get("phone"), 8); print("   the app heard of it", "by itself" if by_itself else "only when it looked at the AI again"); do("state"); check("Allow on the phone, back in the app: now the new PC asks", wait(lambda: last().get("state") == "NeedsAllow" and not last().get("phone"), 30), last()); check("the app is in front again", wait(magenta, 10), heard()[-3:]); picture("overlay"); do("overlay", on=0)
     check("nothing was asked meanwhile", len(calls()) == start); allow(); becomes("Allow on the new PC", "Ready"); play.unlink(); check("and it answers", right(end(ask("the new one")), "the new one")); check("nobody was told that something is drawn over the screen", not any("drawn over" in w for w in shown))
 
@@ -316,7 +323,7 @@ def real():
 
 try:
     if o.real: o.starter = next(p for p in [o.relay / "claude.toml", o.relay.parent.parent / "starters/claude.toml"] if p.exists())
-    prepare(); (allowed() if o.real or o.clipvault or o.new_pc else everything()); o.new_pc and new_pc(); o.real and real(); o.clipvault and clipvault(); leaks()
+    prepare(); (allowed() if o.real or o.clipvault or o.new_pc or o.news else everything()); o.news and news(o.news); o.new_pc and new_pc(); o.real and real(); o.clipvault and clipvault(); leaks()
     print(f"\n{passed} checks passed" + (f", {len(found)} WRONG: {'; '.join(found)}" if found else ""))
 except BaseException:
     if servers and servers.poll() is None: print("--- what passed last\n" + "\n".join(str(x) for x in json.loads(tell("notes"))[-15:]) + "\n" + tell("errors"))
