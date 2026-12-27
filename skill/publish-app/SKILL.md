@@ -55,6 +55,7 @@ For one person, without admin rights. Choose the first that fits, and put it in 
 | `self` | one `.exe` that installs or updates itself when opened (My Apps, ClipVault) | the same |
 | `folder` | an `.exe` with DLLs or data beside it (Electron, games) | `"folder": "dist/App"`, `"path": "App/App.exe"` |
 | `setup`, `msi` | only when the app really needs its installer | see below |
+| `package` | an MSIX that people get from its own page and that updates itself (Crew) | see below |
 
 ```json
 "package": "com.arafeh.clipvault",
@@ -72,6 +73,9 @@ For one person, without admin rights. Choose the first that fits, and put it in 
   `setup` also needs `"version"` (what the installed app shows), `"arguments"` (what makes it run without questions: `/S` or `/VERYSILENT`)
   and, when known, `"uninstall"` (its key in Windows' list of apps, such as `App_is1`). An `.msi` brings its own version and key.
   Installers in Program Files ask for admin rights, so those updates wait until the person starts them.
+- **Packages:** `"path"` (the program inside the package), `"family"` (`Get-AppxPackage` shows it as PackageFamilyName), `"app"` (the Application Id in
+  the manifest), `"get"` (the https page people get it from) and `"version"`. Nothing is uploaded, and people don't need the store to have the app. Publish again
+  only to change what the store shows, not for every version.
 - Only publish apps the user may share: their own, or ones whose license allows it.
 - `minOs`: the Windows build it needs: 18362 is Windows 10 (1903), 22000 is Windows 11.
 

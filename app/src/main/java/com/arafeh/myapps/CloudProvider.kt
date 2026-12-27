@@ -13,6 +13,9 @@ import kotlin.concurrent.thread
 /** What an app of the store may ask the server through My Apps: its own data, and nothing about the account or other apps. */
 fun mayAsk(what: String) = Regex("""GET /v1/listen|POST /v1/sync|POST /v1/sign-out|GET /v1/sync\?after=\d{1,18}(&epoch=[0-9a-f]{1,64})?""").matches(what)
 
+/** How much an app may ask at once, as much as the server takes: an item of 4 MB, of which each byte can take six in JSON. The SDK is told, and My Apps up to 1.2 took 8 MB. */
+const val MOST = 25 * 1024 * 1024
+
 /**
  * The door for the store's other apps on this phone. They need no internet permission and never see their key: My Apps adds it.
  * Bodies go through pipes, because Android allows only about 1 MB in a call.
@@ -38,7 +41,7 @@ class CloudProvider : ContentProvider() {
 
     private fun ask(accounts: Accounts, pkg: String, what: String, extras: Bundle?): Bundle {
         require(mayAsk(what)) { "Not allowed: $what" }
-        @Suppress("DEPRECATION") val body = extras?.getParcelable<ParcelFileDescriptor>("body")?.let { fd -> ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readUpTo(8 * 1024 * 1024) } }
+        @Suppress("DEPRECATION") val body = extras?.getParcelable<ParcelFileDescriptor>("body")?.let { fd -> ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readUpTo(MOST) } }
         val key = accounts.keyOf(pkg) ?: return answer(401, """{"error":"Sign in first","code":"signed-out"}""".byteInputStream())
         val (method, path) = what.split(' ')
         return try {
@@ -63,7 +66,7 @@ class CloudProvider : ContentProvider() {
                 try { write.closeWithError(e.message ?: "stopped") } catch (_: IOException) { }
             } finally { done() }
         }
-        return Bundle().apply { putInt("status", status); putLong("date", date); putParcelable("body", read) }
+        return Bundle().apply { putInt("status", status); putLong("date", date); putInt("most", MOST); putParcelable("body", read) }
     }
     private fun InputStream.readUpTo(max: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(32 * 1024)

@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 // Anyone on the internet can read this server and nobody can write to it. Publishing happens over SSH: see publish.js.
 export const PACKAGE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
-/** What each platform installs. A new platform starts here. */
-export const PLATFORMS = { android: ['apk'], windows: ['exe', 'zip', 'msi'] };
+/** What each platform installs. url: only a link to the app's own page. A new platform starts here. */
+export const PLATFORMS = { android: ['apk'], windows: ['exe', 'zip', 'msi', 'url'] };
 const TYPES = { png: 'image/png', apk: 'application/vnd.android.package-archive' };
 // The web version: a fixed set of files next to this one.
 const WEB = fileURLToPath(new URL('./web/', import.meta.url));
@@ -16,7 +16,7 @@ const WEB_TYPES = { html: 'text/html; charset=utf-8', css: 'text/css; charset=ut
 const WEB_FILE = /^[a-z-]+\.(css|js|mjs|svg|png|woff2)$/;
 const SAFE = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
-const FILE = /^(icon\.png|banner\.png|[a-z]+-shot-\d\.png|[a-z]+-\d+\.(apk|exe|zip|msi))$/;
+const FILE = /^(icon\.png|banner\.png|[a-z]+-shot-\d\.png|[a-z]+-\d+\.(apk|exe|zip|msi|url))$/;
 export const STORE_PACKAGE = 'com.arafeh.myapps';
 
 class Refused extends Error { constructor(status, message) { super(message); this.status = status; } }

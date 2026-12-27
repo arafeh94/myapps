@@ -79,7 +79,7 @@ sealed class Store
 
     public async Task Install(StoreApp a)
     {
-        if (jobs.ContainsKey(a.Id)) return;
+        if (jobs.ContainsKey(a.Id) || a.IsPackage) return;
         var stop = jobs[a.Id] = new CancellationTokenSource(); string? problem = null;
         try
         {
@@ -141,7 +141,7 @@ sealed class Store
 
     public async Task Uninstall(StoreApp a)
     {
-        if (jobs.ContainsKey(a.Id)) return;
+        if (jobs.ContainsKey(a.Id) || a.IsPackage) return;
         string? problem = null;
         try { await Task.Run(() => Installing.Uninstall(a)); }
         catch (Problem e) { problem = e.Message; }
@@ -151,8 +151,15 @@ sealed class Store
 
     public void Open(StoreApp a)
     {
-        try { Installing.Open(a.Latest.Proof!.Path); }
+        try { Installing.Open(a.Latest.Proof!); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Log.Write(e); Said?.Invoke($"{a.Name} did not open."); ReadInstalled(); }
+    }
+
+    /// <summary>For an app that comes from its own page.</summary>
+    public void Get(StoreApp a)
+    {
+        try { PackageApp.Get(a.Latest.Proof!); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { Log.Write(e); Said?.Invoke("The page did not open."); }
     }
 
     DateTime lastTry; readonly HashSet<string> tried = [];

@@ -18,7 +18,7 @@ sealed partial class MainWindow
     string Say(StoreApp a) => store.WorkOf(a) is { } w ? Doing(a, w) : store.StatusOf(a) switch
     {
         Status.UpdateReady => $"{a.Latest.Name} is ready", Status.UpToDate => a.IsStore ? "This store, up to date" : "Installed",
-        Status.NeedsNewerWindows => $"Needs Windows {Model.WindowsName(a.Latest.MinOs).TrimEnd('+')}", _ => $"{One(a.Category)}, {Model.Size(a.Latest.Size)}",
+        Status.NeedsNewerWindows => $"Needs Windows {Model.WindowsName(a.Latest.MinOs).TrimEnd('+')}", _ => a.IsPackage ? One(a.Category) : $"{One(a.Category)}, {Model.Size(a.Latest.Size)}",
     };
     string Doing(StoreApp a, Work w) => w.Stage == Stage.Waiting ? "Waiting" : store.InstalledOf(a) == null || w.Stage == Stage.Installing ? "Installing" : "Updating";
     static string One(string category) => category.EndsWith("s", StringComparison.Ordinal) ? category.Substring(0, category.Length - 1) : category;
@@ -41,7 +41,7 @@ sealed partial class MainWindow
         }
         var (text, style, click) = status switch
         {
-            Status.UpdateReady => ("Update", update, () => _ = store.Install(a)), Status.NotInstalled => ("Install", other, () => _ = store.Install(a)),
+            Status.UpdateReady => ("Update", update, () => _ = store.Install(a)), Status.NotInstalled when a.IsPackage => ("Get", other, () => store.Get(a)), Status.NotInstalled => ("Install", other, () => _ = store.Install(a)),
             Status.UpToDate when !a.IsStore => ("Open", other, () => store.Open(a)), _ => ("", "", (Action?)null),
         };
         if (click == null) return null;
@@ -106,7 +106,7 @@ sealed partial class MainWindow
     {
         var here = store.InstalledOf(a); var r = a.Latest; var status = a.IsPhone ? Status.NotInstalled : store.StatusOf(a);
         UIElement Fact(string value, string name, bool first = false) { var s = Ui.Stack(Ui.Words(value, 15, bold: true), Ui.Words(name, 13, Theme.Muted)); return new Border { Child = s, Padding = new Thickness(first ? 0 : 22, 0, 26, 0), BorderThickness = new Thickness(first ? 0 : 1, 0, 0, 0) }.Colour(Border.BorderBrushProperty, Theme.Line); }
-        var facts = Ui.Row(Fact(status == Status.UpdateReady ? $"{here!.Name} to {r.Name}" : r.Name, "Version", true), Fact(Model.Size(r.Size), "Size"), Fact(a.IsPhone ? Model.AndroidName(r.MinOs) : Model.WindowsName(r.MinOs), a.IsPhone ? "Android" : "Windows")).At(0, 12);
+        var facts = Ui.Row(Fact(status == Status.UpdateReady ? $"{here!.Name} to {r.Name}" : a.IsPackage && here != null ? here.Name : r.Name, "Version", true), a.IsPackage ? null : Fact(Model.Size(r.Size), "Size"), Fact(a.IsPhone ? Model.AndroidName(r.MinOs) : Model.WindowsName(r.MinOs), a.IsPhone ? "Android" : "Windows")).At(0, 12);
         var tag = Ui.Words(a.Tagline, 16, Theme.Accent, true).At(0, 2); var who = Ui.Columns("auto *", Ui.Icon(a, 112), Ui.Stack(Ui.Heading(a.Name, 34), tag, facts).At(24)); 
         WrapPanel buttons = new() { Margin = new Thickness(0, 16, 0, 0) }; void Add(FrameworkElement? b) { if (b != null) buttons.Children.Add(b.At(0, 4, 13, 0)); }
         if (a.IsPhone) Add(Ui.Button("Scan", "Strong", () => Scan(a), $"Scan {a.Name}"));
@@ -119,7 +119,7 @@ sealed partial class MainWindow
         else
         {
             var act = Act(a, least: 136, own: true); Add(act);
-            if (here != null && !a.IsStore) { if (status == Status.UpdateReady) Add(Ui.Button("Open", "Outline", () => store.Open(a), $"Open {a.Name}")); Add(Ui.Button("Uninstall", "Outline", () => AskUninstall(a), $"Uninstall {a.Name}")); }
+            if (here != null && !a.IsStore) { if (status == Status.UpdateReady) Add(Ui.Button("Open", "Outline", () => store.Open(a), $"Open {a.Name}")); if (!a.IsPackage) Add(Ui.Button("Uninstall", "Outline", () => AskUninstall(a), $"Uninstall {a.Name}")); }
             if (act == null) { var t = State(a, 15); t.VerticalAlignment = VerticalAlignment.Center; buttons.Children.Add(t); }
         }
         var back = Ui.Row(Ui.Line("back", 2.4), Ui.Words("Apps", 15, bold: true).At(10)); var header = new Border { Padding = new Thickness(30, 14, 24, 20) }; Theme.Own(header.Resources, Theme.ColorOf(a));
@@ -154,7 +154,7 @@ sealed partial class MainWindow
         var s = Body(Ui.Columns("* auto", Ui.Stack(Ui.Heading("Updates", 28), Ui.Words(sum, 15, Theme.Muted)), all));
         if (ready.Count + busy.Count > 0) s.Children.Add(Ui.Box(Lines(ready.Concat(busy).Select(Wanted)), 0).At(0, 18));
         var done = store.Apps!.Where(a => store.StatusOf(a) == Status.UpToDate && store.WorkOf(a) == null).OrderBy(a => a.IsStore).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        if (done.Count > 0) { s.Children.Add(Ui.Heading("Up to date").At(0, 26, 0, 10)); s.Children.Add(Ui.Box(Lines(done.Select(a => AppRow(a, Ui.Words($"Version {store.InstalledOf(a)!.Name}, {Model.Size(store.InstalledOf(a)!.Size)}", 14, Theme.Muted), null, Act(a)))), 0)); }
+        if (done.Count > 0) { s.Children.Add(Ui.Heading("Up to date").At(0, 26, 0, 10)); s.Children.Add(Ui.Box(Lines(done.Select(a => AppRow(a, Ui.Words($"Version {store.InstalledOf(a)!.Name}" + (a.IsPackage ? "" : $", {Model.Size(store.InstalledOf(a)!.Size)}"), 14, Theme.Muted), null, Act(a)))), 0)); }
         var check = store.Loading ? (UIElement)Ui.Words("Checking", 14, Theme.Muted) : Ui.Link("Check now", () => _ = store.Refresh()).Named("Check now"); s.Children.Add(Ui.Columns("* auto", Ui.Words(store.Offline ? "Can't reach the store. " + Checked() : Checked(), 14, Theme.Muted), check).At(0, 20)); return s;
     }
     string Checked()

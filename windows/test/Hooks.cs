@@ -70,7 +70,7 @@ static class Hooks
         var a = s.Apps?.Find(x => x.Id == package); if (a == null) { text.AppendLine("missing"); return; }
         if (what == "cancel") { var t = s.Install(a); while (s.WorkOf(a) is not { Stage: Stage.Downloading, Percent: > 0 }) await Task.Delay(20); s.Cancel(a); await t; }
         else if (what == "install") await s.Install(a);
-        else if (what == "uninstall") await s.Uninstall(a);
+        else if (what == "uninstall") await s.Uninstall(a); else if (what == "get") s.Get(a); else if (what == "open") s.Open(a);
         text.AppendLine($"{s.StatusOf(a)} {s.InstalledOf(a)?.Code}"); text.AppendLine("left " + (Directory.Exists(Places.Downloads) ? Directory.GetFileSystemEntries(Places.Downloads).Length : 0));
     }
 
@@ -122,6 +122,27 @@ static class Hooks
         var spaced = Path.Combine(folder, "a b.exe"); File.WriteAllText(spaced, ""); Is(SetupApp.Split(spaced + " /S /x"), (spaced, "/S /x"), "spaces without quotes"); File.Delete(spaced);
         var changed = Try; var good = new Release { Code = 1004000, Sha256 = sha, Signed = "x", Signature = Convert.ToBase64String(key.SignData([1], HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)) }; Refused("changed text", () => trust.Check(a, good));
         a.Releases[0].Signed = "x"; a.Releases[0].Signature = "!!"; Is(trust.Keep([a]).Count, 0, "an app without a good signature is not shown"); text.AppendLine("ok trust");
+
+        // An app in a Windows package: signed the same way, and only its own program is that app.
+        const string family = "Tool.App_mapw9x6gtp3hc"; string Third(string path = "Tool.exe", string fam = family, string id = "App", string get = "https://github.com/me/tool#get", string mode = "package", string first = "myapps-release 3") => $"{first}\npackage=a.b\nplatform=windows\nversionCode=1004000\nsha256={sha}\ninstall={mode}\npath={path}\nfamily={fam}\napp={id}\nget={get}\n";
+        var pack = Try(textIs: Third()); Is((pack.Mode, pack.Path, pack.Family, pack.App, pack.Get, pack.HasInstaller), (InstallMode.Package, "Tool.exe", family, "App", "https://github.com/me/tool#get", false), "package"); Is(Try(textIs: Third("bin/x64/My Tool.exe")).Path, @"bin\x64\My Tool.exe", "deeper");
+        foreach (var p in new[] { "", "../Tool.exe", "a/../Tool.exe", "/Tool.exe", "C:/Tool.exe", "a//Tool.exe", @"a\Tool.exe", "Tool.bat", "Tool.exe:x.exe", "a./Tool.exe", "Tool.exe " }) Refused("program " + p, () => Try(textIs: Third(p)));
+        foreach (var f in new[] { "", "Tool", "Tool_short", "Tool_mapw9x6gtp3hcx", "Tool_MAPW9X6GTP3HC", "Tool_mapw9x6gtp3hu", @"To\ol_mapw9x6gtp3hc", "_mapw9x6gtp3hc" }) Refused("family " + f, () => Try(textIs: Third(fam: f)));
+        foreach (var i in new[] { "", "App!x", "1App", "App x", "App\nget=https://x.y" }) Refused("app id " + i, () => Try(textIs: Third(id: i)));
+        foreach (var g in new[] { "", "http://github.com/me", "https://github.com/me?x=1", "https://me@github.com/", "file:///C:/x.exe", "https://github.com/a b", "shell:x", "https://localhost/" }) Refused("page " + g, () => Try(textIs: Third(get: g)));
+        Refused("a package in the old form", () => Try(mode: "package")); Refused("a package as an installer", () => Try(textIs: Second("ProgramFiles/A/A.exe", "package"))); Refused("a copy as a package", () => Try(textIs: Third(mode: "copy"))); Refused("a mix", () => Try(textIs: Third(first: "myapps-release 2")));
+        const string home = @"C:\Program Files\WindowsApps\Tool.App_1.2.3.0_x64__mapw9x6gtp3hc";
+        Is(new Caller(home + @"\Tool.exe", family, home).Is(pack), true, "the app"); Is(new Caller(home + @"\tool.EXE", family, home).Is(pack), true, "capitals do not matter");
+        Is(new Caller(@"C:\Other\Tool.exe", family, home).Is(pack), false, "a program outside, with the app's identity"); Is(new Caller(home + @"\lib\Tool.exe", family, home).Is(pack), false, "another program inside"); Is(new Caller(home + @"\Tool.exe", "Tool.App_8wekyb3d8bbwe", home).Is(pack), false, "another family");
+        Is(new Caller(home + @"\Tool.exe").Is(pack), false, "no package at all"); Is(new Caller(home + @"\Tool.exe", family).Is(pack), false, "a folder Windows does not know"); Is(new Caller(home + @"\Tool.exe", family, home).Is(Try()), false, "a package is no other kind of app"); Is(new Caller(Try().Path, family, home).Is(Try()), true, "what the store installed itself is known as before"); Is(new Caller(Try().Path).Is(Try()), true, "as before");
+        var own = new StoreApp { Id = "a.b", Releases = [new Release { Code = 1004000, Proof = pack }] }; Is(Model.StatusOf(own, new Installed(1003000, "1.3", 0), 19045), Status.UpToDate, "a package updates itself"); Is(Model.StatusOf(own, null, 19045), Status.NotInstalled, "not here");
+        // What Windows really says, about the packages on this PC. It only looks at them.
+        int inside = 0, outside = 0; foreach (var p in System.Diagnostics.Process.GetProcesses()) using (p) if (Native.ProgramOf(p.Id) is { } f) try
+        {
+            var c = Caller.Of(p.SafeHandle, f); if (c.Family == null) continue; if (c.Folder == null) throw new Exception("no folder for " + c.Family); var there = f.StartsWith(c.Folder + "\\", StringComparison.OrdinalIgnoreCase);
+            Is(c.Is(new SignedRelease(InstallMode.Package, there ? f.Substring(c.Folder.Length + 1) : Path.GetFileName(f), family: c.Family)), there, f); if (there) { inside++; Is(PackageApp.Read(c.Family) != null, true, "installed: " + c.Family); } else outside++;
+        } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // not ours to open, or gone
+        Is(PackageApp.Read("Nothing.Here_mapw9x6gtp3hc"), null, "not installed"); text.AppendLine($"ok packages ({inside} programs of packages here, {outside} others with the identity of one)");
 
         foreach (var (s, i) in new[] { Places.ShareLink, "https://ocivm0.tail663633.ts.net:10000/app/com.arafeh.stackfall", "a", new string('m', 60), new string('n', 100), new string('o', 121), new string('p', 150), new string('q', 180), new string('r', 213), "Café ✓" }.Select((s, i) => (s, i)))
         {

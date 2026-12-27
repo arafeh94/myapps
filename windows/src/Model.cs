@@ -27,6 +27,8 @@ sealed class StoreApp
     public bool IsPhone;
     public Release Latest => Releases[0];
     public bool IsStore => Id == Places.StorePackage;
+    /// <summary>It comes from its own page and updates itself.</summary>
+    public bool IsPackage => Latest.Proof?.Mode == InstallMode.Package;
 }
 
 [DataContract]
@@ -63,7 +65,7 @@ static class Model
     }
 
     public static Status StatusOf(StoreApp a, Installed? i, int build) =>
-        i != null && i.Code >= a.Latest.Code ? Status.UpToDate
+        i != null && (i.Code >= a.Latest.Code || a.IsPackage) ? Status.UpToDate
         : a.Latest.MinOs > build ? (i == null ? Status.NeedsNewerWindows : Status.UpToDate)
         : i == null ? Status.NotInstalled : Status.UpdateReady;
 

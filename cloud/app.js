@@ -5,12 +5,32 @@ import { hashToken, newId, newToken, open, seal } from './vault.js';
 
 export const STORE = 'com.arafeh.myapps';
 const MB = 1024 * 1024;
-export const LIMITS = { person: 100 * MB, item: 512 * 1024, body: 8 * MB, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
+// app: what one app may save for one person. body: one item as JSON, where a letter can take six (\u0001), so every item that is not too big
+// fits. busy: how much text may be worked on at once; each MB of it takes about 12 MB of the pod's 512 (test/load.js measures it).
+export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 20 * MB, wait: 15000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
 const ITEM = /^[A-Za-z0-9_.:-]{1,100}$/;
 
-/** Accounts, devices and sync. The store's own server stays apart and read-only. */
+/** Lets big questions in one after the other when together they would take too much memory. Small ones never wait. */
+export function openGate(room, wait) {
+  let used = 0; const line = [];
+  const next = () => { while (line.length && used + line[0].size <= room) { const w = line.shift(); clearTimeout(w.timer); used += w.size; w.enter(); } };
+  /** Call what it gives back once, when the work is done. */
+  return async function enter(size) {
+    if (size <= 64 * 1024) return () => {};
+    size = Math.min(size, room);
+    if (!line.length && used + size <= room) used += size;
+    else await new Promise((enter, no) => {
+      const w = { size, enter }; line.push(w);
+      w.timer = setTimeout(() => { line.splice(line.indexOf(w), 1); no(new Refused(503, 'Busy. Try again in a moment.', 'busy')); next(); }, wait);
+    });
+    let left = false; return () => { if (!left) { left = true; used -= size; next(); } };
+  };
+}
+
+/** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes } for one with its own limit. */
 export function createApp({ db, vault, google, apps, limits = {}, log = console.error }) {
-  const L = { ...LIMITS, ...limits };
+  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait);
+  const told = { limits: { item: L.item } }; // in every answer about sync, so an app never has to know the number
 
   // ---- not too much at once: `many` in `seconds`, for each address or key
   const buckets = new Map();
@@ -34,7 +54,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   // ---- helpers
   const text = (v, max, what) => { need(typeof v === 'string' && v.trim() && v.length <= max, `${what} is missing or too long`); return v.trim(); };
   const profileOf = u => JSON.parse(open(vault.unlock(u.id, u.data_key), `profile|${u.id}`, u.profile));
-  const known = p => { need(apps.includes(p), 'Unknown app', 404, 'unknown-app'); return p; };
+  const known = p => { need(spaceOf.has(p), 'Unknown app', 404, 'unknown-app'); return p; };
 
   async function whoIsIt(b) {
     if (b.idToken !== undefined) {
@@ -85,9 +105,11 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     if (me.package !== STORE) return who;
     const key = vault.unlock(u.id, u.data_key), devices = await db.q('SELECT * FROM account_devices WHERE user_id = ? ORDER BY used_at DESC, id', [u.id]);
     const keys = await db.q('SELECT DISTINCT package_name p FROM account_keys WHERE user_id = ?', [u.id]), spaces = await db.q('SELECT package_name p, used FROM sync_spaces WHERE user_id = ?', [u.id]);
-    return { ...who, used: Number(u.used), limit: L.person,
+    const list = [...new Set([...keys, ...spaces].map(x => x.p))].filter(p => p !== STORE).sort().map(p => ({ package: p, used: Number(spaces.find(s => s.p === p)?.used ?? 0), limit: spaceOf.get(p) ?? L.app }));
+    // My Apps up to 1.2 shows only the two totals: what all apps use, of what they may use together.
+    return { ...who, used: Number(u.used), limit: list.reduce((n, a) => n + a.limit, 0) || L.app,
       devices: devices.map(d => ({ id: d.id, platform: d.platform, ...JSON.parse(open(key, `device|${d.id}`, d.about)), added: d.created_at, seen: d.used_at, thisOne: d.id === me.device })),
-      apps: [...new Set([...keys, ...spaces].map(x => x.p))].filter(p => p !== STORE).sort().map(p => ({ package: p, used: Number(spaces.find(s => s.p === p)?.used ?? 0) })) };
+      apps: list };
   }
 
   /** My Apps asks this after the person pressed Allow. */
@@ -131,10 +153,10 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       return { id: c.id, at: Math.min(c.at, now + 60000), data, size: L.extra + (data?.length ?? 0) }; // a clock far ahead must not win for ever
     });
     const out = await db.together(async q => {
-      const [u] = await q('SELECT id, data_key, used FROM account_users WHERE id = ? FOR UPDATE', [me.user]); need(u, 'Sign in again', 401, 'signed-out');
+      const [u] = await q('SELECT id, data_key FROM account_users WHERE id = ? FOR UPDATE', [me.user]); need(u, 'Sign in again', 401, 'signed-out');
       await q('INSERT IGNORE INTO sync_spaces (user_id, package_name, epoch) VALUES (?,?,?)', [me.user, me.package, randomBytes(8).toString('hex')]);
-      const [s] = await q('SELECT epoch, last FROM sync_spaces WHERE user_id = ? AND package_name = ?', [me.user, me.package]);
-      if (b.epoch && b.epoch !== s.epoch) return { reset: true, epoch: s.epoch };
+      const [s] = await q('SELECT epoch, last, used FROM sync_spaces WHERE user_id = ? AND package_name = ?', [me.user, me.package]);
+      if (b.epoch && b.epoch !== s.epoch) return { reset: true, epoch: s.epoch, ...told };
       const old = new Map((await q('SELECT item_id, seq, changed_at, device_id, size FROM sync_items WHERE user_id = ? AND package_name = ? AND item_id IN (?)', [me.user, me.package, list.map(c => c.id)])).map(r => [r.item_id, r]));
       const key = vault.unlock(u.id, u.data_key), rows = [], results = []; let last = Number(s.last), grew = 0, added = false;
       for (const c of list) {
@@ -143,30 +165,32 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
         grew += c.size - (o?.size ?? 0); added ||= !!c.data; results.push({ id: c.id, kept: false });
         rows.push([me.user, me.package, c.id, ++last, c.at, me.device, c.size, c.data && seal(key, place(me, c.id), c.data)]);
       }
-      need(grew <= 0 || !added || Number(u.used) + grew <= L.person, 'Your account is full', 413, 'full');
+      need(grew <= 0 || !added || Number(s.used) + grew <= (spaceOf.get(me.package) ?? L.app), 'This app has no space left in your account', 413, 'full');
       for (const r of rows) await q('INSERT INTO sync_items (user_id, package_name, item_id, seq, changed_at, device_id, size, data) VALUES (?) ON DUPLICATE KEY UPDATE seq = VALUES(seq), changed_at = VALUES(changed_at), device_id = VALUES(device_id), size = VALUES(size), data = VALUES(data)', [r]);
       if (rows.length) {
         await q('UPDATE sync_spaces SET last = ?, used = used + ? WHERE user_id = ? AND package_name = ?', [last, grew, me.user, me.package]);
         await q('UPDATE account_users SET used = used + ? WHERE id = ?', [grew, me.user]);
       }
-      return { epoch: s.epoch, last, results, changed: rows.length > 0 };
+      return { epoch: s.epoch, last, results, changed: rows.length > 0, ...told };
     });
     if (out.changed) tell(l => l.user === me.user && l.package === me.package && l.device !== me.device, 'changed', { last: out.last });
     delete out.changed; return out;
   }
 
-  async function pull(me, params) {
+  async function pull(me, params, res) {
     const after = Number(params.get('after') ?? 0), epoch = params.get('epoch'); need(Number.isSafeInteger(after) && after >= 0, 'after must be a number');
     const [s] = await db.q('SELECT s.epoch, s.last, u.data_key FROM sync_spaces s JOIN account_users u ON u.id = s.user_id WHERE s.user_id = ? AND s.package_name = ?', [me.user, me.package]);
-    if (!s) return { epoch: null, last: 0, changes: [], more: false, ...((epoch || after) && { reset: true }) };
-    if ((epoch && epoch !== s.epoch) || after > Number(s.last)) return { reset: true, epoch: s.epoch, last: 0, changes: [], more: false };
+    if (!s) return { epoch: null, last: 0, changes: [], more: false, ...told, ...((epoch || after) && { reset: true }) };
+    if ((epoch && epoch !== s.epoch) || after > Number(s.last)) return { reset: true, epoch: s.epoch, last: 0, changes: [], more: false, ...told };
     // Which ones fit is decided from their sizes, so a page never loads more than it sends.
     const sizes = await db.q('SELECT seq, size FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? ORDER BY seq LIMIT ?', [me.user, me.package, after, L.batch + 1]);
     let n = 0, total = 0; while (n < Math.min(sizes.length, L.batch) && (n === 0 || total + sizes[n].size <= L.page)) total += sizes[n++].size;
-    if (!n) return { epoch: s.epoch, last: after, changes: [], more: false };
+    if (!n) return { epoch: s.epoch, last: after, changes: [], more: false, ...told };
+    until(res, await enter(total));
     const to = Number(sizes[n - 1].seq), key = vault.unlock(me.user, s.data_key);
-    const rows = await db.q('SELECT item_id, changed_at, device_id, data FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? AND seq <= ? ORDER BY seq', [me.user, me.package, after, to]);
-    return { epoch: s.epoch, last: to, more: n < sizes.length, changes: rows.map(r => ({ id: r.item_id, at: Number(r.changed_at), mine: r.device_id === me.device, data: r.data && open(key, place(me, r.item_id), r.data).toString() })) };
+    // Sorted here: the database can refuse to sort rows with 4 MB in them.
+    const rows = (await db.q('SELECT item_id, seq, changed_at, device_id, data FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? AND seq <= ?', [me.user, me.package, after, to])).sort((a, b) => Number(a.seq) - Number(b.seq));
+    return { epoch: s.epoch, last: to, more: n < sizes.length, ...told, changes: rows.map(r => ({ id: r.item_id, at: Number(r.changed_at), mine: r.device_id === me.device, data: r.data && open(key, place(me, r.item_id), r.data).toString() })) };
   }
 
   /** Stays open and says that something changed, never what. Whoever was away asks with the last number it has. */
@@ -179,11 +203,18 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   }
 
   // ---- the door
-  async function read(req) {
+  /** Its place is free again when the answer has left. An app that stops reading loses it after a minute. */
+  function until(res, leave) { if (res.destroyed) return leave(); res.on('close', leave); res.setTimeout(60000, () => res.destroy()); }
+  async function read(req, max = L.small) {
     need(/^application\/json\b/.test(req.headers['content-type'] ?? ''), 'Send JSON', 415);
-    const parts = []; let n = 0; for await (const p of req) { n += p.length; need(n <= L.body, 'Too much at once', 413, 'too-much'); parts.push(p); }
+    need(!(Number(req.headers['content-length']) > max), 'Too much at once', 413, 'too-much');
+    const parts = []; let n = 0; for await (const p of req) { n += p.length; need(n <= max, 'Too much at once', 413, 'too-much'); parts.push(p); }
     let b; try { b = JSON.parse(Buffer.concat(parts)); } catch { throw new Refused(400, 'That is not JSON'); }
     need(b && typeof b === 'object' && !Array.isArray(b), 'Send a JSON object'); return b;
+  }
+  /** Asks for a place before the first byte is taken in, so what waits stays with whoever sends it. */
+  async function readBig(req, res) {
+    until(res, await enter(Math.min(L.body, Number(req.headers['content-length'] ?? L.body)))); return read(req, L.body);
   }
   async function keyFrom(req) {
     const t = /^Bearer (ma_[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1]; need(t, 'Sign in first', 401, 'signed-out');
@@ -206,8 +237,8 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       const me = await keyFrom(req), store = () => need(me.package === STORE, 'Only My Apps can do that', 403, 'store-only');
       if (is('GET', '/v1/account')) return json(200, await account(me));
       if (is('GET', '/v1/listen')) return listen(me, req, res);
-      if (is('GET', '/v1/sync')) return json(200, await pull(me, url.searchParams));
-      if (is('POST', '/v1/sync')) return json(200, await push(me, await read(req)));
+      if (is('GET', '/v1/sync')) return json(200, await pull(me, url.searchParams, res));
+      if (is('POST', '/v1/sync')) return json(200, await push(me, await readBig(req, res)));
       if (is('POST', '/v1/sign-out')) return json(200, await signOut(me));
       if (is('POST', '/v1/sign-out-all')) { store(); return json(200, await signOutAll(me)); }
       if (is('POST', '/v1/apps')) { store(); return json(200, await allowApp(me, await read(req))); }
@@ -218,11 +249,13 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     } catch (e) {
       if (!(e instanceof Refused)) log(e);
       if (res.headersSent) return res.destroy();
-      if (!req.complete) res.setHeader('connection', 'close');
+      // The rest of what was being sent is let through and thrown away; hanging up on it could lose this answer on its way.
+      if (!req.complete && !(Number(req.headers['content-length']) <= L.body)) res.setHeader('connection', 'close');
       json(e.status || 500, { error: e instanceof Refused ? e.message : 'Something went wrong on the server', code: e.code && e instanceof Refused ? e.code : undefined });
     }
   });
-  server.requestTimeout = 60000; server.on('close', () => clearInterval(sweep));
+  server.requestTimeout = 5 * 60000; // 4 MB from a slow phone
+  server.on('close', () => clearInterval(sweep));
   server.hangUp = () => { for (const l of listeners) l.res.end(); };
   return server;
 }

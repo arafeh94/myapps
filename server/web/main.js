@@ -46,6 +46,7 @@ async function load() {
     await Promise.all(Object.keys(PLATFORMS).map(async p => {
       const r = await fetch(`/api/apps?platform=${p}`); if (!r.ok) throw new Error(r.status);
       for (const a of (await r.json()).apps) {
+        for (const r of a.releases) r.page = /^get=(https:\/\/\S+)$/m.exec(r.signed?.includes('\ninstall=package\n') ? r.signed : '')?.[1]; // it comes from its own page
         const old = all.get(a.package) || { ...a, on: {}, shots: {} }; old.on[p] = a.releases; old.shots[p] = a.screenshots; all.set(a.package, old);
       }
     }));
@@ -84,8 +85,8 @@ function card(a) {
   const on = has(a), p = on.includes(here) ? here : on.length === 1 ? on[0] : null, r = p ? last(a, p) : newest(a);
   const wrong = phone && here && !on.includes(here);
   return h('li', { class: 'card', own: a.color }, a.banner ? h('img', { class: 'banner', src: a.banner, alt: '', loading: 'lazy' }) : h('div', { class: 'banner' }), face(a),
-    h('div', {}, link(appPath(a), { class: 'name' }, a.name), h('span', { class: 'for' }, icon(p || on[0]), `${on.map(x => PLATFORMS[x]).join(', ')}, ${size(r.size)}`)),
-    wrong ? h('span', { class: 'for wrong' }, 'For your PC') : link(p ? r.file : appPath(a), { class: 'pill soft', 'aria-label': `Download ${a.name}` }, 'Download'));
+    h('div', {}, link(appPath(a), { class: 'name' }, a.name), h('span', { class: 'for' }, icon(p || on[0]), `${on.map(x => PLATFORMS[x]).join(', ')}${r.page ? '' : `, ${size(r.size)}`}`)),
+    wrong ? h('span', { class: 'for wrong' }, 'For your PC') : link(p ? r.page || r.file : appPath(a), { class: 'pill soft', 'aria-label': `${p && r.page ? 'Get' : 'Download'} ${a.name}` }, p && r.page ? 'Get' : 'Download'));
 }
 function home() {
   const words = chosen.search.trim().toLowerCase();
@@ -101,15 +102,15 @@ function home() {
 function appHead(a) {
   const on = has(a), p = on.includes(here) ? here : on[0], r = last(a, p);
   return h('div', { class: 'wide about' }, h('div', {}, h('div', { class: 'who' }, face(a), h('div', {}, h('h1', {}, a.name), h('p', { class: 'tag' }, a.tagline), facts(r, p, 'desk'))), facts(r, p, 'thin'),
-    h('div', { class: 'row' }, (phone && on.includes(here) ? [here] : on).map(x => link(last(a, x).file, { class: 'pill' }, `Download for ${PLATFORMS[x]}`)), on.includes('android') && a.package !== STORE && h('span', { class: 'muted desk' }, 'Or open it in My Apps on your phone'))),
+    h('div', { class: 'row' }, (phone && on.includes(here) ? [here] : on).map(x => link(last(a, x).page || last(a, x).file, { class: 'pill' }, `${last(a, x).page ? 'Get' : 'Download'} for ${PLATFORMS[x]}`)), on.includes('android') && a.package !== STORE && h('span', { class: 'muted desk' }, 'Or open it in My Apps on your phone'))),
     on.includes('android') && code(appPath(a), 'Scan with your phone'));
 }
-const facts = (r, p, cls) => h('dl', { class: `facts ${cls}` }, [['Version', r.versionName], ['Size', size(r.size)], [PLATFORMS[p], p === 'android' ? ANDROID[r.minOs] || `API ${r.minOs}` : r.minOs >= 22000 ? '11' : '10+']].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))));
+const facts = (r, p, cls) => h('dl', { class: `facts ${cls}` }, [['Version', r.versionName], ...(r.page ? [] : [['Size', size(r.size)]]), [PLATFORMS[p], p === 'android' ? ANDROID[r.minOs] || `API ${r.minOs}` : r.minOs >= 22000 ? '11' : '10+']].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))));
 function appBody(a) {
   const p = has(a).includes(here) ? here : has(a)[0], r = last(a, p), old = a.on[p].slice(1), shots = a.shots[p] || [];
   return h('div', { class: `wide more${shots.length ? '' : ' bare'}` }, shots.length > 0 && h('div', { class: 'shots', tabindex: 0, role: 'group', 'aria-label': 'Screenshots' }, shots.map((s, i) => h('img', { src: s, alt: `${a.name}, screenshot ${i + 1}` }))),
     h('div', { class: 'side' }, h('section', { class: 'box' }, h('h2', {}, "What's new"), h('p', { class: 'muted date' }, `Version ${r.versionName}, ${day(r.date, true)}`), h('p', {}, r.notes),
-      old.length > 0 && h('details', {}, h('summary', {}, 'Older versions'), h('ul', {}, old.map(o => h('li', {}, `${o.versionName}, ${day(o.date, true)}`, link(o.file, { 'aria-label': `Download version ${o.versionName}` }, 'Download')))))),
+      old.length > 0 && h('details', {}, h('summary', {}, 'Older versions'), h('ul', {}, old.map(o => h('li', {}, `${o.versionName}, ${day(o.date, true)}`, !o.page && link(o.file, { 'aria-label': `Download version ${o.versionName}` }, 'Download')))))),
     h('section', { class: 'box' }, h('h2', {}, 'About this app'), h('p', {}, a.description), h('span', { class: 'chip' }, a.category.replace(/s$/, '')))));
 }
 function getPage() {

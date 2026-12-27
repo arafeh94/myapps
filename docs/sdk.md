@@ -32,7 +32,8 @@ the request to a service. Services are separate and can be added or restarted on
 
 ## Assumed until the user says otherwise
 - Every app's data is encrypted the same way.
-- 100 MB for each person.
+- 100 MB for each app of a person. It is a ceiling: nothing is reserved. `cloud/apps.json` can give one app another one:
+  `{ "package": "com.arafeh.crew", "megabytes": 200 }` in place of its name.
 - Sleeping Android phones are woken with Google's push service, which only carries "something changed".
 - When two devices change the same item, the newer change wins.
 - An app asks for sign-in only when a feature needs it.
@@ -47,13 +48,43 @@ the request to a service. Services are separate and can be added or restarted on
 - **Sync:** every change gets the next number for that person and app. A device sends changes, is told "something
   changed", and asks for everything after the last number it has. Missed signals therefore lose nothing. Changes made
   offline wait on the device. Deleted items leave a marker, so an old device can't bring them back.
-- **Limits:** a size limit for each item, person and app, and a limit on requests, because anyone can make an account.
+- **Limits:** a size limit for each item and app, and a limit on requests, because anyone can make an account. See below.
 - **Data:** HeatWave, database `apps`, tables `account_*` and `sync_*`. The public store's login can't read them.
+
+## Limits
+
+| What | Now | Where |
+|---|---|---|
+| An item | 4 MB of UTF-8 (512 KB before December 2026) | `LIMITS.item` in `cloud/app.js` |
+| One app of one person | 100 MB | `LIMITS.app`, or `cloud/apps.json` |
+| What an app sends at once | 25 MB, because a byte can take six in JSON. All other questions: 64 KB | `LIMITS.body` |
+| One page of changes | 4 MB, or one item | `LIMITS.page` |
+| Worked on at once | 20 MB; the rest waits its turn, up to 15 seconds, then hears `busy` (503) and tries again | `LIMITS.busy` |
+
+- **Apps never write the number down.** Every answer about sync has `"limits": { "item": 4194304 }`, and the SDK gives it as `ItemLimit` or
+  `itemLimit`. A server that doesn't say it allows 512 KB. To know it before anything is sent, the SDK asks for the changes after
+  9007199254740991, a number that is never reached.
+- On Android the installed My Apps passes on only so much at once, and says it in the answer's Bundle as `most`. My Apps up to 1.2 doesn't, and
+  takes 8 MB, so there the limit stays 512 KB until My Apps is updated.
+- An item that is too big for the server of that moment waits on the device, and everything else goes on.
+- When an app is full (`full`, 413), what it deleted is sent first, which makes room for the rest.
+- Older versions of an app notice nothing: they ignore `limits`, and only ever get their own app's items. `/v1/account` says the limit of
+  each app; its `limit` for the whole account is their sum, for My Apps up to 1.2.
+- **Memory:** `node cloud/test/load.js 40` sends and gets 4 MB on 40 connections at once. Measured on Windows: about 320 MB at most, and it runs
+  out of memory without the turns. The pod has 512 MB.
+- **Database:** an item is sent to it as hex, so 4 MB needs a `max_allowed_packet` of a little over 8 MB. When it is smaller the server starts
+  with a lower limit and says so in its log. A `MEDIUMBLOB` holds 16 MB.
 
 ## How an app asks My Apps on Windows
 - My Apps listens on a pipe that only this Windows user can open (`Broker.cs`). One line of JSON each way: `want` is `key` or `open`.
 - My Apps looks up which program is asking. It must be the installed copy of that store app, at the path in the signed release. A change of
   `path` in a release therefore changes who may ask.
+- An app in a Windows package (MSIX) gets a new folder with every version. Its release names the package family instead, and My Apps asks Windows
+  about the process: the family must be that one, and the program must be the one the release names, in that package's own folder. The family
+  alone is not enough, because Windows also gives it to other programs that the app starts, such as WebView2.
+- It doesn't matter how a packaged app was installed. My Apps is never needed to get, update or run it, only to sign in.
+- The SDK does nothing with My Apps until the app calls `SignIn` or `OpenMyApps`, or asks `HasMyApps`.
+- Tried from inside a real package: the pipe, `%LOCALAPPDATA%\Programs\MyApps`, DPAPI, and starting a program, which then runs outside the package.
 - The SDK checks that the program at the other end is the installed My Apps, so nothing else can hand out a key to its own account.
 - The SDK starts My Apps when it is not running. With "Start with Windows" off, My Apps closes again within a minute or so.
 

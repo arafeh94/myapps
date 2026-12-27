@@ -14,7 +14,8 @@ A private app store for my own apps. One server, and a native app for each platf
 | `store/` | How My Apps itself looks in the store |
 
 The SDK that other apps include is its own project: https://github.com/arafeh94/myapps-sdk. Keep it in `~/Projects/myapps-sdk`, or set
-`MYAPPS_SDK`; its full test is here, because it needs the server: `python cloud/test/sdk-windows/run.py`.
+`MYAPPS_SDK`; its full tests are here, because they need the server: `python cloud/test/sdk-windows/run.py` (.NET Framework and .NET 8) and
+`python cloud/test/sdk-android/run.py` (on this PC, no phone).
 
 Address: https://ocivm0.tail663633.ts.net:10000. Anyone can open it and download (Tailscale Funnel); only publishing is private, over SSH.
 Short link to share: https://is.gd/appstor (it can't be edited, so a new address needs a new short link).
@@ -52,7 +53,7 @@ Everything is for one user, in `%LOCALAPPDATA%\Programs`, without admin rights. 
 (`windows/art/release.pem`). It hides releases whose signature is wrong and checks the file before running or copying it, so a
 break-in on the server can't put a program on a PC. The installed version is read from the .exe itself.
 
-A Windows app can be sent in three shapes, and the person sees no difference:
+A Windows app can be sent in three shapes, and the person sees no difference (for a fourth, see below):
 
 - **One .exe.** The store puts it in place (`copy`), or it installs itself (`self`).
 - **A folder** (`folder`), packed as one zip. The store unpacks the new version beside the old one, closes the app, and swaps the two folders in
@@ -60,6 +61,11 @@ A Windows app can be sent in three shapes, and the person sees no difference:
   update and stays after an uninstall. If the PC is switched off in the middle, the next start puts it right.
 - **An installer** (`setup` or `msi`), for apps that need one. The store starts it, checks that the app is there, and later starts the app's
   own uninstaller. It can't undo what an installer did, so prefer a folder.
+
+**An app in a Windows package** (`package`) isn't sent at all. The release is signed like the others, but only says how to know the app: its package
+family, the program inside it and the page it comes from. The store lists it, offers that page (Get), sees which version is there, opens it, and lets it
+sign in, however it was installed. It never installs, updates or removes it: the app updates itself, and Windows removes it. My Apps before 1.4 doesn't show
+these apps.
 
 It updates apps after five minutes without mouse or keyboard, and never one whose window is open.
 A raised `<Version>` in `windows/MyApps.csproj` is a new version of the store. Settings, log: `%LOCALAPPDATA%\MyApps`.

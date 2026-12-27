@@ -24,6 +24,8 @@ export async function openDb(env = process.env) {
       const sql = (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).replace(/--.*$/gm, '');
       for (const s of sql.split(';').map(x => x.trim()).filter(Boolean)) await pool.query(s);
     },
+    /** The biggest item the database takes in one go: an item is sent to it as hex, so it needs twice the room. */
+    async biggest() { const [r] = await on(pool)('SELECT @@max_allowed_packet n'); return Math.floor(Number(r.n) / 2) - 64 * 1024; },
     close: () => pool.end(),
   };
 }
