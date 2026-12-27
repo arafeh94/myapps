@@ -8,7 +8,7 @@ import { hashToken, newId, newToken, open, seal } from './vault.js';
 export const STORE = 'com.arafeh.myapps';
 const MB = 1024 * 1024;
 // app: what one app may save for one person. body: one item as JSON, where a letter can take six (\u0001), so every item that is not too big
-// fits. busy: how much text may be worked on at once; each MB of it takes about 12 MB of the pod's 512 (test/load.js measures it).
+// fits. busy: how much text may be worked on at once; each MB of it takes about 12 MB of the pod's 1024 (test/load.js measures it).
 // way: how much may be coming in or leaving at once. That takes only its own size, however long a slow phone needs, and nothing of busy.
 // boxes: the same for questions and answers of the AI (test/load-ai.js measures all together). A big one has to be here within `send`.
 // one, oneBoxes: how much of way and boxes one person may have; the rest of theirs waits outside, in nobody's way.

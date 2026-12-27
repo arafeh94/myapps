@@ -17,8 +17,8 @@ spec:
         - name: server
           image: node:24-alpine
           workingDir: /app
-          # Both keep the memory down when much is sent at once (cloud/test/load-ai.js): the young part of the heap stays small, and app.js may clean up itself.
-          command: ["node", "--max-semi-space-size=4", "--expose-gc", "server.js"]
+          # These keep the memory down when much is sent at once (cloud/test/load-ai.js): the heap is as big as in that test and not half of the pod, its young part stays small, and app.js may clean up itself.
+          command: ["node", "--max-old-space-size=256", "--max-semi-space-size=4", "--expose-gc", "server.js"]
           envFrom: [{secretRef: {name: cloud}}]
           env:
             - {name: GOOGLE_WEB, value: "106179346401-5dc9vgmi5v00scoo15ivrbsrtsao4s2a.apps.googleusercontent.com"}
@@ -33,7 +33,7 @@ spec:
             timeoutSeconds: 5
           resources:
             requests: {memory: 64Mi}
-            limits: {memory: 512Mi}
+            limits: {memory: 1Gi}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: app, mountPath: /app, readOnly: true}

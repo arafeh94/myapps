@@ -162,7 +162,7 @@ cluster's secret `cloud`, and its addresses are never logged. To change it, run 
 folder or the database rights are missing. `Not found`: the server is from before Files.
 
 **Memory:** files hardly add anything at rest, and about 1.5 MB for each one on its way. With every place of sync, AI and Files taken at once
-(`ONLY=three node cloud/test/load-ai.js`) it was 415 MB at most of the pod's 512. `kubectl top` can show more after big files: that is the disk's cache, which is given back.
+(`ONLY=three node cloud/test/load-ai.js`) it was 415 MB at most of the pod's 1024. `kubectl top` can show more after big files: that is the disk's cache, which is given back.
 At the speed of the way from the internet Files takes next to nothing from sync and AI. With 100 MB/s, only possible inside the server's network, sync drops to about a third, and waits up to 17 seconds.
 
 ## 6. Trying it without the real server

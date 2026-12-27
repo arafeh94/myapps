@@ -3,7 +3,7 @@
 // ONLY=three: sync and AI together, without Files, with it, and without again, as the database gets slower by itself. With it means every place of Files taken too, by 20 others who send and get, a third of what they get slowly. FILES_PACE=6: with that many MB/s for all of it. MYSQL_FLAGS=--innodb-flush-log-at-trx-commit=0: the
 // database doesn't wait for the disk, which it shares with Files here and not in the real place.
 // 300 people: a PC with its line and its account's listener, and a phone that listens. The questions and answers are the biggest that are allowed.
-// The server runs apart, with the heap that Node gives itself in the pod (256 MB of its 512). What it says is all of its memory, looked at 50 times a second.
+// The server runs apart, with the heap that it has in the pod (deploy/cloud.yaml: 256 MB of its 1024). What it says is all of its memory, looked at 50 times a second.
 import { fork } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';

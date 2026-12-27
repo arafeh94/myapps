@@ -73,7 +73,7 @@ the request to a service. Services are separate and can be added or restarted on
 - Older versions of an app notice nothing: they ignore `limits`, and only ever get their own app's items. `/v1/account` says the limit of
   each app; its `limit` for the whole account is their sum, for My Apps up to 1.2.
 - **Memory:** `node cloud/test/load.js 40` sends and gets 4 MB on 40 connections at once. Measured on Windows: about 320 MB at most, and it runs
-  out of memory without the turns. The pod has 512 MB. `node cloud/test/load-ai.js` measures sync together with "AI for apps", 300 people with a PC and a phone each, and who drops off in the middle.
+  out of memory without the turns. The pod has 1 GB, of which Node's heap may take 256 MB. `node cloud/test/load-ai.js` measures sync together with "AI for apps", 300 people with a PC and a phone each, and who drops off in the middle.
 - **Database:** an item is sent to it as hex, so 4 MB needs a `max_allowed_packet` of a little over 8 MB. When it is smaller the server starts
   with a lower limit and says so in its log. A `MEDIUMBLOB` holds 16 MB.
 

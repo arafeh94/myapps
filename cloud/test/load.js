@@ -1,5 +1,5 @@
 // How much memory the server needs when many devices send and get 4 MB at the same moment:   node test/load.js [how many at once]
-// It gets the heap that Node gives itself in the pod (256 MB of its 512). The pod's limit is 512 MB for everything.
+// It gets the heap that it has in the pod (deploy/cloud.yaml: 256 MB). The pod's limit is 1 GB for everything.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
