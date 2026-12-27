@@ -24,9 +24,6 @@ export async function openDb(env = process.env) {
     latest: async (p, platform) => (await q('SELECT * FROM playstore_releases WHERE package_name = ? AND platform = ? ORDER BY version_code DESC LIMIT 1', [p, platform]))[0],
     addRelease: r => q(`INSERT INTO playstore_releases (package_name, platform, version_code, version_name, notes, file, size, sha256, cert_sha256, min_os)
       VALUES (?,?,?,?,?,?,?,?,?,?)`, [r.package, r.platform, r.versionCode, r.versionName, r.notes, r.file, r.size, r.sha256, r.cert, r.minOs]),
-    saveDevice: d => q(`INSERT INTO playstore_devices (id, model, platform, os, installed) VALUES (?,?,?,?,?)
-      ON DUPLICATE KEY UPDATE model = VALUES(model), platform = VALUES(platform), os = VALUES(os), installed = VALUES(installed), last_seen = CURRENT_TIMESTAMP`,
-      [d.id, d.model, d.platform, d.os, JSON.stringify(d.installed)]),
     close: () => pool.end(),
   };
 }

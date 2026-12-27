@@ -5,7 +5,8 @@ description: Publish an app, or a new version of one, to My Apps, the user's pri
 
 # Publish an app to My Apps
 
-My Apps is the user's own store: https://ocivm0.tail663633.ts.net:8445 (only over Tailscale).
+My Apps is the user's own store: https://ocivm0.tail663633.ts.net:10000. **It is public: anyone can download what you publish.**
+Before an app's first publish, check that nothing private is inside it (passwords, keys, personal data).
 Project: `C:\Users\Arafeh\AndroidStudioProjects\MyApps`. Publishing goes over SSH (`ssh ocivm0`) and
 **only** through the command below. There is no upload address, and none may be added.
 

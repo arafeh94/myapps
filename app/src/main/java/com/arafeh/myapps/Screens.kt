@@ -87,7 +87,7 @@ private fun checked(ms: Long): String {
 
 private class Actions(val store: Store, val open: (String) -> Unit, val uninstall: (String) -> Unit, val show: (String) -> Unit)
 
-@Composable fun StoreScreen(store: Store, tab: Int, setTab: (Int) -> Unit, open: (String) -> Unit, uninstall: (String) -> Unit, tailscale: () -> Unit, darkHeader: (Boolean) -> Unit) {
+@Composable fun StoreScreen(store: Store, tab: Int, setTab: (Int) -> Unit, open: (String) -> Unit, uninstall: (String) -> Unit, darkHeader: (Boolean) -> Unit) {
     val s by store.state.collectAsState()
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -100,7 +100,7 @@ private class Actions(val store: Store, val open: (String) -> Unit, val uninstal
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 tab == 2 && page == null -> Settings(store, s)
-                s.offline -> Offline(s.loading, tailscale, store::load)
+                s.offline -> Offline(s.loading, store::load)
                 s.apps == null -> Skeleton()
                 shown != null -> AppPage(shown, s, act, { page = null }, { page = null; searching = true })
                 searching -> Search(s, act) { searching = false }
@@ -328,12 +328,11 @@ private fun line(a: StoreApp, s: StoreState) = when (statusOf(a, s.installed[a.i
     }
 }
 
-@Composable private fun Offline(trying: Boolean, tailscale: () -> Unit, again: () -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+@Composable private fun Offline(trying: Boolean, again: () -> Unit) = Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
     Image(painterResource(R.drawable.tower), null, Modifier.size(240.dp, 260.dp))
-    Words("Can't reach your store", 22, bold = true, align = TextAlign.Center)
-    Words("Turn on Tailscale, then try again.", 15, LocalPalette.current.muted, align = TextAlign.Center)
-    Pill("Open Tailscale", Modifier.width(200.dp).padding(top = 8.dp), onClick = tailscale)
-    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(enabled = !trying, role = Role.Button, onClick = again).padding(horizontal = 16.dp), Alignment.Center) { Words(if (trying) "Trying" else "Try again", 15, LocalPalette.current.accent, true) }
+    Words("Can't reach the store", 22, bold = true, align = TextAlign.Center)
+    Words("Check your connection, then try again.", 15, LocalPalette.current.muted, align = TextAlign.Center)
+    Pill(if (trying) "Trying" else "Try again", Modifier.width(200.dp).padding(top = 8.dp), onClick = { if (!trying) again() })
 }
 
 @Composable private fun Skeleton() {

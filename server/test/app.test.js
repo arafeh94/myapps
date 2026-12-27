@@ -9,13 +9,13 @@ import { publish } from '../publish.js';
 
 // Set DB_HOST and the other DB_ variables to run these against a real MySQL; otherwise memory stands in for it.
 async function memoryDb() {
-  const apps = new Map(), rel = []; const devices = new Map();
-  return { devices, ping: async () => 1, apps: async () => [...apps.values()], app: async p => apps.get(p),
+  const apps = new Map(), rel = [];
+  return { ping: async () => 1, apps: async () => [...apps.values()], app: async p => apps.get(p),
     saveApp: async a => apps.set(a.package, { ...a, package_name: a.package }),
     releases: async pf => rel.filter(r => r.platform === pf).sort((a, b) => b.version_code - a.version_code),
     latest: async (p, pf) => rel.filter(r => r.package_name === p && r.platform === pf).sort((a, b) => b.version_code - a.version_code)[0],
     addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, created_at: new Date() }),
-    saveDevice: async d => devices.set(d.id, d), close: async () => {} };
+    close: async () => {} };
 }
 const P = 'com.test.sample', cert = 'a'.repeat(64);
 let db, dir, server, base;
@@ -71,8 +71,15 @@ test('nothing can be published over the web', async () => {
 test('paths outside the store are refused', async () => {
   for (const u of ['/files/..%2f..%2fetc/passwd', `/files/${P}/..%2f1.apk`, '/files/com.test.sample/android-9.apk', '/nope']) assert.equal((await fetch(base + u)).status, 404);
 });
-test('a phone reports what it has, and can report again', async () => {
-  const body = v => JSON.stringify({ id: '11111111-2222-3333-4444-555555555555', model: 'Pixel', platform: 'android', os: '17', installed: [{ package: P, versionCode: v }] });
-  for (const v of [1, 2]) assert.equal((await fetch(`${base}/api/devices`, { method: 'POST', body: body(v) })).status, 200);
-  assert.equal((await fetch(`${base}/api/devices`, { method: 'POST', body: '{' })).status, 400);
+test('visitors can only read', async () => {
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'])
+    for (const p of ['/api/apps?platform=android', '/api/devices', `/files/${P}/icon.png`, '/get/android'])
+      assert.equal((await fetch(base + p, { method, body: '{}', redirect: 'manual' })).status, 404, `${method} ${p}`);
+});
+
+test('the web version is served, and only its own files', async () => {
+  for (const p of ['/', '/get', `/app/${P}`]) { const r = await fetch(base + p); assert.equal(r.status, 200, p); assert.match(r.headers.get('content-type'), /text\/html/); assert.match(r.headers.get('content-security-policy'), /script-src 'self'/); }
+  for (const f of ['main.js', 'style.css', 'qrcode.mjs', 'inter.woff2', 'tower-light.svg', 'tower-dark.svg', 'laptop.svg', 'stack.svg', 'icon.png']) assert.equal((await fetch(`${base}/web/${f}`)).status, 200, f);
+  for (const p of ['/web/', '/web/..%2fserver.js', '/web/index.html', '/web/db.js', '/app/x', '/web']) assert.equal((await fetch(base + p)).status, 404, p);
+  const tag = (await fetch(`${base}/web/main.js`)).headers.get('etag'); assert.equal((await fetch(`${base}/web/main.js`, { headers: { 'if-none-match': tag } })).status, 304);
 });

@@ -71,7 +71,6 @@ class Prefs(context: Context) {
     var wifiOnly get() = p.getBoolean("wifi", false); set(v) = p.edit().putBoolean("wifi", v).apply()
     var checkedAt get() = p.getLong("checked", 0); set(v) = p.edit().putLong("checked", v).apply()
     var notified: String get() = p.getString("notified", "")!!; set(v) = p.edit().putString("notified", v).apply()
-    val deviceId: String get() = p.getString("device", null) ?: UUID.randomUUID().toString().also { p.edit().putString("device", it).apply() }
 }
 
 /** One store for the whole process: the list, what is installed, and the downloads in progress. */
@@ -94,11 +93,10 @@ class Store(private val app: Application) {
             prefs.checkedAt = System.currentTimeMillis()
             state.update { it.copy(apps = apps, offline = false, loading = false, checkedAt = prefs.checkedAt) }
             readInstalled()
-            report()
             true
         } catch (e: CancellationException) {
             state.update { it.copy(loading = false) }; throw e
-        } catch (e: Exception) { // no network, Tailscale off, or a broken answer
+        } catch (e: Exception) { // no network, server down, or a broken answer
             android.util.Log.w("MyApps", "Can't read the store", e)
             state.update { it.copy(offline = true, loading = false) }
             false
@@ -199,14 +197,6 @@ class Store(private val app: Application) {
             if (!finished) try { installer.abandonSession(id) } catch (_: Exception) { }
         }
     }
-
-    private suspend fun report() = try {
-        withContext(Dispatchers.IO) {
-            val list = JSONArray(state.value.installed.map { (p, i) -> JSONObject().put("package", p).put("versionCode", i.versionCode) })
-            val body = JSONObject().put("id", prefs.deviceId).put("model", Build.MODEL.take(80)).put("platform", "android").put("os", Build.VERSION.RELEASE.take(20)).put("installed", list)
-            connect("/api/devices", body.toString()).text(); Unit
-        }
-    } catch (e: IOException) { android.util.Log.w("MyApps", "Can't report this phone", e); Unit }
 
     companion object {
         fun connect(path: String, body: String? = null): HttpURLConnection {

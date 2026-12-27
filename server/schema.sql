@@ -25,12 +25,3 @@ CREATE TABLE IF NOT EXISTS playstore_releases (
   UNIQUE KEY playstore_releases_version (package_name, platform, version_code),
   CONSTRAINT playstore_releases_app FOREIGN KEY (package_name) REFERENCES playstore_apps (package_name)
 ) DEFAULT CHARSET = utf8mb4;
-
-CREATE TABLE IF NOT EXISTS playstore_devices (
-  id           CHAR(36) CHARACTER SET ascii NOT NULL PRIMARY KEY,
-  model        VARCHAR(80)  NOT NULL,
-  platform     VARCHAR(10)  CHARACTER SET ascii NOT NULL,
-  os           VARCHAR(40)  NOT NULL,
-  installed    JSON         NOT NULL,
-  last_seen    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) DEFAULT CHARSET = utf8mb4;
