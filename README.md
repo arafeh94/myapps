@@ -35,6 +35,16 @@ cd server && npm install && npm test              # in memory; set DB_HOST, DB_U
 gradlew testDebugUnitTest assembleDebug -Pserver=http://10.0.2.2:8099    # the emulator's name for this PC
 ```
 
+On a test phone, with a pretend Google and no real account. Each run gets a phone of its own from `~/Projects/tools/android-emulator` and stops it at the end:
+
+```
+python cloud/test/ai-android/run.py               # "AI for apps" through Android itself, about a minute
+python cloud/test/joint/run.py --relay <folder>   # the whole way, with My Apps for Windows and Relay too, about 8 minutes
+```
+
+To look or tap yourself: `phone.py get`, then `drive.py <id> "open com.arafeh.myapps" read`, and `phone.py stop <id>`. Both have `--help`. What the runs tap is in
+`cloud/test/sign-in.txt` and `cloud/test/joint/*.txt`, one step on a line, and `drive.py <id> --file` does it alone. `cloud/test/testphone.py` is for a new test.
+
 ```
 dotnet build windows -c Release                  # windows/bin/Release/MyApps.exe
 python windows/test/run.py --shots pictures      # installs, updates, tampering, every screen; nothing touches your own apps

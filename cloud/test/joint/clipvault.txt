@@ -1,0 +1,6 @@
+# The real ClipVault for the first time: its keyboard is chosen already, and the person is signed in to My Apps. They allowed this app before, so My Apps does not ask.
+shell pm grant com.arafeh.clipvault.debug android.permission.READ_MEDIA_IMAGES
+ime com.arafeh.clipvault.debug/helium314.keyboard.latin.LatinIME
+open com.arafeh.clipvault.debug/com.arafeh.clipvault.ClipVaultActivity
+tap "Sign in" @30
+tap Start @30

@@ -1,0 +1,9 @@
+# "Answer from a new PC?": the screen of My Apps when the PC that answers is one this phone doesn't know. An app has asked for it with allowAi().
+see "Answer from a new PC?" @30
+see "Its code"
+read
+# My Apps ignores a tap in the first 0.7 s: it was meant for what was there before.
+shell sleep 1
+tap Allow
+gone "Answer from a new PC?"
+read
