@@ -6,7 +6,7 @@
   "category": "Tools",
   "color": "#2F5E56",
   "windows": {
-    "build": "dotnet build windows -c Release --nologo",
+    "build": "python windows/build.py",
     "exe": "windows/bin/Release/MyApps.exe",
     "install": "self",
     "path": "MyApps/MyApps.exe",
