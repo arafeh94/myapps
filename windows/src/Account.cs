@@ -100,7 +100,7 @@ sealed class Account
         }
         finally { door.Stop(); }
     }
-    static void OpenBrowser(string url)
+    internal static void OpenBrowser(string url)
     {
 #if TEST
         if (Hooks.Browser != null) { Hooks.Browser(url); return; }
@@ -164,6 +164,24 @@ sealed class Account
     /// <summary>Google asks again who it is, so an unlocked PC is not enough to delete everything.</summary>
     public async Task Delete(CancellationToken stop) { await Do(HttpMethod.Post, "/v1/delete-account", await AskGoogle(stop)); Forget(); }
     public async Task<string> KeyFor(string package) { var k = (string)(await Do(HttpMethod.Post, "/v1/apps", new() { ["app"] = package }))["key"]; _ = Refresh(); return k; }
+
+    // ---- for AI for apps: see AiLine
+
+    /// <summary>What the server calls this PC. Null until the list of devices was here once.</summary>
+    public string? PcId => Devices?.Find(d => d.ThisOne)?.Id;
+    internal Task<Dictionary<string, object>> Ai(HttpMethod m, string path, Dictionary<string, object>? body) => Do(m, "/v1/ai" + path, body);
+    /// <summary>The same without the window's thread, for the moment before Windows sleeps or My Apps closes.</summary>
+    internal Task LastWords(IEnumerable<string> paths, Dictionary<string, object> body)
+    {
+        var k = key; return Task.WhenAll(paths.Select(p => Task.Run(async () => { try { await Send(HttpMethod.Post, "/v1/ai" + p, body, k, default); } catch (Exception e) when (Expected(e)) { } })));
+    }
+    /// <summary>An answer that stays open.</summary>
+    internal async Task<HttpResponseMessage> AiLine(Dictionary<string, object> body, CancellationToken stop)
+    {
+        using var ask = new HttpRequestMessage(HttpMethod.Post, "/v1/ai/work") { Content = new StringContent(Json().Serialize(body), Encoding.UTF8, "application/json") }; ask.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        var a = await web.SendAsync(ask, HttpCompletionOption.ResponseHeadersRead, stop); if (a.IsSuccessStatusCode) return a;
+        using (a) { if (a.StatusCode == HttpStatusCode.Unauthorized) _ = Refresh(); throw new HttpRequestException($"/v1/ai/work: {(int)a.StatusCode}"); }
+    }
 
     async Task<Dictionary<string, object>> Do(HttpMethod m, string path, Dictionary<string, object>? body)
     {
