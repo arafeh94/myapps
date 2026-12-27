@@ -58,6 +58,8 @@ interface IRelay
     /// <param name="instructions">What the app wants done with them.</param>
     /// <param name="parts">The names of the answers when the app wants several, already checked.</param>
     Task<AiAnswer> Ask(AiModel model, string text, string? instructions, string[]? parts, CancellationToken stop);
+    /// <summary>Done when Relay has heard of everything that was stopped. My Apps waits for it before it closes, or the AI would go on for nobody.</summary>
+    Task Stopped { get; }
 }
 
 /// <summary>
@@ -177,6 +179,7 @@ sealed class RelayLink : IRelay
     public async Task<AiAnswer> Ask(AiModel model, string text, string? instructions, string[]? parts, CancellationToken stop)
     {
         var id = Interlocked.Increment(ref ids); Session? here = null; var asked = false;
+        using var stopped = stop.Register(() => { if (asked) lock (opening) Stopped = Task.WhenAll(Stopped, Cancel(here!, id)); }); // at once, because the window's thread may be busy closing
         try
         {
             if (key == null || !File.Exists(Exe) || checkedWith != Print()) throw new RelayProblem("it changed", true);
@@ -189,7 +192,7 @@ sealed class RelayLink : IRelay
                 using (a) return Answer(await Result(a, id, stop), parts);
             });
         }
-        catch (Exception e) when (stop.IsCancellationRequested) { if (asked) Cancel(here!, id); throw e as OperationCanceledException ?? new OperationCanceledException(stop); }
+        catch (Exception e) when (stop.IsCancellationRequested) { throw e as OperationCanceledException ?? new OperationCanceledException(stop); }
         catch (NoSession) { throw new RelayProblem("it lost the session", false); }
         catch (Exception e) when (e is HttpRequestException or IOException or ObjectDisposedException or WebException or OperationCanceledException) { session = null; throw new RelayProblem("it is not there: " + e.GetType().Name, !asked || e is HttpRequestException { InnerException: WebException { Status: WebExceptionStatus.ConnectFailure } }); }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or InvalidCastException) { throw new RelayProblem("it said something unknown", false); }
@@ -257,10 +260,11 @@ sealed class RelayLink : IRelay
         return new RelayProblem(kind, kind == "not_answer_only" && says.EndsWith("ask again, and it is checked first", StringComparison.Ordinal), kind == "answer_check_failed"); // again: its AI was updated just now
     }
 
+    public Task Stopped { get; private set; } = Task.CompletedTask;
     /// <summary>Stops what still runs there.</summary>
-    async void Cancel(Session at, int id)
+    async Task Cancel(Session at, int id)
     {
-        try { using var slow = new CancellationTokenSource(5000); using (await Task.Run(() => Send("notifications/cancelled", new() { ["requestId"] = id }, 0, at.Id, slow.Token))) { } }
+        try { using var slow = new CancellationTokenSource(5000); using (await Task.Run(() => Send("notifications/cancelled", new() { ["requestId"] = id }, 0, at.Id, slow.Token)).ConfigureAwait(false)) { } }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or RelayProblem or NoSession or FormatException) { }
     }
 }
