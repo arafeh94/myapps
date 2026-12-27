@@ -59,7 +59,7 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | An answer waits for the app | 60 s | `AI.keep` |
 | Questions open: one person (with answers that wait to be fetched) / everybody | 4 / 200 | `AI.open`, `AI.all` |
 | Boxes held: one person / all together | 1 MB / 8 MB. When all of it is full, answers that nobody fetched yet give way to somebody who has less in there; they end as `expired` | `AI.share`, `AI.room` |
-| Boxes over 64 KB coming in at once: one person / all together; the rest waits up to 15 s, then 503 `busy` | 0.75 MB / 4 MB, of the 14 MB that all may use | `LIMITS.oneBoxes`, `LIMITS.boxes` in `cloud/app.js` |
+| Boxes over 64 KB coming in at once: one person / all together; the rest waits up to 15 s, then 503 `busy` | 0.75 MB / 4 MB | `LIMITS.oneBoxes`, `LIMITS.boxes` in `cloud/app.js` |
 | A box over 64 KB has to arrive within / a smaller one | 12 s / 60 s, then 503 `busy` | `LIMITS.send` |
 | Who stops reading is cut off after | 30 s | `AI.stall` |
 | New questions: one app of a person / one person | 20 / 40 a minute | `AI.app`, `AI.person` |

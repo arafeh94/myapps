@@ -6,7 +6,7 @@ speaks like Claude Code; Google is a stand-in; the network is this PC. My Apps a
     ... --real 6                                    instead: that many questions to a real Claude, half in one text and half in four parts, with times, and one more
     ... --clipvault <debug apk>                     the real ClipVault in the place of the small app: spelling, styles and a reply, three questions. After --real, or
                                                     alone and then with the fake AI. --pictures <folder> keeps what the phone showed
-    ... --new-pc, --news 10                         only that part
+    ... --new-pc, --news 10, --held                       only that part
 
 Set JAVA_HOME. The test phone is one of its own (phone.py get), so it can run beside others.
 """
@@ -17,7 +17,7 @@ from PIL import Image
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = Path(__file__).resolve().parent; TOP = HERE.parents[2]; WIN = TOP / "windows"; PORT = int(os.environ.get("JOINT_PORT", 8198)); CONTROL = PORT - 1 # another one, to run beside another run
 JBR = Path(os.environ.get("JAVA_HOME") or r"C:\Program Files\Android\Android Studio\jbr"); SDK = Path(os.environ.get("ANDROID_HOME") or Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk")
-o = argparse.ArgumentParser(); o.add_argument("--relay", type=Path, required=True); o.add_argument("--sdk", type=Path, default=Path.home() / "Projects/myapps-sdk"); o.add_argument("--real", type=int, default=0); o.add_argument("--clipvault", type=Path); o.add_argument("--pictures", type=Path); o.add_argument("--new-pc", action="store_true"); o.add_argument("--news", type=int, default=0); o = o.parse_args()
+o = argparse.ArgumentParser(); o.add_argument("--relay", type=Path, required=True); o.add_argument("--sdk", type=Path, default=Path.home() / "Projects/myapps-sdk"); o.add_argument("--real", type=int, default=0); o.add_argument("--clipvault", type=Path); o.add_argument("--pictures", type=Path); o.add_argument("--new-pc", action="store_true"); o.add_argument("--held", action="store_true"); o.add_argument("--news", type=int, default=0); o = o.parse_args()
 work = Path(tempfile.mkdtemp(prefix="myapps-joint-")); root = work / work.name; local = root / "Local"; bin_ = local / "Relay/bin"; bin_.mkdir(parents=True); ai = work / "ai"; ai.mkdir(); (work / "temp").mkdir()
 me = local / "Programs/MyApps/MyApps.exe"; tests = work / "store/MyApps.exe"; home = work / "relay"; play = root / "play.txt"; settings = local / "MyApps/settings.json"; KEY = rf"Software\MyAppsTest\{root.name}"
 A, S, WHO = "com.arafeh.clipvault.debug", "com.arafeh.myapps", "sam"; QUESTION, ANSWER = "ZQQUESTION7731", "ZQ" + "ANSWER7731" # in every question and answer, to look for afterwards
@@ -206,11 +206,7 @@ def everything():
     start = len(calls()); a = ask("the first", how="hold=5000"); b = ask("the second", how="hold=5000"); x, y = end(a), end(b); c = calls()[start:]; check("two at once, each with its own answer", right(x, "the first") and right(y, "the second"), (x, y)); check("and at the same time", len(c) == 2 and abs(c[0]["at"] - c[1]["at"]) < 4500, c)
     check("an AI that fails", code(ask("x", how="error")) == "failed")
 
-    # An answer that the server has no room for yet: it lets the PC wait up to 25 seconds before it reads it
-    def held(what, least, seconds=60):
-        t = time.time(); tag = ask("held", how="bytes=200000"); j = end(tag, seconds); notes = [x for x in json.loads(tell("notes")) if x["what"] == "server" and x["path"].endswith("/answer") and x["from"] >= t * 1000]; took = max((x.get("to", 0) - x["from"] for x in notes), default=0)
-        check(what, right(j, "held", fill=200000) and took > least, f"{took / 1000:.1f} s, {len(notes)} times, status {[x.get('status') for x in notes]}" if right(j, "held", fill=200000) else j)
-    start = len(calls()); tell("fill"); time.sleep(1); held("the real server is full: the answer waits, and comes", 1000); tell("empty"); tell("hold", ms=24000); held("the server lets the answer wait for 24 seconds: it comes", 23000, 90); tell("hold", ms=0); check("the AI was asked once for each", len(calls()) == start + 2, len(calls()) - start)
+    held()
 
     def working(**more):
         """A question that the AI works on: its tag, and the AI's process."""
@@ -236,6 +232,13 @@ def everything():
 
     quit_store(); today = lambda s: next(a["Count"] for a in s["AiApps"] if a["Id"] == "com.arafeh.clipvault"); set_limit(lambda s: today(s) + 1); open_store(); becomes("one question is left today", "Ready", 60); check("it is answered", right(end(ask("last")), "last")); becomes("the day's limit", "Limit"); check("a question is refused", code(ask()) == "limit")
     check("the server had no error of its own", tell("errors") == "none", tell("errors"))
+
+def held():
+    """An answer that the server has no room for yet: it lets the PC wait up to 25 seconds before it reads it."""
+    def one(what, least, seconds=60):
+        t = time.time(); tag = ask("held", how="bytes=200000"); j = end(tag, seconds); notes = [x for x in json.loads(tell("notes")) if x["what"] == "server" and x["path"].endswith("/answer") and x["from"] >= t * 1000]; took = max((x.get("to", 0) - x["from"] for x in notes), default=0)
+        check(what, right(j, "held", fill=200000) and took > least, f"{took / 1000:.1f} s, {len(notes)} times, status {[x.get('status') for x in notes]}" if right(j, "held", fill=200000) else (j, notes, pc_log()[-300:]))
+    start = len(calls()); tell("fill"); time.sleep(1); one("the real server is full: the answer waits, and comes", 1000); tell("empty"); tell("hold", ms=24000); one("the server lets the answer wait for 24 seconds: it comes", 23000, 90); tell("hold", ms=0); check("the AI was asked once for each", len(calls()) == start + 2, len(calls()) - start)
 
 def news(times):
     """An app that listens before it looks at the AI has a line that doesn't tell about it. How long until it has one that does, from looking to the first news."""
@@ -339,7 +342,7 @@ def real():
 
 try:
     if o.real: o.starter = next(p for p in [o.relay / "claude.toml", o.relay.parent.parent / "starters/claude.toml"] if p.exists())
-    prepare(); (allowed() if o.real or o.clipvault or o.new_pc or o.news else everything()); o.news and news(o.news); o.new_pc and new_pc(); o.real and real(); o.clipvault and (clipvault(), syncs()); leaks()
+    prepare(); (allowed() if o.real or o.clipvault or o.new_pc or o.news or o.held else everything()); o.held and held(); o.news and news(o.news); o.new_pc and new_pc(); o.real and real(); o.clipvault and (clipvault(), syncs()); leaks()
     print(f"\n{passed} checks passed" + (f", {len(found)} WRONG: {'; '.join(found)}" if found else ""))
 except BaseException:
     if servers and servers.poll() is None: print("--- what passed last\n" + "\n".join(str(x) for x in json.loads(tell("notes"))[-15:]) + "\n" + tell("errors"))

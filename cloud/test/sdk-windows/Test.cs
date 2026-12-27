@@ -142,6 +142,11 @@ static class T
         try { a.Cloud.Save("big", new string('x', a.Cloud.ItemLimit + 1)); Check("too big is refused", false); } catch (ArgumentException) { Check("too big is refused", true); }
         try { a.Cloud.Save("a/b", ""); Check("a wrong id is refused", false); } catch (ArgumentException) { Check("a wrong id is refused", true); }
 
+        // A server that is full: 4 MB is refused, cut off half-way, or saved without anybody hearing it, and the same on its way to the other PC
+        Until("quiet before the trouble", () => a.Settled && b.Settled); Control("/trouble"); var full = new StringBuilder(); for (var i = 0; full.Length < 4000000; i++) full.Append(i).Append(' '); var item = full.ToString(); a.Put("full", item); a.Put("small", "s");
+        Until("4 MB arrives whole through a server that is full", () => b["full"] == item && b["small"] == "s" && a.Settled && b.Settled, 120); Check("after every kind of trouble", Control("/trouble-left") == "0"); Check("and stays the same on the PC that sent it", a["full"] == item && a.Count == b.Count);
+        a.Drop("full"); Until("gone again", () => b["full"] == null && a.Settled); Control("/calm");
+
         // A server from before the limits, with little space
         Until("quiet before the old server", () => a.Settled && b.Settled); Control("/old"); a.Put("huge", new string('h', 3000000)); a.Put("tiny", "t"); Until("an old server: what is too big for it waits, the rest goes on", () => b["tiny"] == "t" && a.Cloud.NotSent == 1 && a.Cloud.ItemLimit == Cloud.MaxItemBytes, 60);
         try { a.Cloud.Save("huge2", new string('h', 600000)); Check("and the app is told the smaller limit", false); } catch (ArgumentException) { Check("and the app is told the smaller limit", true); }
