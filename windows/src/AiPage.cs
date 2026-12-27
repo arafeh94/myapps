@@ -122,7 +122,7 @@ sealed partial class MainWindow
                 case RelayState.NoAi: Need("No AI is signed in", "Relay is ready. Sign in to Claude to start.", "Sign in", () => { try { ai.SignIn(); } catch (System.ComponentModel.Win32Exception e) { Log.Write(e); window.Say("The window to sign in did not open."); } }); break;
             }
             if (!fine) return;
-            var answers = ai.Model ?? ai.Chosen; model.Show(answers?.Key ?? "", answers?.Name ?? "Choose"); Put(modelText, ai.Model != null ? "Answers all apps" : ai.Chosen is { } gone ? gone.From != gone.Maker ? $"{gone.From} is not available" : "Not available. Choose another." : "Choose one to start."); limit.Show(ai.Settings.AiLimit.ToString(), ai.Settings.AiLimit.ToString()); var pcs = ai.Pcs; See(pcRow, pcs.Count > 1); if (pcs.Count > 1) { var one = ai.AnsweringPc; pc.Show(one?.Id ?? "", one?.Name ?? "Choose"); }
+            var answers = ai.Model ?? ai.Chosen; model.Show(answers?.Key ?? "", answers?.Name ?? "Choose"); Put(modelText, ai.Model != null ? ai.Unfit ? "Not available now" : "Answers all apps" : ai.Chosen is { } gone ? gone.From != gone.Maker ? $"{gone.From} is not available" : "Not available. Choose another." : "Choose one to start."); limit.Show(ai.Settings.AiLimit.ToString(), ai.Settings.AiLimit.ToString()); var pcs = ai.Pcs; See(pcRow, pcs.Count > 1); if (pcs.Count > 1) { var one = ai.AnsweringPc; pc.Show(one?.Id ?? "", one?.Name ?? "Choose"); }
             Rows(); if (ai.Key is { } key) Put(code, key.Code);
         }
 

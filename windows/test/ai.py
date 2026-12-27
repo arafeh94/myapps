@@ -103,7 +103,8 @@ try:
         del env["MYAPPS_TEST_RELAY_PROGRAM"]; home = work / "relay-home"; (home / "providers").mkdir(parents=True); [shutil.copy(o.relay / f, bin_ / f) for f in ("relay.exe", "relayw.exe", "fake-cli.exe") if (o.relay / f).exists()]; fake = bin_ / "fake-cli.exe"
         with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
         (home / "relay.toml").write_text(f"port = {port}\n"); (home / "routes.toml").write_text(""); (work / "secrets.json").write_text("{}"); env.update(RELAY_HOME=str(home), RELAY_SECRETS_FILE=str(work / "secrets.json"), RELAY_NO_TOAST="1", RELAY_EXE=str(bin_ / "relay.exe"), MYAPPS_TEST_RELAY=f"http://127.0.0.1:{port}")
-        for name, more in (("claude", f"[answer]\nrun = ['{fake}', \"--format\", \"jsonl\", \"--stdin-jsonl\", \"--mode\", \"answer\"]\n"), ("plain", "")):
+        answer = f"[answer]\nrun = ['{fake}', \"--format\", \"jsonl\", \"--stdin-jsonl\", \"--mode\", \"answer\"]\n" # fake-cli says at the start that it has no tools; it knows nothing of Relay's check, so only "unfit" is checked
+        for name, more in (("claude", answer), ("plain", ""), ("unfit", answer + 'check = { ANTHROPIC_BASE_URL = "{check_url}" }\n')):
             (home / f"providers/{name}.toml").write_text(f"""name = "{name}"
 run = ['{fake}', "--format", "jsonl", "--stdin-jsonl", "{{args}}"]
 prompt = "stdin-jsonl"
@@ -130,7 +131,7 @@ login_hint = "claude auth login"
         def up():
             try: return bool(get(f"http://127.0.0.1:{port}/health"))
             except Exception: return False
-        wait("a real Relay with its own folder", up, 30); shutil.rmtree(local / "MyApps", ignore_errors=True); t = store("ai-relay"); print("  ", t.strip().replace("\n", "\n   ")); check("the real Relay answers, refuses and fails as expected", t.count("ok ") == 5, t); wait("and stopped the AI when asked to", lambda: not processes(fake), 10)
+        wait("a real Relay with its own folder", up, 30); shutil.rmtree(local / "MyApps", ignore_errors=True); t = store("ai-relay"); print("  ", t.strip().replace("\n", "\n   ")); check("the real Relay answers, refuses and fails as expected", t.count("ok ") == 6, t); wait("and stopped the AI when asked to", lambda: not processes(fake), 10)
         if o.real:
             service.terminate(); service.wait(10); real = work / "relay-real"; (real / "providers").mkdir(parents=True); [shutil.copy(home / f, real) for f in ("relay.toml", "routes.toml")]; shutil.copy(o.relay.parent.parent / "starters/claude.toml", real / "providers"); env["RELAY_HOME"] = str(real); shutil.rmtree(local / "MyApps", ignore_errors=True); service = subprocess.Popen([str(bin_ / "relay.exe"), "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW); mine.append(service); wait("it runs with a real AI", up, 30); print(store("ai-real", seconds=400))
     print(f"\n{passed} checks passed")

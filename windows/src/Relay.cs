@@ -41,8 +41,11 @@ sealed class RelayLook(RelayState state, List<AiModel>? models = null, Dictionar
 /// <summary>One text, or with parts a text for each name that was asked for, in that order.</summary>
 sealed class AiAnswer(string text, List<KeyValuePair<string, string>>? parts = null) { public readonly string Text = text; public readonly List<KeyValuePair<string, string>>? Parts = parts; }
 
-/// <summary>Relay did not answer because of itself, not because of the question. Again: the question never got to an AI.</summary>
-sealed class RelayProblem(string what, bool again) : Exception(what) { public readonly bool Again = again; }
+/// <summary>
+/// Relay did not answer because of itself, not because of the question. Again: it is worth asking once more. Unfit: Relay tried the AI and found that it does
+/// more than answer, so it gets no questions until that is mended.
+/// </summary>
+sealed class RelayProblem(string what, bool again, bool unfit = false) : Exception(what) { public readonly bool Again = again, Unfit = unfit; }
 
 /// <summary>
 /// All that My Apps knows of Relay. An answer only ever comes from its answer-only mode: no tools, no files. When that is missing there is no
@@ -233,7 +236,7 @@ sealed class RelayLink : IRelay
 
     static AiAnswer Answer(Dictionary<string, object> result, string[]? parts)
     {
-        var text = string.Concat(Each(result["content"]).Select(c => c.TryGetValue("text", out var t) ? t as string : "")); if (result.TryGetValue("isError", out var bad) && bad is true) throw new RelayProblem(Kind(text), false);
+        var text = string.Concat(Each(result["content"]).Select(c => c.TryGetValue("text", out var t) ? t as string : "")); if (result.TryGetValue("isError", out var bad) && bad is true) throw Problem(text);
         var said = Account.Parse(text); if (said["mode"] as string != Mode) throw new RelayProblem("it was not in the answer-only mode", false); // then it is not to be believed
         if (parts != null)
         {
@@ -242,11 +245,16 @@ sealed class RelayLink : IRelay
         }
         return said["answer"] as string is { Length: > 0 } answer ? new AiAnswer(answer) : throw new RelayProblem("the answer is empty", false);
     }
-    /// <summary>Which kind of error, for the log. The rest of it could have a piece of the question.</summary>
-    static string Kind(string text)
+    /// <summary>
+    /// What an error means. Relay's own words for it are only believed where they begin, because further on there can be a piece of the question; for the
+    /// same reason only the kind goes to the log.
+    /// </summary>
+    internal static RelayProblem Problem(string text)
     {
-        foreach (var known in new[] { "no_answer_mode", "not_answer_only", "unknown mode" }) if (text.Contains(known)) return known;
-        try { return Account.Parse(text)["error"] is Dictionary<string, object> e && e["kind"] is string kind && Regex.IsMatch(kind, @"\A[a-z_]{1,20}\z") ? kind : "an error"; } catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException) { return "an error"; }
+        var kind = "an error"; var says = text;
+        try { if (Account.Parse(text)["error"] is Dictionary<string, object> e) { if (e["kind"] is string k && Regex.IsMatch(k, @"\A[a-z_]{1,20}\z")) kind = k; says = e["message"] as string ?? ""; } } catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException) { }
+        if (Regex.Match(says, @"\A(no_answer_mode|not_answer_only|answer_check_failed):") is { Success: true } known) kind = known.Groups[1].Value;
+        return new RelayProblem(kind, kind == "not_answer_only" && says.EndsWith("ask again, and it is checked first", StringComparison.Ordinal), kind == "answer_check_failed"); // again: its AI was updated just now
     }
 
     /// <summary>Stops what still runs there.</summary>

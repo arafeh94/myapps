@@ -115,8 +115,11 @@ sealed class AiForApps
     static string Today => Now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     public static int CountOf(AiApp a) => a.Day == Today ? a.Count : 0;
 
+    /// <summary>Relay found that the AI of the model does more than answer. After five minutes a question may try it again; Relay then looks again too.</summary>
+    public bool Unfit => Model is { } m && m.Provider == unfit.Provider && Now() < unfit.Until;
+    (string Provider, DateTime Until) unfit;
     /// <summary>Relay is there, and the model that has to answer.</summary>
-    public bool Able => Relay.State == RelayState.Ready && Model != null;
+    public bool Able => Relay.State == RelayState.Ready && Model != null && !Unfit;
     public string StateOf(StoreApp a) => !On ? Off : !a.Latest.AsksAi ? NotDeclared : !Able ? NoAi : OwnState(a);
     /// <summary>What counts for the app itself while this PC can answer.</summary>
     public string OwnState(StoreApp a) => EntryOf(a) is not { } e || !Allowed(e) ? NeedsAllow : CountOf(e) >= Settings.AiLimit ? Limit : Ready;
@@ -149,7 +152,7 @@ sealed class AiForApps
         try { await Wants(a, default, phone); } catch (Refusal e) { Log.Write("Allow from a phone: " + e.Code); } catch (OperationCanceledException) { } finally { wanting.Remove(id); }
     }
 
-    public void SetModel(string key) { Settings.AiModel = key; Settings.Save(); Say(); }
+    public void SetModel(string key) { Settings.AiModel = key; unfit = default; Settings.Save(); Say(); }
     public void SetLimit(int n) { Settings.AiLimit = n; Settings.Save(); Say(); }
 
     // ---- asking
@@ -170,12 +173,16 @@ sealed class AiForApps
         using var own = CancellationTokenSource.CreateLinkedTokenSource(stop); var me = (e, own); running.Add(me);
         try
         {
+            async Task<AiAnswer> Once()
+            {
+                var m = Model!; try { return await relay.Ask(m, text, instructions, parts, own.Token); } catch (RelayProblem p) when (p.Unfit) { Log.Write("Relay: " + p.Message); unfit = (m.Provider, Now().AddMinutes(5)); Say(); throw No(NoAi); }
+            }
             AiAnswer answer;
-            try { answer = await relay.Ask(Model!, text, instructions, parts, own.Token); }
+            try { answer = await Once(); }
             catch (RelayProblem p)
             {
                 Log.Write("Relay: " + p.Message); await Look(); own.Token.ThrowIfCancellationRequested(); if (!Able) throw No(NoAi); if (!p.Again) throw No(Failed); if (!Allowed(e)) throw No(NeedsAllow); // another model was picked
-                try { answer = await relay.Ask(Model!, text, instructions, parts, own.Token); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); throw No(Failed); }
+                try { answer = await Once(); } catch (RelayProblem again) { Log.Write("Relay, once more: " + again.Message); throw No(Failed); }
             }
             own.Token.ThrowIfCancellationRequested(); return Size(Reply(answer)) > MostAnswer ? throw No("answer-too-big") : answer;
         }
