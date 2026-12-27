@@ -26,8 +26,8 @@ class AccountTest {
         assertEquals(0, newDevices(setOf("me", "laptop"), now).size)
     }
     @Test fun appsReachOnlyTheirOwnData() {
-        listOf("GET /v1/sync?after=0", "GET /v1/sync?after=12&epoch=ab12", "POST /v1/sync", "GET /v1/listen", "POST /v1/sign-out").forEach { assertTrue(it, mayAsk(it)) }
-        listOf("GET /v1/account", "POST /v1/apps", "DELETE /v1/devices/1", "POST /v1/sign-out-all", "GET /v1/sync?after=0&epoch=a/../x", "GET /v1/sync?after=0\nX: y", "GET /v1/sync/../account", "").forEach { assertFalse(it, mayAsk(it)) }
+        listOf("GET /v1/sync?after=0", "GET /v1/sync?after=12&epoch=ab12", "POST /v1/sync", "GET /v1/listen", "GET /v1/listen?ai=1", "POST /v1/sign-out").forEach { assertTrue(it, mayAsk(it)) }
+        listOf("GET /v1/account", "POST /v1/apps", "DELETE /v1/devices/1", "POST /v1/sign-out-all", "GET /v1/sync?after=0&epoch=a/../x", "GET /v1/sync?after=0\nX: y", "GET /v1/sync/../account", "", "GET /v1/ai", "POST /v1/ai/questions", "GET /v1/ai/questions/0", "POST /v1/ai/allow", "DELETE /v1/ai/questions/0", "GET /v1/listen?ai=1/../ai", "GET /v1/listen?ai=2").forEach { assertFalse(it, mayAsk(it)) }
     }
     @Test fun saysWhenAndHowMuch() {
         val today = LocalDate.of(2026, 12, 27); fun at(s: String) = usedText(Instant.parse(s), today, ZoneOffset.UTC)

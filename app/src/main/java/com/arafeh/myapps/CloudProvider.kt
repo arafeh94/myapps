@@ -6,15 +6,24 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.StructPollfd
+import com.arafeh.myapps.ai.Ai
+import com.arafeh.myapps.ai.AiLook
+import com.arafeh.myapps.ai.AiProblem
+import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
 import kotlin.concurrent.thread
 
-/** What an app of the store may ask the server through My Apps: its own data, and nothing about the account or other apps. */
-fun mayAsk(what: String) = Regex("""GET /v1/listen|POST /v1/sync|POST /v1/sign-out|GET /v1/sync\?after=\d{1,18}(&epoch=[0-9a-f]{1,64})?""").matches(what)
+/** What an app of the store may ask the server through My Apps: its own data, and nothing about the account or other apps. Never /v1/ai: [Ai] asks there for it. */
+fun mayAsk(what: String) = Regex("""GET /v1/listen(\?ai=1)?|POST /v1/sync|POST /v1/sign-out|GET /v1/sync\?after=\d{1,18}(&epoch=[0-9a-f]{1,64})?""").matches(what)
 
 /** How much an app may ask at once, as much as the server takes: an item of 4 MB, of which each byte can take six in JSON. The SDK is told, and My Apps up to 1.2 took 8 MB. */
 const val MOST = 25 * 1024 * 1024
+/** Of a question for the AI, before it is known how much the PC takes: far more than that, as JSON. */
+private const val MOST_QUESTION = 512 * 1024
 
 /**
  * The door for the store's other apps on this phone. They need no internet permission and never see their key: My Apps adds it.
@@ -28,6 +37,10 @@ class CloudProvider : ContentProvider() {
         return when (method) {
             "state" -> Bundle().apply { putBoolean("signedIn", accounts.keyOf(pkg) != null); putString("name", accounts.state.value.name); putString("email", accounts.state.value.email) }
             "ask" -> ask(accounts, pkg, arg.orEmpty(), extras)
+            "ai-state" -> said(accounts.ai.state(pkg, accounts.keyOf(pkg)))
+            "ai-allow" -> said(accounts.ai.allow(pkg, accounts.keyOf(pkg)))
+            "ai-ask" -> askAi(accounts, pkg, arg.orEmpty(), extras)
+            "ai-cancel" -> Bundle().also { accounts.ai.cancel(pkg, arg.orEmpty()) }
             else -> throw IllegalArgumentException("Unknown: $method")
         }
     }
@@ -46,12 +59,40 @@ class CloudProvider : ContentProvider() {
         val (method, path) = what.split(' ')
         return try {
             val c = Accounts.request(method, path, key, if (method == "POST") body ?: "{}".toByteArray() else null)
-            if (path == "/v1/listen") c.readTimeout = 70_000 // the server says something every 25 seconds
+            if (path.startsWith("/v1/listen")) c.readTimeout = 70_000 // the server says something every 25 seconds
             val status = c.responseCode
             if (status == 401 || (path == "/v1/sign-out" && status == 200)) accounts.ended(pkg, key)
             accounts.lookNowAndThen()
             answer(status, (if (status < 400) c.inputStream else c.errorStream) ?: "{}".byteInputStream(), c.date) { c.disconnect() }
         } catch (_: IOException) { Bundle().apply { putInt("status", 0) } }
+    }
+
+    // ---------------- questions for the AI on the person's PC: docs/ai.md, section 5
+
+    private fun said(now: AiLook) = Bundle().apply { putString("state", now.state); putString("where", now.where); putInt("question", now.question); putInt("answer", now.answer); putBoolean("offline", now.offline) }
+
+    /** Answers at once with a pipe, in which the answer comes when it is there. */
+    private fun askAi(accounts: Accounts, pkg: String, id: String, extras: Bundle?): Bundle {
+        require(Regex("[0-9a-f]{32}").matches(id)) { "The id is wrong" }
+        @Suppress("DEPRECATION") val body = extras?.getParcelable<ParcelFileDescriptor>("body") ?: throw IllegalArgumentException("Nothing was asked")
+        val (read, write) = ParcelFileDescriptor.createReliablePipe(); var q: Ai.Question? = null
+        val wrong = try { q = accounts.ai.question(pkg, Accounts.storeName(pkg), accounts.keyOf(pkg) ?: throw AiProblem("signed-out"), id); null } catch (e: AiProblem) { e }
+        thread(name = "My Apps question") {
+            val said = try {
+                val text = ParcelFileDescriptor.AutoCloseInputStream(body).use { from -> (q ?: throw wrong!!).answer { try { from.readUpTo(MOST_QUESTION) } catch (_: IllegalArgumentException) { throw AiProblem("question-too-big") } } }
+                JSONObject().put("answer", text)
+            } catch (e: AiProblem) { JSONObject().put("error", e.code).put("message", e.message) }
+            try { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(said.toString().toByteArray()) } } catch (_: IOException) { /* the app no longer listens */ }
+        }
+        q?.let { watch(it, write) }
+        return Bundle().apply { putParcelable("body", read) }
+    }
+    /** Stops the question when the app closes its end of the pipe, or dies: nobody else would say so. */
+    private fun watch(q: Ai.Question, write: ParcelFileDescriptor) = thread(name = "My Apps question ends", isDaemon = true) {
+        try {
+            val end = arrayOf(StructPollfd().apply { fd = write.fileDescriptor; events = 0 }) // asks for nothing, so only the other end's closing is told
+            while (!q.over) if (Os.poll(end, 1000) > 0) { q.cancel(); break }
+        } catch (_: ErrnoException) { } catch (_: IllegalStateException) { /* closed here: it has been answered */ }
     }
 
     private fun answer(status: Int, from: InputStream, date: Long = 0, done: () -> Unit = {}): Bundle {
