@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { createApp } from '../app.js';
+import { publish } from '../publish.js';
+
+// Set DB_HOST and the other DB_ variables to run these against a real MySQL; otherwise memory stands in for it.
+async function memoryDb() {
+  const apps = new Map(), rel = []; const devices = new Map();
+  return { devices, ping: async () => 1, apps: async () => [...apps.values()], app: async p => apps.get(p),
+    saveApp: async a => apps.set(a.package, { ...a, package_name: a.package }),
+    releases: async pf => rel.filter(r => r.platform === pf).sort((a, b) => b.version_code - a.version_code),
+    latest: async (p, pf) => rel.filter(r => r.package_name === p && r.platform === pf).sort((a, b) => b.version_code - a.version_code)[0],
+    addRelease: async r => rel.push({ package_name: r.package, platform: r.platform, file: r.file, version_code: r.versionCode, version_name: r.versionName, notes: r.notes, size: r.size, sha256: r.sha256, cert_sha256: r.cert, min_os: r.minOs, created_at: new Date() }),
+    saveDevice: async d => devices.set(d.id, d), close: async () => {} };
+}
+const P = 'com.test.sample', cert = 'a'.repeat(64);
+let db, dir, server, base;
+before(async () => {
+  if (process.env.DB_HOST) { db = await (await import('../db.js')).openDb(); await db.migrate(); await db.migrate(); } else db = await memoryDb();
+  dir = await mkdtemp(path.join(tmpdir(), 'myapps-'));
+  server = createApp({ db, filesDir: dir }); await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => { server.close(); await db.close(); await rm(dir, { recursive: true, force: true }); });
+
+let n = 0;
+async function send(code, body, extra = {}, files = {}) {
+  const from = path.join(dir, `incoming-${n++}`); await mkdir(from);
+  await writeFile(path.join(from, `app.${extra.ext ?? 'apk'}`), body);
+  for (const [f, v] of Object.entries(files)) await writeFile(path.join(from, f), v);
+  await writeFile(path.join(from, 'manifest.json'), JSON.stringify({ package: P, name: 'Sample', tagline: 'Hi', description: 'Text', category: 'Tools', color: '#112233',
+    versionCode: code, versionName: `1.${code}`, notes: 'Café ✓', platform: 'android', ext: 'apk', minOs: 26, cert, sha256: createHash('sha256').update(body).digest('hex'), ...extra }));
+  return publish({ db, filesDir: dir, from });
+}
+test('publish, list and download', async () => {
+  await send(1, 'apk one', {}, { 'icon.png': 'png', 'shot-0.png': 'a', 'shot-1.png': 'b' });
+  await send(2, 'apk two'); // no pictures this time: the old ones stay
+  const { apps } = await (await fetch(`${base}/api/apps?platform=android`)).json(), a = apps.find(x => x.package === P);
+  assert.deepEqual(a.releases.map(r => r.versionCode), [2, 1]);
+  assert.equal(a.releases[0].notes, 'Café ✓'); assert.match(a.icon, /icon\.png\?v=\d+/); assert.equal(a.banner, null); assert.equal(a.screenshots.length, 2);
+  assert.equal(await (await fetch(base + a.releases[0].file)).text(), 'apk two');
+});
+test('old versions, other keys, damaged uploads and bad names are refused and leave nothing behind', async () => {
+  await assert.rejects(send(2, 'again'), /higher than 2/);
+  await assert.rejects(send(3, 'x', { cert: 'b'.repeat(64) }), /different key/);
+  await assert.rejects(send(3, 'x', { sha256: 'c'.repeat(64) }), /damaged/);
+  await assert.rejects(send(3, 'x', { package: '../../etc' }), /package/);
+  assert.deepEqual((await readdir(path.join(dir, P))).sort(), ['android-1.apk', 'android-2.apk', 'android-shot-0.png', 'android-shot-1.png', 'icon.png']);
+});
+test('each platform has its own versions, and only sees its own', async () => {
+  await assert.rejects(send(1, 'x', { platform: 'windows' }), /exe, msi, zip/);
+  await assert.rejects(send(1, 'x', { platform: 'toaster' }), /platform/);
+  await assert.rejects(send(9, 'x', { cert: '' }), /cert/);
+  const of = async p => (await (await fetch(`${base}/api/apps?platform=${p}`)).json()).apps.find(x => x.package === P);
+  assert.equal(await of('windows'), undefined);
+  await send(1, 'windows one', { platform: 'windows', ext: 'exe', minOs: 22000, cert: '' }, { 'shot-0.png': 'w' });
+  const w = await of('windows'), a = await of('android');
+  assert.deepEqual([w.releases.length, w.releases[0].minOs, w.screenshots.length], [1, 22000, 1]);
+  assert.deepEqual([a.releases.length, a.screenshots.length], [2, 2]);
+  assert.equal(await (await fetch(base + w.releases[0].file)).text(), 'windows one');
+  assert.equal((await fetch(`${base}/api/apps`)).status, 400);
+});
+test('nothing can be published over the web', async () => {
+  for (const method of ['PUT', 'POST', 'DELETE']) for (const u of [`/api/apps/${P}`, `/api/apps/${P}/releases`, `/files/${P}/3.apk`])
+    assert.equal((await fetch(base + u, { method, body: 'x' })).status, 404);
+});
+test('paths outside the store are refused', async () => {
+  for (const u of ['/files/..%2f..%2fetc/passwd', `/files/${P}/..%2f1.apk`, '/files/com.test.sample/android-9.apk', '/nope']) assert.equal((await fetch(base + u)).status, 404);
+});
+test('a phone reports what it has, and can report again', async () => {
+  const body = v => JSON.stringify({ id: '11111111-2222-3333-4444-555555555555', model: 'Pixel', platform: 'android', os: '17', installed: [{ package: P, versionCode: v }] });
+  for (const v of [1, 2]) assert.equal((await fetch(`${base}/api/devices`, { method: 'POST', body: body(v) })).status, 200);
+  assert.equal((await fetch(`${base}/api/devices`, { method: 'POST', body: '{' })).status, 400);
+});

@@ -1,0 +1,35 @@
+# My Apps
+
+A private app store for my own apps. One server, and a native app for each platform.
+
+| Part | Where |
+|---|---|
+| `app/` | The Android store (Kotlin, Compose) |
+| `server/` | Lists and serves apps (Node, MySQL). It can't be published to over the web |
+| `tools/publish.py` | Builds, signs and publishes an app over SSH |
+| `deploy/` | How the server runs on ocivm0 |
+| `skill/publish-app/` | The skill that teaches agents to publish |
+| `store/` | How My Apps itself looks in the store |
+
+Address: https://ocivm0.tail663633.ts.net:8445, over Tailscale only.
+A new Android device opens `/get/android` once. After that, My Apps updates itself.
+
+## Data
+
+HeatWave MySQL at 10.0.1.218, reached from ocivm0. The database is shared with other apps, so every table starts
+with `playstore_`: `playstore_apps`, `playstore_releases` (one row per app, platform and version), `playstore_devices`.
+App files and pictures are in `/srv/myapps/data` on ocivm0.
+
+## Work on it
+
+```
+cd server && npm install && npm test              # in memory; set DB_HOST, DB_USER ... to test on a real MySQL
+gradlew testDebugUnitTest assembleDebug -Pserver=http://10.0.2.2:8099    # the emulator's name for this PC
+```
+
+The app targets SDK 36 on purpose: see the comment in `app/build.gradle.kts`.
+
+## Signing key
+
+`~/.android/myapps-release.jks` and `myapps-release.password`. Every app in the store is signed with it.
+Without it no installed app can be updated, so keep a copy somewhere other than this PC.
