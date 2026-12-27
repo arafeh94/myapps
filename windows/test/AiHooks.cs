@@ -26,12 +26,22 @@ static partial class Hooks
     /// <summary>A Relay that is only here, for what the rules decide.</summary>
     sealed class FakeAi : IRelay
     {
-        public RelayState State = RelayState.Ready; public Func<string, CancellationToken, Task<string>> Say = (t, _) => Task.FromResult("re: " + t); public int Asked; public string Who = "";
-        public List<AiModel> Models = [new("claude", "claude-opus-5-6"), new("claude", "claude-haiku-5-5")];
-        public Task<RelayLook> Look() => Task.FromResult(new RelayLook(State, State == RelayState.Ready ? [.. Models] : null));
-        public async Task<AiAnswer> Ask(AiModel model, string text, string? instructions, string[]? parts, CancellationToken stop) { Asked++; Who = model.Key; return new AiAnswer(await Say(text, stop)); }
+        public RelayState State = RelayState.Ready; public Func<string, CancellationToken, Task<string>> Say = (t, _) => Task.FromResult("re: " + t); public int Asked; public Task Stopped => Task.CompletedTask;
+        public Task<RelayLook> Look() => Task.FromResult(new RelayLook(State, State == RelayState.Ready ? [new("claude", "claude-opus-5-6"), new("claude", "claude-haiku-5-5")] : null));
+        public async Task<AiAnswer> Ask(AiModel model, string text, string? instructions, string[]? parts, CancellationToken stop) { Asked++; return new AiAnswer(await Say(text, stop)); }
     }
     static async Task Refused(string code, Func<Task> f, string what) { try { await f(); } catch (Refusal e) { Is(e.Code, code, what); return; } throw new Exception("Accepted: " + what); }
+
+    /// <summary>The same with models that can come and go.</summary>
+    sealed class ModelsAi : IRelay
+    {
+        readonly FakeAi ai = new(); public string Who = ""; public List<AiModel> Models = [new("claude", "claude-opus-5-6"), new("claude", "claude-haiku-5-5")]; public Task Stopped => ai.Stopped;
+        public RelayState State { get => ai.State; set => ai.State = value; } public Func<string, CancellationToken, Task<string>> Say { set => ai.Say = value; } public int Asked => ai.Asked;
+        /// <summary>Looking takes until then, and shows how it was before.</summary>
+        public Task Slow = Task.CompletedTask;
+        public async Task<RelayLook> Look() { var seen = new RelayLook(State, State == RelayState.Ready ? [.. Models] : null); await Slow; return seen; }
+        public Task<AiAnswer> Ask(AiModel model, string text, string? instructions, string[]? parts, CancellationToken stop) { Who = model.Key; return ai.Ask(model, text, instructions, parts, stop); }
+    }
 
     static void AiUnit(string vectors, StringBuilder text)
     {
@@ -78,7 +88,7 @@ static partial class Hooks
 
     static async Task AiRules(Store s, StringBuilder text)
     {
-        var relay = new FakeAi(); var ai = new AiForApps(s, new Account(), relay); StoreApp clip = s.Apps!.First(a => a.Id == "com.arafeh.clipvault"), plain = s.Apps!.First(a => a.Id == "com.test.plain"), phone = s.PhoneApps.First(a => a.Id == clip.Id); var day = new DateTime(2026, 12, 27, 23, 59, 0); AiForApps.Now = () => day;
+        var relay = new ModelsAi(); var ai = new AiForApps(s, new Account(), relay); StoreApp clip = s.Apps!.First(a => a.Id == "com.arafeh.clipvault"), plain = s.Apps!.First(a => a.Id == "com.test.plain"), phone = s.PhoneApps.First(a => a.Id == clip.Id); var day = new DateTime(2026, 12, 27, 23, 59, 0); AiForApps.Now = () => day;
         Is(ai.StateOf(clip), "off", "off at first"); await Refused("off", () => ai.Answer(clip, "x", null, null, default), "a question while it is off"); Is(ai.StateOf(plain), "off", "off counts first");
         ai.Turn(true); await Until("looked at Relay", () => ai.Relay.State == RelayState.Ready); Is(ai.Model!.Name, "Claude Haiku 5.5", "the usual model"); Is(ai.StateOf(plain), "not-declared", "not declared"); await Refused("not-declared", () => ai.Answer(plain, "x", null, null, default), "a question of an app that did not declare it"); Is(ai.Settings.AiApps.Count, 0, "it is not in the list"); Is(ai.StateOf(clip), "needs-allow", "not allowed yet"); await Refused("needs-allow", () => ai.Answer(clip, "x", null, null, default), "a question before Allow"); Is((ai.Settings.AiApps.Count, relay.Asked), (1, 0), "it shows on the page, and nobody was asked");
         var from = ""; ai.Ask = (_, f, _) => { from = f; return Task.FromResult(false); }; Is(await ai.Wants(clip), "needs-allow", "Don't allow"); ai.Ask = (_, _, _) => Task.FromResult(true); Is(await ai.Wants(clip), "ready", "Allow"); Is(from, "On this PC", "from where"); Is(await ai.Wants(plain), "not-declared", "nobody can allow what is not declared"); Is(ai.StateOf(phone), "needs-allow", "the same app on the phone is another one");
@@ -181,6 +191,9 @@ static partial class Hooks
 
     /// <summary>For the running program: switched on, nothing allowed yet, not started with Windows.</summary>
     static Task AiReady(Store s) { s.Settings.Ai = true; s.Settings.AiLimit = 8; s.Settings.StartWithWindows = false; s.Settings.AiApps.Clear(); s.Settings.Save(); return Task.CompletedTask; }
+
+    /// <summary>For cloud/test/joint: a PC where somebody is signed in and AI for apps is on, before My Apps itself starts.</summary>
+    static async Task AiJoint(Store s, string who) { s.Settings.Ai = true; s.Settings.StartWithWindows = false; s.Settings.Save(); Browser = url => _ = At("browser", url, who); await new Account().SignIn(default); }
 
     /// <summary>With a real Relay, in a folder of its own, whose AI is a stand-in: what the fake can't prove.</summary>
     static async Task AiRelay(StringBuilder text)
