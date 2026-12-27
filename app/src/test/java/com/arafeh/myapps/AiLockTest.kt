@@ -59,6 +59,16 @@ class AiLockTest {
         pcs().accept(b); assertTrue(pcs().use(a) && pcs().use(b)); pcs().accept(swapped); assertTrue(pcs().use(swapped) && pcs().use(b)); assertFalse(pcs().use(a)); assertEquals(2, pcs().all.size)
         kept = emptySet(); assertFalse("no list for this account, but this phone had one", pcs().knows(a) || pcs().use(a)); assertTrue(kept.isEmpty()); pcs().accept(a); assertTrue(pcs().use(a))
     }
+    @Test fun newsComesBetweenTwoEvents() {
+        val lines = com.arafeh.myapps.ai.AiLines(); val app = java.io.ByteArrayOutputStream(); val line = lines.open(app); val news = "event: ai\ndata: {}\n\n"; var all = ""
+        fun is_(what: String) { val end = System.nanoTime() + 5_000_000_000; while (app.toString() != what && System.nanoTime() < end) Thread.sleep(5); assertEquals(what, app.toString()); all = what }
+        fun tell() { lines.tell(); Thread.sleep(100) }
+        tell(); is_(news); line.write("event: ready\nda".toByteArray()); tell(); is_(all + "event: ready\nda"); line.write("ta: {}\n".toByteArray()); is_(all + "ta: {}\n") // never in the middle of one
+        line.write('\n'.code); is_("$all\n$news"); line.write(": still here\n\n".toByteArray()); is_("$all: still here\n\n"); tell(); is_(all + news)
+        // one that is gone, and one that no longer reads, are nobody else's trouble
+        lines.open(object : java.io.OutputStream() { override fun write(b: Int) = throw java.io.IOException("gone") }); lines.open(object : java.io.OutputStream() { override fun write(b: Int) = Thread.sleep(60_000) }); tell(); is_(all + news)
+        line.close(); tell(); is_(all)
+    }
     @Test fun aQuestionThatNeverEndsIsGivenUp() {
         val out = java.io.PipedOutputStream(); val pipe = java.io.PipedInputStream(out); val comes = { ms: Int -> val end = System.nanoTime() + ms * 1_000_000L; while (pipe.available() == 0 && System.nanoTime() < end) Thread.sleep(5); pipe.available() > 0 }
         out.write(ByteArray(10)); val from = System.nanoTime(); assertEquals("expired", assertThrows(AiProblem::class.java) { readQuestion(pipe, 100, 200, comes) }.code)

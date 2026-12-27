@@ -89,7 +89,7 @@ class NewPcActivity : ComponentActivity() {
     private fun allow() {
         val q = question ?: return
         if (SystemClock.elapsedRealtime() - since < 700) return // a tap that was meant for what was there before
-        if (accounts.state.value.signedIn && accounts.who == q.who) accounts.ai.pcs.accept(q.pc)
+        if (accounts.state.value.signedIn && accounts.who == q.who) accounts.ai.accept(q.pc)
         finish()
     }
 
