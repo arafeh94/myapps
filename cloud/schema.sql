@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS account_users (
   data_key    VARBINARY(100) NOT NULL, -- this person's key, locked with the master key
   profile     VARBINARY(2000) NOT NULL,
   used        BIGINT         NOT NULL DEFAULT 0,
-  created_at  TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at  TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  answering_pc CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL -- the PC that answers questions for the AI; db.js adds it to a table from before
 );
 CREATE TABLE IF NOT EXISTS account_devices (
   id          CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,

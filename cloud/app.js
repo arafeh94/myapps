@@ -54,7 +54,13 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
 
   // ---- questions for the AI on the person's PC: ai.js. Only listeners that asked for it hear its states, so apps from before never do.
   const sayAi = (l, state) => { if (l.ai !== state) { l.ai = state; l.res.write(`event: ai\ndata: ${JSON.stringify({ state })}\n\n`); } };
-  const ai = createAi({ store: STORE, allow, limits: limits.ai, tell: (user, stateOf) => { for (const l of listeners) if (l.ai && l.user === user) sayAi(l, stateOf(l.package)); } });
+  // A PC that was signed out is no choice any more: then the column still has its id, but it counts for nothing.
+  const HERE = 'EXISTS (SELECT 1 FROM account_devices d WHERE d.id = u.answering_pc AND d.user_id = u.id)', picked = {
+    of: async user => (await db.q(`SELECT u.answering_pc pc FROM account_users u WHERE u.id = ? AND ${HERE}`, [user]))[0]?.pc ?? null,
+    set: async (user, pc) => (await db.q("UPDATE account_users u JOIN account_devices d ON d.user_id = u.id AND d.id = ? AND d.platform = 'windows' SET u.answering_pc = d.id WHERE u.id = ?", [pc, user])).affectedRows > 0,
+    first: (user, pc) => db.q(`UPDATE account_users u SET u.answering_pc = ? WHERE u.id = ? AND NOT ${HERE}`, [pc, user]),
+  };
+  const ai = createAi({ store: STORE, allow, picked, log: e => log(bare(e)), limits: limits.ai, tell: (user, stateOf) => { for (const l of listeners) if (l.ai && l.user === user) sayAi(l, stateOf(l.package)); } });
 
   // ---- helpers
   const text = (v, max, what) => { need(typeof v === 'string' && v.trim() && v.length <= max, `${what} is missing or too long`); return v.trim(); };
@@ -235,8 +241,9 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   async function askAi(me, req, res, path) {
     const at = `${req.method} ${path}`, [, id, what] = /^questions\/([0-9a-f]{32})(?:\/(take|answer))?$/.exec(path) ?? [];
     if (at === 'GET ') return ai.state(me);
-    if (at === 'POST work') { ai.answerer(me); const b = await read(req); return ai.work(await keyFrom(req), b, res); } // looked up again: signed out while it was sending, it must not stay
+    if (at === 'POST work') { ai.answerer(me); const b = await read(req); await ai.choose(me.user); return ai.work(await keyFrom(req), b, res); } // looked up again: signed out while it was sending, it must not stay
     if (at === 'POST apps') { ai.answerer(me); return ai.setApps(me, await read(req)); }
+    if (at === 'POST answering') { ai.answerer(me); return ai.pick(me, await read(req)); }
     if (at === 'POST allow') return ai.wants(me);
     if (at === 'POST questions') { ai.asker(me); return ai.ask(me, await readBox(req, ai.most.question), res); }
     if (id && !what && req.method === 'GET') return ai.get(me, id, res);

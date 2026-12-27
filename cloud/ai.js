@@ -7,14 +7,15 @@ const KB = 1024, SECOND = 1000, box64 = n => Math.ceil(n / 3) * 4; // how long n
  */
 export const AI = { question: 64 * KB, answer: 256 * KB, life: 120 * SECOND, take: 8 * SECOND, silent: 30 * SECOND, keep: 60 * SECOND, remember: 300 * SECOND, wait: 25 * SECOND, quiet: 660 * SECOND, beat: 25 * SECOND, open: 4, all: 200, room: 8 * KB * KB, app: 20, person: 40, remembered: 20000 };
 const ID = /^[0-9a-f]{32}$/, NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/, BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-const RANK = ['ready', 'limit', 'needs-allow', 'not-declared'], FAILED = ['off', 'needs-allow', 'not-declared', 'limit', 'failed', 'unreadable', 'answer-too-big'];
+const STATES = ['ready', 'limit', 'needs-allow', 'not-declared'], FAILED = ['off', 'needs-allow', 'not-declared', 'limit', 'failed', 'unreadable', 'answer-too-big'];
 const NO = { off: [409, 'No PC is ready'], 'needs-allow': [403, 'The person has not allowed this app on the PC'], 'not-declared': [403, 'This app does not declare that it uses AI'], limit: [429, 'This app has asked enough for today'] };
 
 /**
  * Passes locked questions from a phone to one PC of the same person, and the answer back. All of it is in memory only, and gone after a restart.
  * Nothing in here may write a box to the log or put it in an error. `tell` says a new state to the listeners that asked for it.
+ * `picked` keeps which PC answers, the only thing that is stored: of(user), set(user, pc) and first(user, pc), which counts only when nobody picked yet.
  */
-export function createAi({ store, allow, tell, limits = {} }) {
+export function createAi({ store, allow, tell, picked, log, limits = {} }) {
   const L = { ...AI, ...limits }, most = { question: box64(1 + 384 + 16 + L.question + 16 + 32), answer: box64(1 + 16 + L.answer + 16 + 32) };
   /** One for each PC that is ready: { user, device, package, key, apps, res, at }. In the order they came. */
   const lines = new Map();
@@ -33,9 +34,19 @@ export function createAi({ store, allow, tell, limits = {} }) {
   // ---- lines
   const say = (l, event, data) => { if (!l.res.destroyed) l.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   const of = (l, pkg) => l.apps.get(pkg) ?? 'not-declared';
-  function stateOf(user, pkg) {
-    const all = [...lines.values()].filter(l => l.user === user), state = RANK.find(s => all.some(l => of(l, pkg) === s)) ?? 'off';
-    return { state, pcs: all.filter(l => of(l, pkg) === state).map(l => ({ id: l.device, key: l.key })) };
+  const own = user => [...lines.values()].filter(l => l.user === user);
+  /** user -> the PC that was picked, or null. Known for everybody who has had a line. */
+  const choices = new Map(), reading = new Map();
+  /** The one line that gets questions: of the PC that was picked, and of the first one when nobody picked. Another never steps in. */
+  const answering = user => { const pc = choices.get(user), l = pc ? lines.get(pc) : own(user)[0]; return l?.user === user ? l : null; };
+  function stateOf(user, pkg) { const l = answering(user); return l ? { state: of(l, pkg), pc: { id: l.device, key: l.key } } : { state: 'off', pc: null }; }
+  /** Reads the choice again, and tells the PCs when it is another one. One after the other for each person, so an old answer never comes last. */
+  function choose(user) {
+    const now = (reading.get(user) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const pc = await picked.of(user); if (choices.get(user) === pc) return;
+      choices.set(user, pc); for (const l of own(user)) say(l, 'answering', { pc }); news(user);
+    }).finally(() => { if (reading.get(user) === now) reading.delete(user); });
+    reading.set(user, now); return now;
   }
   const news = user => tell(user, pkg => stateOf(user, pkg).state);
   function drop(l, event) {
@@ -44,7 +55,7 @@ export function createAi({ store, allow, tell, limits = {} }) {
   }
   function appsFrom(v) {
     need(v && typeof v === 'object' && !Array.isArray(v), 'apps is missing'); const list = Object.entries(v); need(list.length <= 100, 'Too many apps');
-    for (const [p, s] of list) need(p.length <= 190 && NAME.test(p) && RANK.includes(s), 'An app or its state is wrong');
+    for (const [p, s] of list) need(p.length <= 190 && NAME.test(p) && STATES.includes(s), 'An app or its state is wrong');
     return new Map(list);
   }
 
@@ -57,8 +68,13 @@ export function createAi({ store, allow, tell, limits = {} }) {
     const l = { user: me.user, device: me.device, package: me.package, key: b.key, apps, res, at: Date.now() }; lines.set(me.device, l);
     l.beat = setInterval(() => { if (Date.now() - l.at > L.quiet) drop(l); else res.write(': still here\n\n'); }, L.beat); l.beat.unref();
     res.on('close', () => drop(l)); res.on('error', () => {});
-    say(l, 'ready', {}); for (const q of questions.values()) if (q.pc === l.device && q.state === 'sent') hand(q, l); // what it did not take before its line broke
+    say(l, 'ready', {}); say(l, 'answering', { pc: choices.get(me.user) ?? null }); for (const q of questions.values()) if (q.pc === l.device && q.state === 'sent') hand(q, l); // what it did not take before its line broke
     news(me.user);
+    // A second PC, and nobody picked: the one that answers now stays the one.
+    const first = own(me.user)[0]; if (!choices.get(me.user) && first !== l) picked.first(me.user, first.device).then(() => choose(me.user)).catch(log);
+  }
+  async function pick(me, b) {
+    answerer(me); need(typeof b.pc === 'string' && ID.test(b.pc) && await picked.set(me.user, b.pc), 'No such PC', 404, 'no-such-pc'); await choose(me.user); return { answering: b.pc };
   }
   function setApps(me, b) {
     answerer(me); const apps = appsFrom(b.apps), l = lines.get(me.device); need(l, 'This PC is not ready', 409, 'off');
@@ -86,9 +102,9 @@ export function createAi({ store, allow, tell, limits = {} }) {
     const old = questions.get(b.id); if (old) { need(old.user === me.user && old.device === me.device && old.package === me.package, 'This id is used', 409, 'id-used'); return hold(old, res); }
     need(typeof b.box === 'string' && b.box.length % 4 === 0 && BASE64.test(b.box), 'box is missing'); need(b.box.length <= most.question, 'The question is too big', 413, 'question-too-big');
     allow(`ai ${me.user}|${me.package}`, L.app, 60); allow(`ai ${me.user}`, L.person, 60);
-    const l = typeof b.to === 'string' ? lines.get(b.to) : null, state = l?.user === me.user ? of(l, me.package) : 'off'; if (state !== 'ready') need(false, NO[state][1], NO[state][0], state);
-    let all = 0, own = 0; for (const q of questions.values()) if (isOpen(q)) { all++; if (q.user === me.user) own++; }
-    need(own < L.open, 'Too many questions at once', 429, 'too-many'); need(all < L.all && held + b.box.length <= L.room && questions.size < L.remembered, 'Busy. Try again in a moment.', 503, 'busy');
+    const l = answering(me.user), state = l && l.device === b.to ? of(l, me.package) : 'off'; if (state !== 'ready') need(false, NO[state][1], NO[state][0], state);
+    let all = 0, mine = 0; for (const q of questions.values()) if (isOpen(q)) { all++; if (q.user === me.user) mine++; }
+    need(mine < L.open, 'Too many questions at once', 429, 'too-many'); need(all < L.all && held + b.box.length <= L.room && questions.size < L.remembered, 'Busy. Try again in a moment.', 503, 'busy');
     const q = { id: b.id, user: me.user, device: me.device, package: me.package, pc: l.device, box: b.box, state: 'sent', until: Date.now() + L.life };
     questions.set(q.id, q); held += q.box.length; q.end = later(L.life, () => fail(q, 'expired', true)); hand(q, l); hold(q, res);
   }
@@ -139,20 +155,24 @@ export function createAi({ store, allow, tell, limits = {} }) {
   return {
     /** The most a body may have, in bytes: the box, and room for the slashes that Android writes as two letters. */
     most: { question: most.question + most.question / 16 + 4 * KB, answer: most.answer + most.answer / 16 + 4 * KB },
-    work, setApps, ask, cancel, take, answer, answerer, asker,
+    work, setApps, pick, choose, ask, cancel, take, answer, answerer, asker,
     stateOf: (user, pkg) => stateOf(user, pkg).state,
-    state(me) { if (me.package === store) return { pcs: [...lines.values()].filter(l => l.user === me.user).map(l => ({ id: l.device, key: l.key })) }; asker(me); return { ...stateOf(me.user, me.package), ...told }; },
+    async state(me) {
+      if (me.package === store) return { answering: await picked.of(me.user), pcs: own(me.user).map(l => ({ id: l.device, key: l.key })) };
+      asker(me); return { ...stateOf(me.user, me.package), ...told };
+    },
     get(me, id, res) { asker(me); hold(mine(me, id), res); },
     /** The person pressed Allow on the phone: the PC asks there. */
     wants(me) {
       asker(me); allow(`ai-allow ${me.user}|${me.package}`, 3, 600);
-      for (const l of lines.values()) if (l.user === me.user && of(l, me.package) === 'needs-allow') say(l, 'wants', { app: me.package });
+      const l = answering(me.user); if (l && of(l, me.package) === 'needs-allow') say(l, 'wants', { app: me.package });
       return { state: stateOf(me.user, me.package).state };
     },
     /** Somebody was signed out: `wanted` says for a { user, device, package } if it is one of them. */
     hangUp(wanted) {
       for (const q of questions.values()) if (wanted(q)) fail(q, 'cancelled', true); else if (wanted({ user: q.user, device: q.pc, package: store })) fail(q, 'off');
       for (const l of [...lines.values()]) if (wanted(l)) drop(l, 'signed-out');
+      for (const [user, pc] of choices) if (pc && wanted({ user, device: pc, package: store })) choose(user).catch(log); // signed out for good, or only again
     },
     /** The server stops: who waits asks again, and hears that nothing is known. */
     stop() { for (const q of questions.values()) { q.waiting?.still(); q.waiting = null; } for (const l of [...lines.values()]) drop(l); },

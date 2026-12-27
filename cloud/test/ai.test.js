@@ -42,8 +42,8 @@ const held = at => at.server.ai.held;
 
 test('a question goes to the PC and its answer comes back, and only the two can read them', async () => {
   const p = await phone('ann'), w = await pc('ann'); assert.equal((await call(s, 'GET', '/v1/ai', p.key)).state, 'off'); await w.ready();
-  const now = await call(s, 'GET', '/v1/ai', p.key); assert.deepEqual([now.state, now.pcs, now.limits], ['ready', [{ id: w.device, key: pcKey.key }], { question: 65536, answer: 262144, seconds: 120 }]);
-  const where = { id: id(), app: CLIP, pc: now.pcs[0].id }, mine = lockQuestion(now.pcs[0].key, where, '{"v":1,"text":"hello \u0645\u0631\u062d\u0628\u0627"}'), waiting = ask(s, p.key, w.device, where.id, mine.box);
+  const now = await call(s, 'GET', '/v1/ai', p.key); assert.deepEqual([now.state, now.pc, now.limits], ['ready', { id: w.device, key: pcKey.key }, { question: 65536, answer: 262144, seconds: 120 }]);
+  const where = { id: id(), app: CLIP, pc: now.pc.id }, mine = lockQuestion(now.pc.key, where, '{"v":1,"text":"hello \u0645\u0631\u062d\u0628\u0627"}'), waiting = ask(s, p.key, w.device, where.id, mine.box);
   const [, q] = await w.question(where.id); assert.deepEqual([q.app, q.left > 100000, q.left <= 120000], [CLIP, true, true]);
   const took = await w.say(q.id, 'take'); assert.ok(took.status === 200 && took.left > 100000); assert.equal(held(s).letters, 0); // the PC has it now
   const got = openQuestion(pcKey.secret, { id: q.id, app: q.app, pc: w.device }, q.box); assert.equal(got.text, '{"v":1,"text":"hello \u0645\u0631\u062d\u0628\u0627"}');
@@ -69,20 +69,31 @@ test('nobody reaches a question of another person, app or device, and only a PC 
   assert.equal((await ask(s, other.key, w.device)).code, 'off'); // a PC of somebody else
   for (const [k, code] of [[p.key, 'store-only'], [p.store, 'not-a-pc']]) {
     assert.equal((await call(s, 'POST', `/v1/ai/questions/${q}/answer`, k, { box: 'EVIL' })).code, code); assert.equal((await call(s, 'POST', `/v1/ai/questions/${q}/take`, k, {})).code, code);
-    assert.equal((await call(s, 'POST', '/v1/ai/work', k, { v: 1, key: pcKey.key, apps: {} })).code, code); assert.equal((await call(s, 'POST', '/v1/ai/apps', k, { apps: {} })).code, code);
+    assert.equal((await call(s, 'POST', '/v1/ai/work', k, { v: 1, key: pcKey.key, apps: {} })).code, code); assert.equal((await call(s, 'POST', '/v1/ai/apps', k, { apps: {} })).code, code); assert.equal((await call(s, 'POST', '/v1/ai/answering', k, { pc: w2.device })).code, code);
   }
   const onPc = (await s.call('POST', '/v1/apps', { app: CLIP }, w.store)).key; assert.equal((await ask(s, onPc, w.device)).code, 'use-my-apps'); assert.equal((await ask(s, w.store, w.device)).code, 'not-an-app'); assert.equal((await call(s, 'GET', '/v1/ai', onPc)).code, 'use-my-apps');
-  assert.equal((await call(s, 'GET', '/v1/ai', 'ma_nothing')).status, 401); assert.deepEqual((await call(s, 'GET', '/v1/ai', p.store)).pcs.map(x => x.id), [w.device, w2.device]);
+  assert.equal((await call(s, 'GET', '/v1/ai', 'ma_nothing')).status, 401); const all = await call(s, 'GET', '/v1/ai', p.store); assert.deepEqual([all.pcs.map(x => x.id), all.answering], [[w.device, w2.device], w.device]);
   await w.say(q, 'answer', { box: 'GOOD' }); assert.equal((await waiting).box, 'GOOD'); assert.ok(![...w2.heard, ...wOther.heard].some(h => h[0] === 'question')); for (const x of [w, w2, wOther]) x.stop();
 });
 
-test('two PCs: the one where the app may ask, then the one that was there first; the other takes over', async () => {
-  const p = await phone('dee'), a = await pc('dee', 'desk'), b = await pc('dee', 'laptop'), state = async () => { const r = await call(s, 'GET', '/v1/ai', p.key); return [r.state, ...r.pcs.map(x => x.id)]; };
-  await a.ready({ [CLIP]: 'needs-allow' }); assert.deepEqual(await state(), ['needs-allow', a.device]); assert.deepEqual([(await ask(s, p.key, a.device)).status, (await ask(s, p.key, a.device)).code], [403, 'needs-allow']);
-  await b.ready(); assert.deepEqual(await state(), ['ready', b.device]); await a.apps({ [CLIP]: 'ready' }); assert.deepEqual(await state(), ['ready', a.device, b.device]);
-  await a.apps({ [CLIP]: 'limit' }); await b.apps({}); assert.deepEqual(await state(), ['limit', a.device]); assert.equal((await ask(s, p.key, a.device)).status, 429); assert.equal((await ask(s, p.key, b.device)).code, 'not-declared'); await b.apps({ [CLIP]: 'ready' });
-  const q = id(), waiting = ask(s, p.key, b.device, q); await b.question(q); assert.ok(!a.heard.some(h => h[0] === 'question')); assert.equal((await a.say(q, 'answer', { box: 'EVIL' })).code, 'gone'); await b.say(q, 'answer', { box: 'GOOD' }); assert.equal((await waiting).box, 'GOOD');
-  b.stop(); await b.until(() => held(s).lines === 1); assert.deepEqual(await state(), ['limit', a.device]); assert.equal((await b.apps({})).code, 'off'); a.stop();
+test('two PCs: only the one that was picked answers, also after a restart, and never the other in its place', async () => {
+  const p = await phone('dee'), a = await pc('dee', 'desk'), b = await pc('dee', 'laptop'), state = async (at = s) => { const r = await call(at, 'GET', '/v1/ai', p.key); return [r.state, r.pc?.id]; };
+  const pick = (w, x) => call(s, 'POST', '/v1/ai/answering', w.store, { pc: x }), last = w => w.heard.filter(h => h[0] === 'answering').at(-1)?.[1].pc, choice = async () => (await call(s, 'GET', '/v1/ai', p.store)).answering;
+  await b.ready(); await b.until(() => last(b) === null); assert.deepEqual(await state(), ['ready', b.device]); b.stop(); await b.until(() => held(s).lines === 0); // alone, each of them just answers
+  await a.ready(); assert.deepEqual([...await state(), await choice()], ['ready', a.device, null]); await b.ready(); await b.until(() => last(a) === a.device && last(b) === a.device); assert.deepEqual([...await state(), await choice()], ['ready', a.device, a.device]); // now it is settled
+  assert.equal((await ask(s, p.key, b.device)).code, 'off'); assert.ok(!b.heard.some(h => h[0] === 'question'));
+  await a.apps({ [CLIP]: 'needs-allow' }); assert.deepEqual(await state(), ['needs-allow', a.device]); assert.deepEqual([(await ask(s, p.key, a.device)).status, (await ask(s, p.key, a.device)).code], [403, 'needs-allow']); // though b would be ready
+  await call(s, 'POST', '/v1/ai/allow', p.key, {}); await a.until(() => a.heard.some(h => h[0] === 'wants')); assert.ok(!b.heard.some(h => h[0] === 'wants')); await a.apps({ [CLIP]: 'limit' }); assert.equal((await ask(s, p.key, a.device)).status, 429); await a.apps({}); assert.equal((await ask(s, p.key, a.device)).code, 'not-declared'); await a.apps({ [CLIP]: 'ready' });
+  const q = id(), waiting = ask(s, p.key, a.device, q); await a.question(q); const ears = await s.hear(p.key, '?ai=1'); assert.equal((await pick(a, b.device)).answering, b.device); await b.until(() => last(a) === b.device && last(b) === b.device); assert.deepEqual(await state(), ['ready', b.device]);
+  assert.equal((await b.say(q, 'answer', { box: 'EVIL' })).code, 'gone'); await a.say(q, 'answer', { box: 'GOOD' }); assert.equal((await waiting).box, 'GOOD'); // what it has it finishes
+  b.stop(); await ears.until(() => ears.heard.at(-1)[1].state === 'off'); assert.deepEqual(await state(), ['off', undefined]); assert.equal((await ask(s, p.key, a.device)).code, 'off'); assert.equal((await a.apps({ [CLIP]: 'ready' })).status, 200); ears.stop();
+  const again = s.make({}); await new Promise(r => again.listen(0, '127.0.0.1', r)); const at = { base: `http://127.0.0.1:${again.address().port}` }, a2 = await pc('dee', 'desk', at); await a2.ready(); await a2.until(() => last(a2) === b.device); assert.equal((await state(at))[0], 'off'); again.hangUp(); again.closeAllConnections(); await new Promise(r => again.close(r)); // another server, the same choice
+  const other = await pc('dov'), tablet = (await call(s, 'GET', '/v1/account', p.store)).devices.find(d => d.platform === 'android').id; for (const x of [other.device, tablet, id(), 'x', null]) assert.deepEqual([(await pick(a2, x)).status, await choice()], [404, b.device]);
+  a.stop(); await a.until(() => held(s).lines === 0); const a3 = await pc('dee', 'desk'); await a3.ready(); await s.call('DELETE', `/v1/devices/${b.device}`, null, p.store); await a3.until(() => last(a3) === null); assert.deepEqual([...await state(), await choice()], ['ready', a3.device, null]); a3.stop(); // the chosen one was signed out
+});
+
+test('a database from before gets its new column, once', async () => {
+  await s.db.q('ALTER TABLE account_users DROP COLUMN answering_pc'); await s.db.migrate(); await s.db.migrate(); assert.equal((await s.db.q("SELECT COUNT(*) n FROM information_schema.columns WHERE table_schema = DATABASE() AND column_name = 'answering_pc'"))[0].n, 1);
 });
 
 test('Allow on the phone is heard on the PC, and states only by listeners that asked for them', async () => {

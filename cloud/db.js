@@ -23,6 +23,8 @@ export async function openDb(env = process.env) {
     async migrate() {
       const sql = (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).replace(/--.*$/gm, '');
       for (const s of sql.split(';').map(x => x.trim()).filter(Boolean)) await pool.query(s);
+      const [there] = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'account_users' AND column_name = 'answering_pc'");
+      if (!there.length) await pool.query('ALTER TABLE account_users ADD COLUMN answering_pc CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL').catch(e => { if (e.code !== 'ER_DUP_FIELDNAME') throw e; });
     },
     /** The biggest item the database takes in one go: an item is sent to it as hex, so it needs twice the room. */
     async biggest() { const [r] = await on(pool)('SELECT @@max_allowed_packet n'); return Math.floor(Number(r.n) / 2) - 64 * 1024; },
