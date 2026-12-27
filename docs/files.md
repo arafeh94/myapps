@@ -149,7 +149,7 @@ itself, and what a caller puts there is thrown away. So 8 MB parts and downloads
    the read-only code, and not inside `/srv/myapps/data`, which the store shows to everybody.
 2. Rights of the database login on the new tables `files_items` and `files_days`: run `~/apps/myapps/setup-cloud.sh` again. Until then Files is off.
 3. Who may use it: `setup-cloud.sh` asks that too. Until it is answered, nobody may.
-4. My Apps for Android with the new calls in `CloudProvider.kt`; that is 1.6; older ones make the SDK say `old-store`.
+4. My Apps for Android with the new calls in `CloudProvider.kt`; 1.6 or newer; older ones make the SDK say `old-store`.
 
 **Who may use Files** is `FILES_PEOPLE`: Google addresses with commas between them; `*` is everybody, empty or missing is nobody. It is kept only in the
 cluster's secret `cloud`, and its addresses are never logged. To change it, run `setup-cloud.sh` again and type the whole list; Enter leaves it as it is, `-` is nobody.
@@ -157,6 +157,13 @@ cluster's secret `cloud`, and its addresses are never logged. To change it, run 
   and at the list of files. Write the address as My Apps shows it: for Gmail, `a.b@` and `ab@` are two different entries here.
 - Somebody who is taken off gets no new tickets. Their files stay until they end, at most 7 days, and they can still delete them.
 - Open to everybody, ten accounts can still fill the server, each with its fair part. A list is what really keeps strangers out.
+
+**Is it on?** `curl https://ocivm0.tail663633.ts.net:10000/v1/files/00000000000000000000000000000000/data` needs no key. `ticket`: Files is on. `files-off`: the
+folder or the database rights are missing. `signed-out`: the server is from before Files.
+
+**Memory:** files hardly add anything at rest, and about 1.5 MB for each one on its way. With every place of sync, AI and Files taken at once
+(`ONLY=three node cloud/test/load-ai.js`) it was 415 MB at most of the pod's 512. `kubectl top` can show more after big files: that is the disk's cache, which is given back.
+At the speed of the way from the internet Files takes next to nothing from sync and AI. With 100 MB/s, only possible inside the server's network, sync drops to about a third, and waits up to 17 seconds.
 
 ## 6. Trying it without the real server
 
