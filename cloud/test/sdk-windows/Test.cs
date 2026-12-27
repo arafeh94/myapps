@@ -81,7 +81,7 @@ static class T
 
         Until("both are quiet", () => a.Settled && b.Settled); Thread.Sleep(1200); var from = DateTime.UtcNow; a.Put("x", "one \u0645\u0631\u062d\u0628\u0627 \ud83d\ude00"); Until("a change arrives by itself", () => b["x"] == "one \u0645\u0631\u062d\u0628\u0627 \ud83d\ude00", 5); Console.WriteLine("   it took " + (int)(DateTime.UtcNow - from).TotalMilliseconds + " ms");
         b.Put("x", "two"); Until("and back", () => a["x"] == "two"); a.Drop("x"); Until("a deletion arrives", () => b["x"] == null);
-        for (var i = 0; i < 900; i++) a.Put("m" + i, new string((char)('a' + i % 26), 3000)); Until("900 things in many pieces", () => b.Count == a.Count && b["m899"] != null, 60);
+        for (var i = 0; i < 900; i += 50) { var some = Enumerable.Range(i, 50).Select(n => new CloudChange { Id = "m" + n, Text = new string((char)('a' + n % 26), 3000), ChangedAt = DateTime.UtcNow }).ToList(); lock (a.Things) foreach (var one in some) a.Things[one.Id] = new KeyValuePair<DateTime, string>(one.ChangedAt, one.Text); a.Cloud.Save(some); } /* one by one it is up to the PC's speed whether the server says slow down */ Until("900 things in many pieces", () => b.Count == a.Count && b["m899"] != null, 60);
 
         Until("quiet again", () => a.Settled && b.Settled); Control("/down"); a.Put("off", "written offline"); b.Put("off2", "also offline"); a.Drop("m0"); Until("it notices the server is away", () => a.Cloud.Status == CloudStatus.Offline);
         a.Dispose(); Check("changes wait on the PC", File.Exists(Path.Combine(a.Folder, "cloud-waiting.dat"))); a.Open(); Check("also after a restart, still signed in", a.Cloud.NotSent == 2 && a.Cloud.Email == "ann@example.com");

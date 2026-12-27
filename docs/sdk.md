@@ -3,8 +3,9 @@
 Status, 2026-12-27: live, for Windows and Android. Built: the server (`cloud/`), the Windows SDK (its own
 project, github.com/arafeh94/myapps-sdk), sign-in and the account page in My Apps for Windows and Android, the Android SDK, and ClipVault's
 sync on both. The Android sign-in was tested with a stand-in for Google only. On Android there is no Google push yet: apps listen while they are on
-the screen, through `CloudProvider` in My Apps. Not built: push, Notify, Files, services that apps add themselves.
+the screen, through `CloudProvider` in My Apps. Not built: push, Notify, services that apps add themselves.
 Being built: AI for apps, answered by the person's own PC. Its contract is `docs/ai.md`; the server's part is `cloud/ai.js`.
+Built but not online yet: Files, a private store with an end date. Its contract is `docs/files.md`; the server's part is `cloud/files.js`.
 
     APPS  ->  SDK (Android, Windows)  ->  OCIVM0, one door  ->  SERVICES
 
@@ -17,7 +18,7 @@ the request to a service. Services are separate and can be added or restarted on
 | Account | Sign in, my devices, sign out a lost one | - | first |
 | Sync | Send and receive only what changed | yes | first |
 | Notify | Messages to my other devices | yes | second |
-| Files | Pictures and big files | yes | later |
+| Files | Big files for the person's other devices, for 7 days at most | yes | built |
 
 ## Decided by the user
 - The drawing above: apps, SDK for Android and Windows, ocivm0 in the middle, services behind it.
@@ -92,4 +93,4 @@ the request to a service. Services are separate and can be added or restarted on
 ## Order
 1. Door, Account and Sync, with the Windows SDK. ClipVault on two PCs is the first user.
 2. The Android SDK and push, then ClipVault for Android.
-3. Notify, then Files.
+3. Files, then Notify.

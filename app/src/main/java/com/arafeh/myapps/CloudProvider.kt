@@ -10,8 +10,8 @@ import java.io.IOException
 import java.io.InputStream
 import kotlin.concurrent.thread
 
-/** What an app of the store may ask the server through My Apps: its own data, and nothing about the account or other apps. */
-fun mayAsk(what: String) = Regex("""GET /v1/listen|POST /v1/sync|POST /v1/sign-out|GET /v1/sync\?after=\d{1,18}(&epoch=[0-9a-f]{1,64})?""").matches(what)
+/** What an app of the store may ask the server through My Apps: its own data, and nothing about the account or other apps. The bytes of its files go straight to the server, with a ticket (docs/files.md). */
+fun mayAsk(what: String) = Regex("""GET /v1/listen|POST /v1/sync|POST /v1/sign-out|GET /v1/sync\?after=\d{1,18}(&epoch=[0-9a-f]{1,64})?|GET /v1/files|POST /v1/files(/[0-9a-f]{32}/(put|get|delete))?""").matches(what)
 
 /** How much an app may ask at once, as much as the server takes: an item of 4 MB, of which each byte can take six in JSON. The SDK is told, and My Apps up to 1.2 took 8 MB. */
 const val MOST = 25 * 1024 * 1024

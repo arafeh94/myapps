@@ -57,7 +57,7 @@ rl.close();
 const password = randomBytes(24).toString('base64url') + 'aA1!', RIGHTS = 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES';
 await db.query("CREATE USER IF NOT EXISTS 'myapps_accounts'@'%' IDENTIFIED BY ?", [password]);
 await db.query("ALTER USER 'myapps_accounts'@'%' IDENTIFIED BY ?", [password]);
-for (const t of ['account_users', 'account_devices', 'account_keys', 'sync_spaces', 'sync_items']) await db.query(`GRANT ${RIGHTS} ON \`${name}\`.\`${t}\` TO 'myapps_accounts'@'%'`);
+for (const t of ['account_users', 'account_devices', 'account_keys', 'sync_spaces', 'sync_items', 'files_items', 'files_days']) await db.query(`GRANT ${RIGHTS} ON \`${name}\`.\`${t}\` TO 'myapps_accounts'@'%'`);
 if ((await db.query("SELECT 1 FROM mysql.user WHERE user = 'playstore' AND host = '%'"))[0].length) {
   for (const t of ['playstore_apps', 'playstore_releases']) await db.query(`GRANT ${RIGHTS} ON \`${name}\`.\`${t}\` TO 'playstore'@'%'`);
   const wide = `\`${name.replace(/_/g, '\\_')}\`.*`, [grants] = await db.query("SHOW GRANTS FOR 'playstore'@'%'");

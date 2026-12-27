@@ -23,6 +23,7 @@ spec:
             - {name: GOOGLE_WEB, value: "106179346401-5dc9vgmi5v00scoo15ivrbsrtsao4s2a.apps.googleusercontent.com"}
             - {name: GOOGLE_WINDOWS, value: "106179346401-ubme1mokgu1ht0ffi5ob9ttlhtrhsfq7.apps.googleusercontent.com"}
             - {name: PORT, value: "8080"}
+            - {name: FILES_DIR, value: /files}
           ports:
             - {containerPort: 8080, hostIP: 127.0.0.1, hostPort: 8084}
           readinessProbe:
@@ -35,6 +36,10 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: app, mountPath: /app, readOnly: true}
+            - {name: files, mountPath: /files}
       volumes:
         - name: app
           hostPath: {path: /srv/myapps/cloud, type: Directory}
+        # People's files, locked: docs/files.md. deploy/cloud.sh makes the folder; when it isn't right, Files is off and the rest goes on.
+        - name: files
+          hostPath: {path: /srv/myapps/files, type: DirectoryOrCreate}

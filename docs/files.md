@@ -68,7 +68,8 @@ uploaded must stay as it is until `done`: another length is noticed (`changed`),
 | `full` | uploads that are not finished take the space | later |
 | `day-full` | this person sent 30 GB or got 60 GB today (UTC) | tomorrow |
 | `server-full` | the server has no room for anybody now | in some hours |
-| `changed` | the file on this device is not the one the upload was started with | upload again with a new id |
+| `changed` | the file on this device changed while it was sent | upload again with a new id |
+| `going` | this file is already going up or coming down in this app | nothing |
 | `id-used` | this id belongs to an upload with another size, type or days | a new id |
 | `no-files` | this app has no space for files (`cloud/apps.json`) | hide the feature |
 | `files-off` | the server has no Files (now) | as `offline` |
@@ -114,7 +115,8 @@ with their key. It is never in an address and never in a log.
 
 **`PUT /v1/files/<id>/data`**, with `Upload-Offset: <received>` and a `Content-Length` of 1 to 8 MB. The body is the bytes from there on. The answer is
 `{ "file": {...} }` with the new `received`; `done` is true after the last byte. What came before a break counts, in steps of 64 KB, so nobody needs to send a
-whole part in one go. A new PUT for the same file ends the one before it. 409 `offset` when the offset isn't `received`: ask `/put` where it stands.
+whole part in one go. A new PUT for the same file ends the one before it. The key is looked up again
+after the bytes came: when it was signed out meanwhile, nothing of that part counts (401 `ticket`). 409 `offset` when the offset isn't `received`: ask `/put` where it stands.
 
 **`GET /v1/files/<id>/data`**, with or without `Range: bytes=<from>-` or `<from>-<to>`: 200 or 206, always `application/octet-stream`, `Content-Disposition:
 attachment` and `nosniff`. A `Range` that doesn't fit, or another form of it, is 416. When the server finds damaged or cut data it breaks the connection before
@@ -154,13 +156,13 @@ The real server on this PC with a stand-in for Google, its own database (needs `
 
 - `GET http://127.0.0.1:8097/key?who=ann&machine=pc&app=com.arafeh.downloader` gives `{ "key", "name", "email" }`: what My Apps does after "Allow". The same
   `who` with another `machine` is the same person's second device.
-- `/down` and `/up` break the connection and bring it back. `/files-end?who=ann` ends all of a person's files now. `/files-small?megabytes=20` changes the space
+- `/down` and `/up` break the connection and bring it back; `/break` only breaks it once. `/files-end?who=ann` ends all of a person's files now. `/files-small?megabytes=20` changes the space
   of VidDown for new files. `/errors` shows what went wrong in the server. `/quit` stops it.
 
 **Windows:** set `CloudOptions.Server` to `http://127.0.0.1:8098`. Signing in needs My Apps: `python cloud/test/stand-in/build.py <folder>` makes a small
 `MyApps.exe` that says yes for a person. Start `<folder>\MyApps.exe ann pc com.arafeh.downloader`, and set `CloudOptions.MyApps` to its path and `MyAppsPipe` to
 `MyApps.stand-in`. Another person or machine: start it with other names, one at a time.
 
-**Android:** copy `cloud/test/sdk-android/src/test/java/TestDoor.kt` into the app's debug sources and make the Cloud with `door = TestDoor("ann", "phone")` and
-`filesServer = "http://10.0.2.2:8098"` (the PC, seen from the emulator); then call `door.allow()` on a background thread and `cloud.signedIn(null)`. The debug build needs a
+**Android:** copy `cloud/test/sdk-android/src/test/java/TestDoor.kt` into the app's debug sources and make the Cloud with `door = TestDoor("ann", "phone")`; set
+`cloud.files.server = "http://10.0.2.2:8098"` (the PC, seen from the emulator), then call `door.allow()` on a background thread and `cloud.signedIn(null)`. The debug build needs a
 network security config that allows cleartext for `10.0.2.2`. The SDK takes an address without HTTPS only for this PC and the emulator's.

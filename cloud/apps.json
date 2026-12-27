@@ -1,1 +1,1 @@
-["com.arafeh.myapps", "com.arafeh.clipvault", "com.arafeh.crew", "com.stackfall.game"]
+["com.arafeh.myapps", "com.arafeh.clipvault", "com.arafeh.crew", "com.stackfall.game", { "package": "com.arafeh.downloader", "filesMegabytes": 10240 }]

@@ -38,6 +38,7 @@ test('setting up the accounts server', async () => {
 
   // Each login reaches its own tables, also when they are made for the first time, and nothing else.
   const db = await openDb(login(first.out)); await db.migrate(); await db.migrate(); await db.q("INSERT INTO account_users (id, google_hash, data_key, profile) VALUES ('a', REPEAT('x', 32), 'k', 'p')");
+  await db.run('files.sql'); await db.q('SELECT * FROM files_items'); await db.q('SELECT * FROM files_days');
   for (const t of ['playstore_apps', 'other_app']) await assert.rejects(db.q(`SELECT * FROM ${t}`), /denied/);
   assert.deepEqual(await before.apps(), []); await before.close();
   const store = await openStore(storeLogin); await store.migrate(); assert.deepEqual(await store.apps(), []); await store.close();

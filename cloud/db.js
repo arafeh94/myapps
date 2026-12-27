@@ -9,8 +9,12 @@ export async function openDb(env = process.env) {
   });
   pool.on('connection', c => c.query("SET time_zone = '+00:00'", () => {})); // NOW() is read back as UTC, whatever clock the database's own computer uses
   const on = c => async (sql, args = []) => (await c.query(sql, args))[0];
+  async function run(file) {
+    const sql = (await readFile(new URL(`./${file}`, import.meta.url), 'utf8')).replace(/--.*$/gm, '');
+    for (const s of sql.split(';').map(x => x.trim()).filter(Boolean)) await pool.query(s);
+  }
   return {
-    q: on(pool),
+    q: on(pool), run,
     /** Everything inside happens together or not at all. Two devices that got in each other's way try again. */
     async together(work) {
       for (let i = 0; ; i++) {
@@ -21,8 +25,7 @@ export async function openDb(env = process.env) {
       }
     },
     async migrate() {
-      const sql = (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).replace(/--.*$/gm, '');
-      for (const s of sql.split(';').map(x => x.trim()).filter(Boolean)) await pool.query(s);
+      await run('schema.sql');
       const [there] = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'account_users' AND column_name = 'answering_pc'");
       if (!there.length) await pool.query('ALTER TABLE account_users ADD COLUMN answering_pc CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL').catch(e => { if (e.code !== 'ER_DUP_FIELDNAME') throw e; });
     },

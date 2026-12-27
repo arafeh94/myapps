@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createAi } from './ai.js';
+import { createFiles } from './files.js';
 import { Refused, need } from './refused.js';
 import { hashToken, newId, newToken, open, seal } from './vault.js';
 
@@ -29,8 +30,8 @@ export function openGate(room, wait) {
   };
 }
 
-/** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes } for one with its own limit. */
-export function createApp({ db, vault, google, apps, limits = {}, log = console.error }) {
+/** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes, filesMegabytes } for one with its own limits. `filesDir`: where Files keeps them; without it Files is off. */
+export function createApp({ db, vault, google, apps, filesDir, limits = {}, log = console.error }) {
   const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait), enterBox = openGate(L.boxes, L.wait);
   const told = { limits: { item: L.item } }; // in every answer about sync, so an app never has to know the number
 
@@ -51,7 +52,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   // ---- who is listening right now
   const listeners = new Set();
   const tell = (wanted, event, data) => { for (const l of listeners) if (wanted(l)) l.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
-  const hangUp = wanted => { for (const l of [...listeners]) if (wanted(l)) { l.res.end('event: signed-out\ndata: {}\n\n'); listeners.delete(l); } ai.hangUp(wanted); };
+  const hangUp = wanted => { for (const l of [...listeners]) if (wanted(l)) { l.res.end('event: signed-out\ndata: {}\n\n'); listeners.delete(l); } ai.hangUp(wanted); files.hangUp(wanted); };
 
   // ---- questions for the AI on the person's PC: ai.js. Only listeners that asked for it hear its states, so apps from before never do.
   const sayAi = (l, { state, pc }) => { const now = `${state} ${pc?.id} ${pc?.key}`; if (l.ai !== now) { l.ai = now; l.res.write(`event: ai\ndata: ${JSON.stringify({ state })}\n\n`); } };
@@ -62,6 +63,11 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     first: (user, pc) => db.q(`UPDATE account_users u SET u.answering_pc = ? WHERE u.id = ? AND NOT ${HERE}`, [pc, user]),
   };
   const ai = createAi({ store: STORE, allow, picked, log: e => log(bare(e)), limits: limits.ai, tell: (user, stateOf) => { for (const l of listeners) if (l.ai && l.user === user) sayAi(l, stateOf(l.package)); } });
+
+  // ---- files with an end date: files.js
+  const files = createFiles({ db, vault, dir: filesDir, spaces: new Map(apps.map(a => [a.package, (a.filesMegabytes ?? 0) * MB])), allow, log, limits: limits.files });
+  /** Signs somebody out of an app or of everything, and takes the files with it. */
+  const withFiles = async (user, pkg, work) => files.drop(await db.together(async q => { const left = await files.clear(q, user, pkg); await work(q); return left; }));
 
   // ---- helpers
   const text = (v, max, what) => { need(typeof v === 'string' && v.trim() && v.length <= max, `${what} is missing or too long`); return v.trim(); };
@@ -137,10 +143,10 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     await db.q('DELETE FROM account_devices WHERE id = ? AND NOT EXISTS (SELECT 1 FROM account_keys k WHERE k.device_id = ?)', [me.device, me.device]);
     hangUp(l => l.device === me.device && l.package === me.package); return {};
   }
-  async function signOutAll(me) { await db.q('DELETE FROM account_devices WHERE user_id = ?', [me.user]); hangUp(l => l.user === me.user); return {}; }
+  async function signOutAll(me) { await withFiles(me.user, null, q => q('DELETE FROM account_devices WHERE user_id = ?', [me.user])); hangUp(l => l.user === me.user); return {}; }
   async function removeApp(me, pkg) {
     known(pkg); need(pkg !== STORE, 'My Apps can not be removed here');
-    await db.together(async q => {
+    await withFiles(me.user, pkg, async q => {
       await q('SELECT id FROM account_users WHERE id = ? FOR UPDATE', [me.user]);
       const [s] = await q('SELECT used FROM sync_spaces WHERE user_id = ? AND package_name = ?', [me.user, pkg]);
       if (s) { await q('UPDATE account_users SET used = used - ? WHERE id = ?', [s.used, me.user]); await q('DELETE FROM sync_spaces WHERE user_id = ? AND package_name = ?', [me.user, pkg]); }
@@ -152,7 +158,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   async function removeAccount(me, b) {
     const person = await whoIsIt(b), [u] = await db.q('SELECT google_hash FROM account_users WHERE id = ?', [me.user]);
     need(u?.google_hash.equals(vault.hash('google', person.sub)), 'That is a different Google account', 403, 'other-account');
-    await db.q('DELETE FROM account_users WHERE id = ?', [me.user]); hangUp(l => l.user === me.user); return {};
+    await withFiles(me.user, null, q => q('DELETE FROM account_users WHERE id = ?', [me.user])); hangUp(l => l.user === me.user); return {};
   }
 
   const place = (me, item) => `item|${me.user}|${me.package}|${item}`;
@@ -270,6 +276,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       const ip = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim() || req.socket.remoteAddress; allow(`ip ${ip}`, 600, 60);
       if (is('POST', '/v1/nonce')) { allow(`nonce ${ip}`, 30, 600); need(nonces.size < 10000, 'Busy. Try again in a moment.', 503); const n = randomBytes(24).toString('base64url'); nonces.set(n, Date.now() + 600000); return json(200, { nonce: n }); }
       if (is('POST', '/v1/sign-in')) { allow(`sign-in ${ip}`, 20, 600); return json(200, await signIn(await read(req))); }
+      if (v === 'v1' && a === 'files') { const said = await files.answer(req, res, [b, c, d, more].filter(x => x !== undefined), keyFrom, read); return said && json(200, said); }
       need(v === 'v1' && !more && (!c || (a === 'ai' && b === 'questions')), 'Not found', 404);
       const me = await keyFrom(req), store = () => need(me.package === STORE, 'Only My Apps can do that', 403, 'store-only');
       if (is('GET', '/v1/account')) return json(200, await account(me));
@@ -295,7 +302,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   });
   server.requestTimeout = 5 * 60000; // 4 MB from a slow phone
   server.on('close', () => clearInterval(sweep));
-  server.ai = ai; // for tests
-  server.hangUp = () => { ai.stop(); for (const l of listeners) l.res.end(); };
+  server.ai = ai; server.files = files; // for tests, and to wait for what still comes in
+  server.hangUp = () => { ai.stop(); files.stop(); for (const l of listeners) l.res.end(); };
   return server;
 }
