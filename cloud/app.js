@@ -8,7 +8,8 @@ export const STORE = 'com.arafeh.myapps';
 const MB = 1024 * 1024;
 // app: what one app may save for one person. body: one item as JSON, where a letter can take six (\u0001), so every item that is not too big
 // fits. busy: how much text may be worked on at once; each MB of it takes about 12 MB of the pod's 512 (test/load.js measures it).
-export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 20 * MB, wait: 15000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
+// boxes: how much of busy the questions and answers of the AI may have (test/load-ai.js measures both together).
+export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 20 * MB, boxes: 4 * MB, wait: 15000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
 const ITEM = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 /** Lets big questions in one after the other when together they would take too much memory. Small ones never wait. */
@@ -30,7 +31,7 @@ export function openGate(room, wait) {
 
 /** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes } for one with its own limit. */
 export function createApp({ db, vault, google, apps, limits = {}, log = console.error }) {
-  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait);
+  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait), enterBox = openGate(L.boxes, L.wait);
   const told = { limits: { item: L.item } }; // in every answer about sync, so an app never has to know the number
 
   // ---- not too much at once: `many` in `seconds`, for each address or key
@@ -53,7 +54,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   const hangUp = wanted => { for (const l of [...listeners]) if (wanted(l)) { l.res.end('event: signed-out\ndata: {}\n\n'); listeners.delete(l); } ai.hangUp(wanted); };
 
   // ---- questions for the AI on the person's PC: ai.js. Only listeners that asked for it hear its states, so apps from before never do.
-  const sayAi = (l, state) => { if (l.ai !== state) { l.ai = state; l.res.write(`event: ai\ndata: ${JSON.stringify({ state })}\n\n`); } };
+  const sayAi = (l, { state, pc }) => { const now = `${state} ${pc?.id} ${pc?.key}`; if (l.ai !== now) { l.ai = now; l.res.write(`event: ai\ndata: ${JSON.stringify({ state })}\n\n`); } };
   // A PC that was signed out is no choice any more: then the column still has its id, but it counts for nothing.
   const HERE = 'EXISTS (SELECT 1 FROM account_devices d WHERE d.id = u.answering_pc AND d.user_id = u.id)', picked = {
     of: async user => (await db.q(`SELECT u.answering_pc pc FROM account_users u WHERE u.id = ? AND ${HERE}`, [user]))[0]?.pc ?? null,
@@ -228,7 +229,12 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     until(res, await enter(Math.min(L.body, Number(req.headers['content-length'] ?? L.body)))); return read(req, L.body);
   }
   /** Boxes for the AI: a place while they come in, and not while their answer is waited for. */
-  async function readBox(req, max) { const leave = await enter(Math.min(max, Number(req.headers['content-length'] ?? max))); try { return await read(req, max); } finally { leave(); } }
+  async function readBox(req, max) {
+    const size = Math.min(max, Number(req.headers['content-length'] ?? max)); ai.room(size); const leave = await enterBox(size); let slow, out;
+    try {
+      out = await enter(size); ai.room(size); slow = setTimeout(() => req.destroy(), 60000); return await read(req, max);
+    } finally { clearTimeout(slow); out?.(); leave(); }
+  }
   async function keyFrom(req) {
     const t = /^Bearer (ma_[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1]; need(t, 'Sign in first', 401, 'signed-out');
     const hash = hashToken(t), [k] = await db.q('SELECT k.user_id, k.device_id, k.package_name, d.platform, d.used_at < NOW() - INTERVAL 1 HOUR AS stale FROM account_keys k JOIN account_devices d ON d.id = k.device_id WHERE k.hash = ?', [hash]);
@@ -249,7 +255,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     if (id && !what && req.method === 'GET') return ai.get(me, id, res);
     if (id && !what && req.method === 'DELETE') return ai.cancel(me, id);
     if (what === 'take' && req.method === 'POST') return ai.take(me, id);
-    if (what === 'answer' && req.method === 'POST') { ai.answerer(me); return ai.answer(me, id, await readBox(req, ai.most.answer)); }
+    if (what === 'answer' && req.method === 'POST') { ai.expects(me, id); return ai.answer(me, id, await readBox(req, ai.most.answer)); }
     throw new Refused(404, 'Not found');
   }
   /** Where it went wrong, without the message: that could have a piece of what somebody asked. */
@@ -279,6 +285,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       if (a === 'ai') { const said = await askAi(me, req, res, [b, c, d].filter(Boolean).join('/')); return said && json(200, said); }
       throw new Refused(404, 'Not found');
     } catch (e) {
+      if (e === req.errored) return res.destroy(); // they hung up while sending: nothing went wrong here
       if (!(e instanceof Refused)) log(/^\/v1\/ai\b/.test(req.url) ? bare(e) : e);
       if (res.headersSent) return res.destroy();
       // The rest of what was being sent is let through and thrown away; hanging up on it could lose this answer on its way.
