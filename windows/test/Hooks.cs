@@ -55,6 +55,7 @@ static partial class Hooks
                 case "ai-relay": Drive(async (_, _) => await AiRelay(text)); break;
                 case "ai-real": Drive(async (_, _) => await AiReal(text)); break;
                 case "ai-ready": Drive(async (_, s) => await AiReady(s)); break;
+                case "ai-joint": Drive(async (_, s) => await AiJoint(s, args[3])); break;
                 default: throw new ArgumentException(args[1]);
             }
         }

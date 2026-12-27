@@ -26,7 +26,7 @@ static partial class Hooks
     /// <summary>A Relay that is only here, for what the rules decide.</summary>
     sealed class FakeAi : IRelay
     {
-        public RelayState State = RelayState.Ready; public Func<string, CancellationToken, Task<string>> Say = (t, _) => Task.FromResult("re: " + t); public int Asked;
+        public RelayState State = RelayState.Ready; public Func<string, CancellationToken, Task<string>> Say = (t, _) => Task.FromResult("re: " + t); public int Asked; public Task Stopped => Task.CompletedTask;
         public Task<RelayLook> Look() => Task.FromResult(new RelayLook(State, State == RelayState.Ready ? [new("claude", "claude-opus-5-6"), new("claude", "claude-haiku-5-5")] : null));
         public async Task<AiAnswer> Ask(AiModel model, string text, string? instructions, string[]? parts, CancellationToken stop) { Asked++; return new AiAnswer(await Say(text, stop)); }
     }
@@ -141,6 +141,9 @@ static partial class Hooks
 
     /// <summary>For the running program: switched on, nothing allowed yet, not started with Windows.</summary>
     static Task AiReady(Store s) { s.Settings.Ai = true; s.Settings.AiLimit = 8; s.Settings.StartWithWindows = false; s.Settings.AiApps.Clear(); s.Settings.Save(); return Task.CompletedTask; }
+
+    /// <summary>For cloud/test/joint: a PC where somebody is signed in and AI for apps is on, before My Apps itself starts.</summary>
+    static async Task AiJoint(Store s, string who) { s.Settings.Ai = true; s.Settings.StartWithWindows = false; s.Settings.Save(); Browser = url => _ = At("browser", url, who); await new Account().SignIn(default); }
 
     /// <summary>With a real Relay, in a folder of its own, whose AI is a stand-in: what the fake can't prove.</summary>
     static async Task AiRelay(StringBuilder text)
