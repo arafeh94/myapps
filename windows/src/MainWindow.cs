@@ -52,10 +52,10 @@ sealed partial class MainWindow : Window
         titleBar = new Border { Child = bar }.Colour(Border.BackgroundProperty, Theme.Header);
 
         badgeText = Ui.Words("", 11, Theme.Text, true); badgeText.Foreground = Brushes.White; badgeText.HorizontalAlignment = HorizontalAlignment.Center; badgeText.VerticalAlignment = VerticalAlignment.Center;
-        badge = new Border { MinWidth = 17, Height = 17, CornerRadius = new CornerRadius(8.5), Padding = new Thickness(4, 0, 4, 1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(30, 0, 0, 0), Child = badgeText }.Colour(Border.BackgroundProperty, Theme.Alert);
+        badge = new Border { MinWidth = 17, Height = 17, CornerRadius = new CornerRadius(8.5), Padding = new Thickness(4, 0, 4, 1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(30, 2, 0, 0), Child = badgeText }.Colour(Border.BackgroundProperty, Theme.Alert);
         places = [Nav("Apps", Squares(), Place.Apps), Nav("Updates", Ui.Line("updates", 2.4), Place.Updates), Nav("Settings", SettingsArt(), Place.Settings)];
         ((Grid)places[1].Content).Children.Add(badge);
-        var side = new DockPanel { LastChildFill = false }; DockPanel.SetDock(places[2], Dock.Bottom); side.Children.Add(places[2].At(0, 0, 0, 22)); foreach (var p in new[] { places[0], places[1] }) { DockPanel.SetDock(p, Dock.Top); side.Children.Add(p.At(0, 20, 0, -8)); }
+        var side = new DockPanel { LastChildFill = false }; DockPanel.SetDock(places[2], Dock.Bottom); side.Children.Add(places[2].At(0, 0, 0, 20)); foreach (var p in new[] { places[0], places[1] }) { DockPanel.SetDock(p, Dock.Top); side.Children.Add(p.At(0, 20, 0, -10)); }
         var rail = new Border { Child = side }.Colour(Border.BackgroundProperty, Theme.Bar);
 
         messageText = Ui.Words("", 15, Theme.Background, wrap: true); AutomationProperties.SetLiveSetting(messageText, AutomationLiveSetting.Assertive);
@@ -83,7 +83,7 @@ sealed partial class MainWindow : Window
     RadioButton Nav(string name, UIElement art, Place to)
     {
         var g = new Grid { Width = 88 }; var picture = new Grid { Height = 32, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0) }; picture.Children.Add(art);
-        var label = new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 4) }; g.Children.Add(picture); g.Children.Add(label);
+        var label = new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8) }; g.Children.Add(picture); g.Children.Add(label);
         var b = new RadioButton { Content = g, GroupName = "places" }.Named(name); b.SetResourceReference(StyleProperty, "Nav"); b.Click += (_, _) => Go(to); return b;
     }
     static UIElement Squares()
