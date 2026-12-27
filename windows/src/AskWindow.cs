@@ -15,34 +15,68 @@ using System.Windows.Shell;
 
 namespace MyApps;
 
-/// <summary>
-/// Signing in, and "Let ClipVault use your account?". Without an app it is My Apps' own sign-in. The answer is true once the person
-/// is signed in and, for an app, pressed Allow.
-/// </summary>
-sealed class AskWindow : Window
+/// <summary>A small window of its own that asks one thing. The answer is false when it is closed, or when the app that asked gives up.</summary>
+abstract class Card : Window
 {
-    readonly Account account; readonly StoreApp? app; readonly TaskCompletionSource<bool> answer = new(); readonly ContentControl body = new() { IsTabStop = false }; CancellationTokenSource? google;
+    protected readonly TaskCompletionSource<bool> answer = new(); protected readonly ContentControl body = new() { IsTabStop = false };
     public Task<bool> Answer => answer.Task;
 
-    public AskWindow(Account account, StoreApp? app, CancellationToken left = default)
+    protected Card(string title, CancellationToken left)
     {
-        this.account = account; this.app = app; Title = app == null ? "Sign in" : $"{app.Name} and My Apps"; Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true;
+        Title = title; Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); Icon = BitmapFrame.Create(new Uri("pack://application:,,,/art/icon.ico")); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal); this.Colour(BackgroundProperty, Theme.Background);
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 48, ResizeBorderThickness = default, GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = default, UseAeroCaptionButtons = false });
         var close = new Button { Content = Ui.Line("close", 1.2), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top }.Named("Close").At(0, 6, 6); close.SetResourceReference(StyleProperty, "Caption"); close.Click += (_, _) => Close(); WindowChrome.SetIsHitTestVisibleInChrome(close, true);
         var all = new Grid(); all.Children.Add(body); all.Children.Add(close); Content = all;
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(); e.Handled = true; } }; Closed += (_, _) => { google?.Cancel(); Theme.Changed -= Draw; account.Changed -= Draw; answer.TrySetResult(false); };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(); e.Handled = true; } }; Closed += (_, _) => answer.TrySetResult(false);
         if (left.CanBeCanceled) { var r = left.Register(() => Dispatcher.BeginInvoke(new Action(Close))); Closed += (_, _) => r.Dispose(); }
-        Theme.Changed += Draw; account.Changed += Draw; Draw();
 #if TEST
         Hooks.Hide(this); Hooks.Play(this);
 #endif
     }
 
+    protected static TextBlock Centre(TextBlock t) { t.TextAlignment = TextAlignment.Center; t.HorizontalAlignment = HorizontalAlignment.Center; return t; }
+    protected static T Low<T>(T e) where T : FrameworkElement { e.HorizontalAlignment = HorizontalAlignment.Center; return e; }
+
+    /// <summary>"May this app ...?" with what it could do then, and Allow.</summary>
+    protected UIElement Question(StoreApp app, FrameworkElement to, string ask, string from, double least, params (string What, string How)[] can)
+    {
+        var dots = Ui.Row(Enumerable.Range(0, 3).Select(i => (UIElement)new Ellipse { Width = 5, Height = 5, VerticalAlignment = VerticalAlignment.Center }.Colour(Shape.FillProperty, Theme.Muted).At(i == 0 ? 0 : 5)).ToArray()).At(12, 0, 12); var top = Low(Ui.Row(Ui.Icon(app, 80), dots, to));
+        var lines = Ui.Stack(can.Select(c => c.What == "" ? (UIElement)Ui.Words(c.How, 14, Theme.Muted, wrap: true) : Ui.Columns("auto *", Ui.Tick(), Ui.Stack(Ui.Words(c.What, 16, bold: true, wrap: true), Ui.Words(c.How, 14, Theme.Muted, wrap: true)).At(14)).At(0, 0, 0, c == can[can.Length - 1] ? 0 : 16)).ToArray());
+        var yes = Ui.Button("Allow", "Strong", () => { answer.TrySetResult(true); Close(); }, "Allow", 52); yes.FontSize = 15; var no = Ui.Link("Don't allow", Close).Named("Don't allow"); no.HorizontalAlignment = HorizontalAlignment.Center; no.FontSize = 15;
+        return Ui.Stack(top, Centre(Ui.Words(ask, 23, bold: true, wrap: true)).At(0, 24, 0, 2), Centre(Ui.Words(from, 15, Theme.Muted)), Ui.Box(lines, 20).At(0, 18, 0, least), yes, no.At(0, 18)).At(40, 60, 40, 28);
+    }
+}
+
+/// <summary>"ClipVault wants to ask your AI". It says who gets the text, and that nothing can be done with it.</summary>
+sealed class AiAskWindow : Card
+{
+    public AiAskWindow(StoreApp app, AiForApps ai, string from, CancellationToken left = default) : base($"{app.Name} and your AI", left)
+    {
+        ShowActivated = !app.IsPhone; // asked from a phone, it must not take the keyboard from what the person does here
+        body.Content = Question(app, Ui.Relay(80), $"{app.Name} wants to ask your AI", from, 28, ($"Sends text to {ai.Maker}", $"Up to {ai.Settings.AiLimit} questions a day"), ($"{ai.Maker} only answers", "It can't open your files or change anything"));
+#if TEST
+        Hooks.Hide(this);
+#endif
+    }
+}
+
+/// <summary>
+/// Signing in, and "Let ClipVault use your account?". Without an app it is My Apps' own sign-in. The answer is true once the person
+/// is signed in and, for an app, pressed Allow.
+/// </summary>
+sealed class AskWindow : Card
+{
+    readonly Account account; readonly StoreApp? app; CancellationTokenSource? google;
+
+    public AskWindow(Account account, StoreApp? app, CancellationToken left = default) : base(app == null ? "Sign in" : $"{app.Name} and My Apps", left)
+    {
+        this.account = account; this.app = app; Closed += (_, _) => { google?.Cancel(); Theme.Changed -= Draw; account.Changed -= Draw; };
+        Theme.Changed += Draw; account.Changed += Draw; Draw();
+    }
+
     string? problem;
     void Draw() => body.Content = account.SignedIn && app != null ? AllowPage() : SignInPage();
-
-    static TextBlock Centre(TextBlock t) { t.TextAlignment = TextAlignment.Center; t.HorizontalAlignment = HorizontalAlignment.Center; return t; }
 
     UIElement SignInPage()
     {
@@ -56,7 +90,6 @@ sealed class AskWindow : Window
         if (problem != null) { var t = Centre(Ui.Words(problem, 14, Theme.Text, wrap: true)); AutomationProperties.SetLiveSetting(t, AutomationLiveSetting.Assertive); s.Children.Add(t.At(0, 18)); }
         s.Children.Add(GoogleButton().At(24, problem == null ? 34 : 18, 24, 20)); var no = Ui.Link("Not now", Close).Named("Not now"); no.HorizontalAlignment = HorizontalAlignment.Center; no.FontSize = 15; s.Children.Add(no); return s;
     }
-    static T Low<T>(T e) where T : FrameworkElement { e.HorizontalAlignment = HorizontalAlignment.Center; return e; }
 
     /// <summary>Google's own look for this button: white, with its letter, in both themes.</summary>
     Button GoogleButton()
@@ -82,19 +115,8 @@ sealed class AskWindow : Window
 #endif
     }
 
-    UIElement AllowPage()
-    {
-        var dots = Ui.Row(Enumerable.Range(0, 3).Select(i => (UIElement)new Ellipse { Width = 5, Height = 5, VerticalAlignment = VerticalAlignment.Center }.Colour(Shape.FillProperty, Theme.Muted).At(i == 0 ? 0 : 5)).ToArray()).At(12, 0, 12); var top = Low(Ui.Row(Ui.Icon(app!, 80), dots, MainWindow.Face(account, 80)));
-        UIElement Can(string what, string how)
-        {
-            var tick = new Path { Data = Geometry.Parse("M0,3.5 L3.5,7 L9.5,0"), StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Colour(Shape.StrokeProperty, Theme.OnTonal);
-            var dot = new Border { Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Child = tick, VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Tonal); return Ui.Columns("auto *", dot, Ui.Stack(Ui.Words(what, 16, bold: true, wrap: true), Ui.Words(how, 14, Theme.Muted, wrap: true)).At(14)).At(0, 0, 0, 16);
-        }
-        var can = Ui.Box(Ui.Stack(Can("Save its own data", "Encrypted, and kept apart from other apps"), Can("See your name and email", "To show who is signed in"), Ui.Words("It can't see what your other apps save.", 14, Theme.Muted, wrap: true)), 20);
-        var yes = Ui.Button("Allow", "Strong", () => { answer.TrySetResult(true); Close(); }, "Allow", 52); yes.FontSize = 15; var no = Ui.Link("Don't allow", Close).Named("Don't allow"); no.HorizontalAlignment = HorizontalAlignment.Center; no.FontSize = 15;
-        var ask = Centre(Ui.Words($"Let {app!.Name} use your account?", 23, bold: true, wrap: true));
-        return Ui.Stack(top, ask.At(0, 24, 0, 2), Centre(Ui.Words(account.Email, 15, Theme.Muted)), can.At(0, 18, 0, 24), yes, no.At(0, 18)).At(40, 60, 40, 28);
-    }
+    UIElement AllowPage() => Question(app!, MainWindow.Face(account, 80), $"Let {app!.Name} use your account?", account.Email, 24,
+        ("Save its own data", "Encrypted, and kept apart from other apps"), ("See your name and email", "To show who is signed in"), ("", "It can't see what your other apps save."));
 }
 
 /// <summary>"Laptop was added", on the devices that were already signed in.</summary>

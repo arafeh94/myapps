@@ -18,16 +18,16 @@ enum Place { Apps, Updates, Settings, Account }
 /// <summary>The frame: title bar with search, the places on the left, the page, and what can lie on top of it.</summary>
 sealed partial class MainWindow : Window
 {
-    readonly Store store; readonly Account account;
+    readonly Store store; readonly Account account; readonly AiForApps ai;
     readonly Border titleBar; readonly TextBox search; readonly Button maximise; readonly ContentControl page = new() { IsTabStop = false }; readonly Grid frame = new(), top = new();
     readonly RadioButton[] places; readonly Border badge; readonly TextBlock badgeText;
     readonly Border message; readonly TextBlock messageText; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
     Place place; string? openApp; string category = "All"; double homeScroll; ScrollViewer? scroll; IInputElement? before;
 
-    public MainWindow(Store store, Account account)
+    public MainWindow(Store store, Account account, AiForApps ai)
     {
-        this.store = store; this.account = account;
+        this.store = store; this.account = account; this.ai = ai;
         Title = "My Apps"; Width = 1120; Height = 760; MinWidth = 740; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterScreen; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); UseLayoutRounding = true;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/art/icon.ico")); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         this.Colour(BackgroundProperty, Theme.Background);
@@ -73,7 +73,7 @@ sealed partial class MainWindow : Window
         };
         PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); };
         store.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; Theme.Changed += Draw;
-        Closed += (_, _) => { store.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); Ui.Forget(); };
+        Closed += (_, _) => { store.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
         Draw();
 #if TEST
         Hooks.Hide(this);
@@ -110,11 +110,12 @@ sealed partial class MainWindow : Window
         else if (top.Children.Count > 1) { }
         else if (e.Key == Key.Escape && search.Text != "") { search.Text = ""; e.Handled = true; }
         else if ((e.Key == Key.Escape || alt) && openApp != null) { Back(); e.Handled = true; }
+        else if ((e.Key == Key.Escape || alt) && aiPage != null) { Go(Place.Settings); e.Handled = true; }
         else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { search.Focus(); search.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.F5) { _ = store.Refresh(); e.Handled = true; }
     }
 
-    internal void Go(Place to) { place = to; openApp = null; homeScroll = 0; places[(int)to].IsChecked = true; if (search.Text != "") search.Text = ""; Draw(true); }
+    internal void Go(Place to) { place = to; openApp = null; CloseAi(); homeScroll = 0; places[(int)to].IsChecked = true; if (search.Text != "") search.Text = ""; Draw(true); }
     internal void OpenApp(StoreApp a) { homeScroll = scroll?.VerticalOffset ?? 0; openApp = (a.IsPhone ? "phone " : "pc ") + a.Id; Draw(true); }
     void Back() { openApp = null; Draw(true); scroll?.ScrollToVerticalOffset(homeScroll); }
 
@@ -138,7 +139,8 @@ sealed partial class MainWindow : Window
         var n = store.Updates.Count; badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed; badgeText.Text = n > 99 ? "99" : n.ToString(); places[1].Named(n > 0 ? $"Updates, {n} ready" : "Updates");
         titleBar.Resources.Clear(); if (a != null) Theme.Own(titleBar.Resources, Theme.ColorOf(a));
         DrawWho(); if (place == Place.Account && !account.SignedIn) { place = Place.Apps; places[0].IsChecked = true; }
-        UIElement body = place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && store.Apps == null || store.Offline && !store.Loading && place == Place.Apps && openApp == null ? OfflinePage() : store.Apps == null ? WaitingPage() : a != null ? AppPage(a) : place == Place.Updates ? UpdatesPage() : AppsPage();
+        if (place != Place.Settings) CloseAi(); if (aiPage != null && !fresh) { aiPage.Update(); return; } // changed where it is, never drawn again
+        UIElement body = aiPage != null ? aiPage : place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && store.Apps == null || store.Offline && !store.Loading && place == Place.Apps && openApp == null ? OfflinePage() : store.Apps == null ? WaitingPage() : a != null ? AppPage(a) : place == Place.Updates ? UpdatesPage() : AppsPage();
         scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over"); page.Content = scroll;
         if (offset > 0) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
         if (!string.IsNullOrEmpty(focused)) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Find(page, focused!)?.Focus()));
@@ -161,11 +163,15 @@ sealed partial class MainWindow : Window
     /// <summary>Lays a card over everything until it is answered. Escape closes it.</summary>
     void Ask(UIElement card, Button first)
     {
-        Dismiss(); before = Keyboard.FocusedElement;
-        var shade = new Border { Background = new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)) }; shade.MouseLeftButtonDown += (_, _) => Dismiss();
         var box = new Border { CornerRadius = new CornerRadius(24), Padding = new Thickness(28), Child = card, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Card);
-        var over = new Grid(); over.Children.Add(shade); over.Children.Add(box); KeyboardNavigation.SetTabNavigation(over, KeyboardNavigationMode.Cycle); KeyboardNavigation.SetControlTabNavigation(over, KeyboardNavigationMode.Cycle);
-        WindowChrome.SetIsHitTestVisibleInChrome(over, true); frame.IsEnabled = false; top.Children.Add(over); Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => first.Focus()));
+        Over(box, new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)), first);
+    }
+    /// <summary>Something on top of the window. A click beside it closes it.</summary>
+    void Over(UIElement card, Brush behind, Button? first, bool rest = true)
+    {
+        Dismiss(); before = Keyboard.FocusedElement; var shade = new Border { Background = behind }; shade.MouseLeftButtonDown += (_, _) => Dismiss();
+        var over = new Grid(); over.Children.Add(shade); over.Children.Add(card); KeyboardNavigation.SetTabNavigation(over, KeyboardNavigationMode.Cycle); KeyboardNavigation.SetControlTabNavigation(over, KeyboardNavigationMode.Cycle);
+        WindowChrome.SetIsHitTestVisibleInChrome(over, true); if (rest) frame.IsEnabled = false; top.Children.Add(over); Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => first?.Focus()));
     }
     Action? dismissed;
     internal void Dismiss() { if (top.Children.Count < 2) return; var d = dismissed; dismissed = null; d?.Invoke(); top.Children.RemoveAt(1); frame.IsEnabled = true; before?.Focus(); before = null; }

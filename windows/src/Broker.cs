@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
@@ -19,7 +20,11 @@ namespace MyApps;
 sealed class Broker(Broker.Handler answer)
 {
     /// <summary>Runs on the window's thread. `left` ends when the app that asked gives up.</summary>
-    public delegate Task<Dictionary<string, object>> Handler(string want, string package, Caller who, CancellationToken left);
+    public delegate Task<Dictionary<string, object>> Handler(string want, string package, Dictionary<string, object> ask, Caller who, CancellationToken left);
+
+    /// <summary>In bytes: what anyone may say, and what a question for the AI may. Asks: how many of those may wait at once; the pipe has 8 places, and signing in must always find one.</summary>
+    const int Most = 4000, MostQuestion = 400000, Asks = 4;
+    int asks;
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint process);
 
@@ -52,27 +57,44 @@ sealed class Broker(Broker.Handler answer)
         }
     }
 
+    /// <summary>One line, in blocks. Only a question for the AI may be long; one that is too long is still read to its end, or the app would never hear why.</summary>
+    static async Task<string> Line(NamedPipeServerStream p)
+    {
+        var all = new MemoryStream(); var part = new byte[8192]; var big = false; var tooBig = false;
+        while (true)
+        {
+            var n = await p.ReadAsync(part, 0, part.Length); var end = Array.IndexOf(part, (byte)'\n', 0, n); if (!tooBig) all.Write(part, 0, end < 0 ? n : end);
+            if (!big && all.Length > Most) { if (!Regex.IsMatch(Encoding.UTF8.GetString(all.GetBuffer(), 0, Most), "\"want\"\\s*:\\s*\"ai-ask\"")) throw new ArgumentException("Too long"); big = true; }
+            if (all.Length > MostQuestion) { tooBig = true; all.SetLength(0); } if (n == 0 || end >= 0) break;
+        }
+        return tooBig ? throw AiForApps.No("question-too-big") : Encoding.UTF8.GetString(all.GetBuffer(), 0, (int)all.Length);
+    }
+
     async void Serve(NamedPipeServerStream p)
     {
         using (p) using (var left = new CancellationTokenSource())
+        {
+            var asking = false;
             try
             {
-                var line = new List<byte>(); var one = new byte[1]; using (var slow = new CancellationTokenSource(5000)) using (slow.Token.Register(p.Dispose))
-                    while (line.Count < 4000 && await p.ReadAsync(one, 0, 1) == 1 && one[0] != '\n') line.Add(one[0]);
                 Dictionary<string, object> said;
                 try
                 {
-                    var ask = Account.Parse(Encoding.UTF8.GetString(line.ToArray())); var who = Who(p);
+                    string line; using (var slow = new CancellationTokenSource(5000)) using (slow.Token.Register(p.Dispose)) line = await Line(p);
+                    var ask = Account.Parse(line); var who = Who(p); var want = ask["want"] as string ?? ""; if (want == "ai-ask") { if (asks >= Asks) throw AiForApps.No("too-many"); asks++; asking = true; }
                     _ = p.ReadAsync(new byte[1], 0, 1).ContinueWith(t => { _ = t.Exception; try { left.Cancel(); } catch (ObjectDisposedException) { } }); // says nothing more: this ends when it hangs up
-                    said = await answer(ask["want"] as string ?? "", ask.TryGetValue("app", out var a) ? a as string ?? "" : "", who, left.Token);
+                    said = await answer(want, ask.TryGetValue("app", out var a) ? a as string ?? "" : "", ask, who, left.Token);
                 }
                 catch (Refusal e) { said = new() { ["error"] = e.Code, ["message"] = e.Message }; }
                 catch (OperationCanceledException) { said = new() { ["error"] = "cancelled", ["message"] = "You did not sign in." }; }
                 catch (Exception e) when (Account.Expected(e)) { Log.Write(e); said = new() { ["error"] = "offline", ["message"] = Account.Say(e) }; }
-                catch (Exception e) when (e is ArgumentException or KeyNotFoundException or InvalidOperationException) { Log.Write(e); said = new() { ["error"] = "not-understood", ["message"] = "My Apps did not understand that. Update it, then try again." }; }
+                catch (Exception e) when (e is ArgumentException or KeyNotFoundException or InvalidOperationException) { Log.Write("Another app said something unknown: " + e.GetType().Name); said = new() { ["error"] = "not-understood", ["message"] = "My Apps did not understand that. Update it, then try again." }; }
                 if (left.IsCancellationRequested) return;
-                var b = Encoding.UTF8.GetBytes(Account.Text(said) + "\n"); await p.WriteAsync(b, 0, b.Length); await p.FlushAsync(); await Task.WhenAny(Task.Delay(3000), Task.Run(() => { try { p.WaitForPipeDrain(); } catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { } }));
+                var b = Encoding.UTF8.GetBytes(Account.Text(said) + "\n"); using (var slow = new CancellationTokenSource(10000)) using (slow.Token.Register(p.Dispose)) await p.WriteAsync(b, 0, b.Length); // an app that doesn't listen may not keep the place
+                 await p.FlushAsync(); await Task.WhenAny(Task.Delay(3000), Task.Run(() => { try { p.WaitForPipeDrain(); } catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { } }));
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { if (!left.IsCancellationRequested) Log.Write(e); }
+            finally { if (asking) asks--; }
+        }
     }
 }
