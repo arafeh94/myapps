@@ -7,6 +7,7 @@ export async function openDb(env = process.env) {
     connectionLimit: 8, timezone: 'Z', charset: 'utf8mb4',
     ssl: env.DB_TLS === 'off' ? undefined : env.DB_CA_FILE ? { ca: await readFile(env.DB_CA_FILE) } : { rejectUnauthorized: false },
   });
+  pool.on('connection', c => c.query("SET time_zone = '+00:00'", () => {})); // NOW() is read back as UTC, whatever clock the database's own computer uses
   const on = c => async (sql, args = []) => (await c.query(sql, args))[0];
   return {
     q: on(pool),

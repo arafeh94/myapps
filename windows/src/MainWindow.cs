@@ -12,21 +12,21 @@ using System.Windows.Threading;
 
 namespace MyApps;
 
-enum Place { Apps, Updates, Settings }
+enum Place { Apps, Updates, Settings, Account }
 
 /// <summary>The frame: title bar with search, the places on the left, the page, and what can lie on top of it.</summary>
 sealed partial class MainWindow : Window
 {
-    readonly Store store;
+    readonly Store store; readonly Account account;
     readonly Border titleBar; readonly TextBox search; readonly Button maximise; readonly ContentControl page = new() { IsTabStop = false }; readonly Grid frame = new(), top = new();
     readonly RadioButton[] places; readonly Border badge; readonly TextBlock badgeText;
     readonly Border message; readonly TextBlock messageText; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
     Place place; string? openApp; string category = "All"; double homeScroll; ScrollViewer? scroll; IInputElement? before;
 
-    public MainWindow(Store store)
+    public MainWindow(Store store, Account account)
     {
-        this.store = store;
+        this.store = store; this.account = account;
         Title = "My Apps"; Width = 1120; Height = 760; MinWidth = 740; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterScreen; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); UseLayoutRounding = true;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/art/icon.ico")); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         this.Colour(BackgroundProperty, Theme.Background);
@@ -46,8 +46,8 @@ sealed partial class MainWindow : Window
         maximise = Caption("max", "Maximise", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
         var captions = Ui.Row(Caption("min", "Minimise", () => WindowState = WindowState.Minimized), maximise, Caption("close", "Close", Close)).At(0, 0, 11); captions.VerticalAlignment = VerticalAlignment.Center;
         var logo = Ui.Art("icon", 36).At(30); logo.HorizontalAlignment = HorizontalAlignment.Left;
-        var bar = new Grid(); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 96 }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.7, GridUnitType.Star), MaxWidth = 500 }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 160 });
-        captions.HorizontalAlignment = HorizontalAlignment.Right; bar.Children.Add(logo); bar.Children.Add(box.Cell(1)); bar.Children.Add(captions.Cell(2));
+        var bar = new Grid(); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 96 }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.7, GridUnitType.Star), MaxWidth = 500 }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 246 });
+        var right = Ui.Row(who.At(0, 0, 14), captions); right.HorizontalAlignment = HorizontalAlignment.Right; bar.Children.Add(logo); bar.Children.Add(box.Cell(1)); bar.Children.Add(right.Cell(2));
         titleBar = new Border { Child = bar }.Colour(Border.BackgroundProperty, Theme.Header);
 
         badgeText = Ui.Words("", 11, Theme.Text, true); badgeText.Foreground = Brushes.White; badgeText.HorizontalAlignment = HorizontalAlignment.Center; badgeText.VerticalAlignment = VerticalAlignment.Center;
@@ -71,8 +71,8 @@ sealed partial class MainWindow : Window
             maximise.Content = Ui.Line(big ? "restore" : "max", 1.2); maximise.Named(big ? "Restore" : "Maximise");
         };
         PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); };
-        store.Changed += Draw; store.Progress += Tick; store.Said += Say; Theme.Changed += Draw;
-        Closed += (_, _) => { store.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); Ui.Forget(); };
+        store.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; Theme.Changed += Draw;
+        Closed += (_, _) => { store.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); Ui.Forget(); };
         Draw();
 #if TEST
         Hooks.Hide(this);
@@ -127,7 +127,8 @@ sealed partial class MainWindow : Window
         live.Clear(); var a = Current(); if (a == null) openApp = null;
         var n = store.Updates.Count; badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed; badgeText.Text = n > 99 ? "99" : n.ToString(); places[1].Named(n > 0 ? $"Updates, {n} ready" : "Updates");
         titleBar.Resources.Clear(); if (a != null) Theme.Own(titleBar.Resources, Theme.ColorOf(a));
-        UIElement body = place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && store.Apps == null || store.Offline && !store.Loading && place == Place.Apps && openApp == null ? OfflinePage() : store.Apps == null ? WaitingPage() : a != null ? AppPage(a) : place == Place.Updates ? UpdatesPage() : AppsPage();
+        DrawWho(); if (place == Place.Account && !account.SignedIn) { place = Place.Apps; places[0].IsChecked = true; }
+        UIElement body = place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && store.Apps == null || store.Offline && !store.Loading && place == Place.Apps && openApp == null ? OfflinePage() : store.Apps == null ? WaitingPage() : a != null ? AppPage(a) : place == Place.Updates ? UpdatesPage() : AppsPage();
         scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over"); page.Content = scroll;
         if (offset > 0) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
         if (!string.IsNullOrEmpty(focused)) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Find(page, focused!)?.Focus()));
@@ -156,5 +157,6 @@ sealed partial class MainWindow : Window
         var over = new Grid(); over.Children.Add(shade); over.Children.Add(box); KeyboardNavigation.SetTabNavigation(over, KeyboardNavigationMode.Cycle); KeyboardNavigation.SetControlTabNavigation(over, KeyboardNavigationMode.Cycle);
         WindowChrome.SetIsHitTestVisibleInChrome(over, true); frame.IsEnabled = false; top.Children.Add(over); Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => first.Focus()));
     }
-    internal void Dismiss() { if (top.Children.Count < 2) return; top.Children.RemoveAt(1); frame.IsEnabled = true; before?.Focus(); before = null; }
+    Action? dismissed;
+    internal void Dismiss() { if (top.Children.Count < 2) return; var d = dismissed; dismissed = null; d?.Invoke(); top.Children.RemoveAt(1); frame.IsEnabled = true; before?.Focus(); before = null; }
 }

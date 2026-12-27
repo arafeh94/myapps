@@ -1,8 +1,8 @@
 # My Apps SDK: design
 
-Status, 2026-12-27: the server (`cloud/`) and the Windows SDK (its own project, github.com/arafeh94/myapps-sdk) are built and tested on the user's PC with a
-stand-in for Google. Not live yet, and never tried with the real Google. Not built: the account screens in My Apps, asking
-My Apps for a key instead of signing in per app, ClipVault's use of it, Android.
+Status, 2026-12-27: built and tested on the user's PC with a stand-in for Google: the server (`cloud/`), the Windows SDK (its own
+project, github.com/arafeh94/myapps-sdk), sign-in and the account page in My Apps for Windows, and ClipVault's automatic sync (branch
+`claude/my-apps-sync`). Not live yet, and never tried with the real Google. Not built: Android, Notify, Files, services that apps add themselves.
 
     APPS  ->  SDK (Android, Windows)  ->  OCIVM0, one door  ->  SERVICES
 
@@ -48,6 +48,13 @@ the request to a service. Services are separate and can be added or restarted on
   offline wait on the device. Deleted items leave a marker, so an old device can't bring them back.
 - **Limits:** a size limit for each item, person and app, and a limit on requests, because anyone can make an account.
 - **Data:** HeatWave, database `apps`, tables `account_*` and `sync_*`. The public store's login can't read them.
+
+## How an app asks My Apps on Windows
+- My Apps listens on a pipe that only this Windows user can open (`Broker.cs`). One line of JSON each way: `want` is `key` or `open`.
+- My Apps looks up which program is asking. It must be the installed copy of that store app, at the path in the signed release. A change of
+  `path` in a release therefore changes who may ask.
+- The SDK checks that the program at the other end is the installed My Apps, so nothing else can hand out a key to its own account.
+- The SDK starts My Apps when it is not running. With "Start with Windows" off, My Apps closes again within a minute or so.
 
 ## Order
 1. Door, Account and Sync, with the Windows SDK. ClipVault on two PCs is the first user.

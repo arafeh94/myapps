@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Pipes;
+using System.Reflection;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -8,16 +10,33 @@ using System.Threading;
 using System.Threading.Tasks;
 using MyAppsSdk;
 
+/// <summary>Stands in for My Apps at its pipe. The real one is tested in windows/test/run.py.</summary>
+sealed class PretendStore
+{
+    public readonly string Pipe = "MyApps.sdk-test." + Guid.NewGuid().ToString("N"); public string Who; public readonly List<string> Asked = new List<string>(); readonly string machine;
+    public PretendStore(string machine, string who) { this.machine = machine; Who = who; new Thread(Serve) { IsBackground = true }.Start(); }
+    void Serve()
+    {
+        while (true)
+            using (var p = new NamedPipeServerStream(Pipe, PipeDirection.InOut, 1))
+                try
+                {
+                    p.WaitForConnection(); var r = new StreamReader(p, new UTF8Encoding(false)); var line = r.ReadLine(); if (line == null) continue; lock (Asked) Asked.Add(line); if (Who == "asleep") { r.ReadLine(); continue; } if (Who == "crash") continue;
+                    var b = Encoding.UTF8.GetBytes(T.Control("/key?who=" + Who + "&machine=" + machine) + "\n"); p.Write(b, 0, b.Length); p.WaitForPipeDrain();
+                }
+                catch (IOException) { }
+    }
+}
+
 /// <summary>A pretend app on a pretend PC: a list of things, kept the way ClipVault keeps its own.</summary>
 sealed class Pc : IDisposable
 {
-    public readonly Dictionary<string, KeyValuePair<DateTime, string>> Things = new Dictionary<string, KeyValuePair<DateTime, string>>(); public readonly string Folder; public Cloud Cloud; public int SentAll, Out, Got; public bool Trip; public string Who; readonly string name;
+    public readonly Dictionary<string, KeyValuePair<DateTime, string>> Things = new Dictionary<string, KeyValuePair<DateTime, string>>(); public readonly string Folder; public Cloud Cloud; public int SentAll, Out, Got; public bool Trip; public readonly PretendStore Store;
     public readonly List<Exception> Problems = new List<Exception>();
-    public Pc(string name, string who) { this.name = name; Who = who; Folder = Path.Combine(T.Root, name); Open(); }
+    public Pc(string name, string who) { Store = new PretendStore(name, who); Folder = Path.Combine(T.Root, name); Open(); }
     public void Open()
     {
-        Cloud = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Folder, Server = T.Server, GoogleClient = "windows", DeviceName = name, Machine = "machine-of-" + name + "-000000", Log = e => { lock (Problems) Problems.Add(e); },
-            OpenBrowser = url => Task.Run(() => T.Control("/browser?who=" + Who + "&url=" + Uri.EscapeDataString(url))) });
+        Cloud = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Folder, Server = T.Server, MyApps = T.Me, MyAppsPipe = Store.Pipe, Log = e => { lock (Problems) Problems.Add(e); } });
         Cloud.SendEverything += () => { SentAll++; List<CloudChange> all; lock (Things) all = Things.Select(t => new CloudChange { Id = t.Key, Text = t.Value.Value, ChangedAt = t.Value.Key }).ToList(); Cloud.Save(all); };
         Cloud.Changed += list => { if (Trip) { Trip = false; throw new InvalidOperationException("the app tripped"); } lock (Things) foreach (var c in list) { Got++; if (c.Deleted) Things.Remove(c.Id); else Things[c.Id] = new KeyValuePair<DateTime, string>(c.ChangedAt, c.Text); } };
         Cloud.SignedOut += () => Out++; Cloud.Start();
@@ -33,7 +52,7 @@ sealed class Pc : IDisposable
 
 static class T
 {
-    public static string Root, Server, control; static int passed;
+    public static readonly string Me = Assembly.GetExecutingAssembly().Location; public static string Root, Server, control; static int passed;
     public static string Control(string path) { using (var w = new WebClient { Encoding = Encoding.UTF8 }) return w.DownloadString(control + path); }
     static void Check(string what, bool ok) { if (!ok) throw new Exception("FAILED: " + what); passed++; Console.WriteLine("ok " + what); }
     static void Until(string what, Func<bool> f, int seconds = 20) { var end = DateTime.UtcNow.AddSeconds(seconds); while (!f()) { if (DateTime.UtcNow > end) throw new Exception("Waited for: " + what); Thread.Sleep(20); } Check(what, true); }
@@ -48,8 +67,11 @@ static class T
     {
         var a = new Pc("pc", "ann"); var b = new Pc("laptop", "ann");
         a.Put("early", "made before signing in"); Check("without an account nothing waits to be sent", a.Cloud.NotSent == 0 && !a.Cloud.IsSignedIn);
-        a.Who = "nobody"; Check("cancelling at Google is told", Code(a.Cloud.SignIn()) == "cancelled"); a.Who = "ann";
-        var stop = new CancellationTokenSource(); a.Cloud.ToString(); var quiet = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "quiet"), Server = Server, OpenBrowser = u => { } }); var going = quiet.SignIn(stop.Token); Thread.Sleep(300); stop.Cancel(); Check("signing in can be stopped", Code(going) == "TaskCanceledException"); quiet.Dispose();
+        a.Store.Who = "nobody"; Check("saying no in My Apps is told", Code(a.Cloud.SignIn()) == "cancelled"); a.Store.Who = "crash"; Check("My Apps closing is told", Code(a.Cloud.SignIn()) == "cancelled");
+        Func<string, string, Cloud> odd1 = (exe, pipe) => new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "quiet"), Server = Server, MyApps = exe, MyAppsPipe = pipe });
+        using (var none = odd1(Path.Combine(Root, "MyApps.exe"), a.Store.Pipe)) Check("without My Apps nobody can sign in", !none.HasMyApps && Code(none.SignIn()) == "no-store");
+        var asked = a.Store.Asked.Count; using (var other = odd1(Path.Combine(Environment.SystemDirectory, "cmd.exe"), a.Store.Pipe)) Check("a program that is not My Apps gets nothing", Code(other.SignIn()) == "not-my-apps" && a.Store.Asked.Count == asked);
+        var stop = new CancellationTokenSource(); a.Store.Who = "asleep"; var going = a.Cloud.SignIn(stop.Token); Thread.Sleep(300); stop.Cancel(); Check("signing in can be stopped", Code(going) == "TaskCanceledException"); a.Store.Who = "ann"; Check("it says which app it is", a.Store.Asked.All(x => x == "{\"v\":1,\"want\":\"key\",\"app\":\"com.arafeh.clipvault\"}"));
         a.SignIn(); Check("signed in, with name and address", a.Cloud.IsSignedIn && a.Cloud.Name == "ann Lee" && a.Cloud.Email == "ann@example.com");
         Until("what was there before is sent", () => a.Settled && a.SentAll == 1);
         lock (b.Things) { b.Things["early"] = new KeyValuePair<DateTime, string>(DateTime.UtcNow.AddDays(-2), "older text"); b.Things["only-here"] = new KeyValuePair<DateTime, string>(DateTime.UtcNow.AddDays(-1), "from the laptop"); }

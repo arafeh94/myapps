@@ -86,7 +86,7 @@ def signal(name):
     if h: k.SetEvent(ctypes.c_void_p(h)); k.CloseHandle(ctypes.c_void_p(h))
     return bool(h)
 
-server = None
+server = cloud = None; SDK = Path(os.environ.get("MYAPPS_SDK") or Path.home() / "Projects/myapps-sdk") / "windows/MyAppsCloud.cs"
 try:
     tests = store_build("1.0.0"); newer = store_build("1.1.0"); print("Built")
     (work / "keys").mkdir(); fake = work / "k"; (fake / "store").mkdir(parents=True)
@@ -147,10 +147,35 @@ try:
     check("its shortcut, start entry and list entry are gone, others stay", not (root / "StartMenu/Alpha one.lnk").exists() and value(r"\Run", "Alpha") is None and value(r"\Uninstall\Alpha", "UninstallString") is None and value(r"\Run", "Other"))
     (beta.parent / "stubborn").unlink(); t = do("uninstall", B); check("uninstall closes the window first and removes the empty folder", "NotInstalled" in t and not beta.parent.exists(), t); do("uninstall", S)
 
+    # Accounts: every screen, against the real account server
+    cloud = subprocess.Popen(["node", str(REPO / "cloud/test/sdk-windows/serve.js")], stdout=subprocess.PIPE, text=True); at = json.loads(cloud.stdout.readline()); env["MYAPPS_TEST_CLOUD"], env["MYAPPS_TEST_CLOUD_CONTROL"] = at["server"], at["control"]
+    client = work / "ClipVault.exe"; run([CSC, "-nologo", "-langversion:5", f"-out:{client}", "-r:System.Security.dll", "-r:System.Web.Extensions.dll", SDK, HERE / "Client.cs"]); C = "com.arafeh.clipvault"; clip = programs / "ClipVault/ClipVault.exe"
+    publish(C, "ClipVault", client, "copy", "ClipVault/ClipVault.exe", color="#2B2F47", art="clipvault"); do("install", C)
+    pictures_to = work / "account"; pictures_to.mkdir()
+    try: t = store("account", pictures_to)
+    finally:
+        if o.shots: o.shots.mkdir(parents=True, exist_ok=True); [shutil.copy(f, o.shots) for f in pictures_to.iterdir()]
+    check("the account screens", t.count("ok") == 5, t)
+
     # My Apps installs, updates and removes itself
     me = programs / "MyApps/MyApps.exe"; M = "com.arafeh.myapps"; start(tests, "--background"); wait("My Apps installs itself and starts", lambda: started(me)); first = started(me)
     check("it starts with Windows", value(r"\Run", "MyApps") == f'"{me}" --background'); check("it is in the list of apps", value(r"\Uninstall\MyApps", "DisplayVersion") == "1.0"); check("it has a shortcut", (root / "StartMenu/My Apps.lnk").exists())
     wait("it is ready", lambda: signal("Show")); start(me); time.sleep(2); check("a second start uses the running one", started(me) == first, (first, started(me)))
+
+    # Another app signs in through the running My Apps
+    sid = subprocess.run(["powershell", "-NoProfile", "-Command", "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], capture_output=True, text=True).stdout.strip(); env["MYAPPS_TEST_PIPE"] = f"MyApps.{sid}.test.{root.name}"
+    def ask(exe, how, *play, package=C):
+        (root / "play.txt").write_text("\n".join(play)); out = work / "client.txt"; out.unlink(missing_ok=True); subprocess.run([str(exe), str(out), package, how], env=env, timeout=60); return out.read_text() if out.exists() else "no answer"
+    t = ask(client, "sign-in", "cat", "Continue with Google", "Allow"); check("a copy from somewhere else gets no key", t.startswith("unknown-app"), t); t = ask(clip, "sign-in", "cat", "Continue with Google", "Allow", package="com.stackfall.game"); check("an app can't say it is another one", t.startswith("unknown-app"), t)
+    t = ask(clip, "sign-in", "cat", "Continue with Google", "Don't allow"); check("not allowed", t.startswith("cancelled"), t); t = ask(clip, "stop", "cat"); check("the app can give up", "Cancel" in t, t)
+    t = ask(clip, "sign-in", "cat", "Allow"); check("allowed: it has the account and syncs", t == "cat Lee cat@example.com UpToDate 0", t)
+    (root / "play.txt").write_text("cat\nSign it out"); urllib.request.urlopen(env["MYAPPS_TEST_CLOUD_CONTROL"] + "/phone?who=cat&name=Laptop").read(); time.sleep(.2)
+    def out():
+        try: return "devices" not in json.loads(urllib.request.urlopen(f"{env['MYAPPS_TEST_CLOUD_CONTROL']}/account?who=cat").read())
+        except Exception as e: return False
+    wait("a new device is told, and can be signed out from there", out)
+    (root / "play.txt").unlink(); signal("Quit"); wait("My Apps is closed", lambda: not started(me)); t = ask(clip, "sign-in", "cat", "Allow"); check("the app starts My Apps when it is not running", t == "cat Lee cat@example.com UpToDate 0" and started(me), t); check("and can open it", ask(clip, "open") == "opened"); first = started(me); do("uninstall", C); tell("drop", p=C)
+
     start(newer, "--background"); wait("a newer download replaces it", lambda: value(r"\Uninstall\MyApps", "DisplayVersion") == "1.1" and me.read_bytes() == newer.read_bytes() and started(me) and started(me) != first)
     time.sleep(1); now = started(me); start(tests, "--background"); time.sleep(2); check("an older download does not replace it", me.read_bytes() == newer.read_bytes() and started(me) == now, (now, started(me)))
     top = store_build("1.2.0"); publish(M, "My Apps", top, "self", "MyApps/MyApps.exe", "Faster.")
@@ -177,6 +202,9 @@ finally:
     # Only what this run started: programs inside its own folder.
     subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-Process | Where-Object {{ $_.Path -like '{work}\\*' }} | Stop-Process -Force"], capture_output=True)
     if server: server.terminate(); server.wait()
+    if cloud:
+        try: urllib.request.urlopen(env["MYAPPS_TEST_CLOUD_CONTROL"] + "/quit", timeout=5).read(); cloud.wait(30)
+        except Exception: cloud.kill()
     def clear(path):
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_ALL_ACCESS) as k:

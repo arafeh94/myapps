@@ -11,10 +11,10 @@ namespace MyApps;
 static class Theme
 {
     public const string Background = "Background", Header = "Header", Card = "Card", Text = "Text", Muted = "Muted", Line = "Line",
-        Accent = "Accent", OnAccent = "OnAccent", Tonal = "Tonal", OnTonal = "OnTonal", Bar = "Bar", Selected = "Selected", Alert = "Alert";
-    static readonly string[] names = [Background, Header, Card, Text, Muted, Line, Accent, OnAccent, Tonal, OnTonal, Bar, Selected, Alert];
-    static readonly string[] light = ["#D9E6DF", "#BCD6C9", "#EEF5F1", "#17211C", "#47534D", "#C3D3CA", "#00654A", "#FFFFFF", "#BFDDCF", "#00452F", "#C9DBD1", "#9CCBB4", "#C5221F"];
-    static readonly string[] dark = ["#131415", "#131415", "#232627", "#E8EAED", "#A5AAB0", "#303336", "#5BD0A5", "#00301F", "#204438", "#B5EED8", "#1B1E1E", "#2A5A48", "#C5221F"];
+        Accent = "Accent", OnAccent = "OnAccent", Tonal = "Tonal", OnTonal = "OnTonal", Bar = "Bar", Selected = "Selected", Alert = "Alert", Danger = "Danger";
+    static readonly string[] names = [Background, Header, Card, Text, Muted, Line, Accent, OnAccent, Tonal, OnTonal, Bar, Selected, Alert, Danger];
+    static readonly string[] light = ["#D9E6DF", "#BCD6C9", "#EEF5F1", "#17211C", "#47534D", "#C3D3CA", "#00654A", "#FFFFFF", "#BFDDCF", "#00452F", "#C9DBD1", "#9CCBB4", "#C5221F", "#B3261E"];
+    static readonly string[] dark = ["#131415", "#131415", "#232627", "#E8EAED", "#A5AAB0", "#303336", "#5BD0A5", "#00301F", "#204438", "#B5EED8", "#1B1E1E", "#2A5A48", "#C5221F", "#F2B8B5"];
     static Application app = null!;
     public static bool IsDark { get; private set; }
     public static event Action? Changed;
@@ -88,6 +88,11 @@ static class Styles
 <ControlTemplate.Triggers><Trigger Property='IsChecked' Value='True'><Setter TargetName='t' Property='Background' Value='{{DynamicResource Accent}}'/><Setter TargetName='k' Property='Fill' Value='{{DynamicResource OnAccent}}'/><Setter TargetName='k' Property='HorizontalAlignment' Value='Right'/></Trigger>{Focus}</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Progress' TargetType='ProgressBar'><Setter Property='Height' Value='6'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ProgressBar'><Grid><Border x:Name='PART_Track' CornerRadius='3' Background='{{DynamicResource Line}}'/>
 <Border x:Name='PART_Indicator' CornerRadius='3' HorizontalAlignment='Left' Background='{{DynamicResource Accent}}'/></Grid></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Endless' TargetType='ProgressBar'><Setter Property='Height' Value='5'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ProgressBar'><Grid ClipToBounds='True'><Border CornerRadius='2.5' Background='{{DynamicResource Line}}'/>
+<Border x:Name='m' Width='64' CornerRadius='2.5' HorizontalAlignment='Left' Background='{{DynamicResource Accent}}'><Border.RenderTransform><TranslateTransform/></Border.RenderTransform></Border></Grid>
+<ControlTemplate.Triggers><EventTrigger RoutedEvent='FrameworkElement.Loaded'><BeginStoryboard><Storyboard RepeatBehavior='Forever'><DoubleAnimation Storyboard.TargetName='m' Storyboard.TargetProperty='(UIElement.RenderTransform).(TranslateTransform.X)' From='-64' To='160' Duration='0:0:1.4'/></Storyboard></BeginStoryboard></EventTrigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+<Style x:Key='Google' TargetType='Button'><Setter Property='Foreground' Value='#1F1F1F'/><Setter Property='FocusVisualStyle' Value='{{x:Null}}'/><Setter Property='Cursor' Value='Hand'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Grid><Border x:Name='f' Opacity='0' BorderThickness='2' Margin='-4' CornerRadius='30' BorderBrush='{{DynamicResource Text}}'/>
+<Border x:Name='b' CornerRadius='26' Background='White' BorderBrush='#747775' BorderThickness='1'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/></Border></Grid><ControlTemplate.Triggers>{Press}{Focus}</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Thumb' TargetType='Thumb'><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Thumb'><Border Background='Transparent'><Border CornerRadius='3' Margin='3' Opacity='.45' Background='{{DynamicResource Muted}}'/></Border></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Page' TargetType='RepeatButton'><Setter Property='Focusable' Value='False'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate></Setter.Value></Setter></Style>
 <Style x:Key='Over' TargetType='ScrollViewer'><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollViewer'><Grid><ScrollContentPresenter CanContentScroll='{{TemplateBinding CanContentScroll}}'/>

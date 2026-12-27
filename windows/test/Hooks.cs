@@ -25,6 +25,15 @@ namespace MyApps;
 /// </summary>
 static class Hooks
 {
+    public static Action<string>? Browser = url => _ = At("browser", url);
+    static string Person => File.ReadAllLines(PlayFile)[0]; static string PlayFile => Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "play.txt");
+    static async Task At(string what, string? url = null, string? who = null) { using var c = new System.Net.Http.HttpClient(); (await c.GetAsync($"{Environment.GetEnvironmentVariable("MYAPPS_TEST_CLOUD_CONTROL")}/{what}?who={who ?? Person}&url={Uri.EscapeDataString(url ?? "")}")).EnsureSuccessStatusCode(); }
+    /// <summary>In the running program: presses what play.txt says, a person on the first line and then the buttons, as soon as each is there.</summary>
+    public static void Play(Window w)
+    {
+        if (!File.Exists(PlayFile)) return; var steps = new Queue<string>(File.ReadAllLines(PlayFile).Skip(1)); var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) }; w.Closed += (_, _) => t.Stop();
+        t.Tick += async (_, _) => { if (steps.Count > 0 && All(w).OfType<ButtonBase>().Any(b => AutomationProperties.GetName(b) == steps.Peek() && b.IsVisible)) await Press(w, steps.Dequeue()); }; t.Start();
+    }
     public static void Hide(Window w) { w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = -20000; w.Top = 0; w.ShowActivated = false; w.ShowInTaskbar = false; }
 
     public static int? Run(string[] args)
@@ -38,6 +47,7 @@ static class Hooks
                 case "unit": Unit(args[3], text); break;
                 case "do": Drive(async (_, s) => await Do(s, args[3], args[4], text)); break;
                 case "tick": Drive(async (_, s) => await Ticks(s, text)); break;
+                case "account": Drive(async (a, s) => await AccountPages(a, s, args[3], text)); break;
                 case "shots": Drive(async (a, s) => await Shots(a, s, args[3], text)); break;
                 default: throw new ArgumentException(args[1]);
             }
@@ -121,6 +131,7 @@ static class Hooks
     static IEnumerable<DependencyObject> All(DependencyObject o) { yield return o; for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) foreach (var c in All(VisualTreeHelper.GetChild(o, i))) yield return c; }
     static async Task Press(DependencyObject w, string name)
     {
+        await w.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         var c = All(w).OfType<ButtonBase>().FirstOrDefault(b => AutomationProperties.GetName(b) == name && b.IsVisible && b.IsEnabled) ?? throw new Exception($"No button \"{name}\". There are: " + string.Join(", ", All(w).OfType<ButtonBase>().Select(b => AutomationProperties.GetName(b))));
         if (c is Button) ((IInvokeProvider)UIElementAutomationPeer.CreatePeerForElement(c)).Invoke();
         else { if (c is RadioButton r) r.IsChecked = true; else ((IToggleProvider)UIElementAutomationPeer.CreatePeerForElement(c)).Toggle(); if (c is RadioButton) c.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
@@ -129,7 +140,7 @@ static class Hooks
 
     static async Task Shots(Application app, Store s, string folder, StringBuilder text)
     {
-        var w = new MainWindow(s); w.Show(); var view = (FrameworkElement)w; var names = new HashSet<string>();
+        var w = new MainWindow(s, new Account()); w.Show(); var view = (FrameworkElement)w; var names = new HashSet<string>();
         async Task Shot(string name) { await Task.Delay(350); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(view, Path.Combine(folder, name + ".png")); foreach (var c in All(w).OfType<Control>().Where(c => c.Focusable && c.IsVisible && c is ButtonBase or TextBox && string.IsNullOrEmpty(AutomationProperties.GetName(c)))) names.Add($"{name}: {c}"); }
         Theme.Use(false); await Slow(true); var loading = s.Refresh(); await Task.Delay(250); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded); Save(view, Path.Combine(folder, "loading-light.png")); await loading; await Slow(false); await Task.Delay(1200);
         foreach (var dark in new[] { false, true })
@@ -147,6 +158,32 @@ static class Hooks
         await Slow(true); await Press(w, "Updates, " + s.Updates.Count + " ready"); await Press(w, "Update all"); await Task.Delay(900); await Shot("updating"); await Press(w, "Cancel ClipVault"); while (s.Updates.Any(a => s.WorkOf(a) != null)) await Task.Delay(50); await Slow(false); w.Say("Close ClipVault, then try again."); await Shot("message-below");
         text.AppendLine("offline"); await Control("offline"); await s.Refresh(); await Shot("updates-offline"); await Press(w, "Apps"); await Shot("offline-light"); Theme.Use(true); await Shot("offline-dark"); await Control("online"); await Press(w, "Try again"); while (s.Loading) await Task.Delay(50); Is(s.Offline, false, "back online"); Theme.Use(false); await Shot("back-online");
         text.AppendLine(names.Count == 0 ? "ok every control has a name" : "NO NAME " + string.Join("; ", names)); w.Close();
+    }
+    static async Task Until(string what, Func<bool> f) { for (var i = 0; i < 200; i++) { if (f()) return; await Task.Delay(50); } throw new Exception("Waited for: " + what); }
+    static async Task AccountPages(Application app, Store s, string folder, StringBuilder text)
+    {
+        async Task Shot(FrameworkElement e, string name) { await Task.Delay(300); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(e, Path.Combine(folder, name + ".png")); foreach (var c in All(e).OfType<ButtonBase>().Where(c => c.Focusable && c.IsVisible && string.IsNullOrEmpty(AutomationProperties.GetName(c)) && c.Name == "")) throw new Exception($"{name}: a button without a name"); }
+        async Task Both(FrameworkElement e, string name) { Theme.Use(false); await Shot(e, name + "-light"); Theme.Use(true); await Shot(e, name + "-dark"); Theme.Use(false); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
+        await s.Refresh(); var clip = s.Apps!.First(a => a.Name == "ClipVault"); var me = new Account(); Is(me.SignedIn, false, "nobody at first"); var asked = 0; var w = new MainWindow(s, me); w.AskSignIn = () => asked++; w.Show(); await Shot(w, "signed-out"); await Press(w, "Sign in"); Is(asked, 1, "sign in"); 
+
+        var who = "nobody"; Browser = null; Action<string> go = url => _ = At("browser", url, who); Browser = _ => { };
+        var own = new AskWindow(me, null); own.Show(); await Both(own, "sign-in-store"); await Press(own, "Not now"); Is(await own.Answer, false, "not now");
+        var ask = new AskWindow(me, clip); ask.Show(); await Both(ask, "sign-in"); await Press(ask, "Continue with Google"); await Both(ask, "browser"); await Press(ask, "Cancel"); await Until("the button again", () => All(ask).OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Continue with Google")); Is(me.SignedIn, false, "cancelled");
+        Browser = go; await Press(ask, "Continue with Google"); await Until("the problem", () => All(ask).OfType<TextBlock>().Any(t => t.Text == "You did not sign in.")); await Both(ask, "sign-in-problem");
+        who = "ann"; await Press(ask, "Continue with Google"); await Until("the question", () => All(ask).OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Allow")); await Both(ask, "allow"); await Press(ask, "Allow"); Is(await ask.Answer, true, "allowed"); Is((me.Name, me.Email), ("ann Lee", "ann@example.com"), "who"); text.AppendLine("ok sign in");
+        var no = new AskWindow(me, clip); no.Show(); await Press(no, "Don't allow"); Is(await no.Answer, false, "not allowed"); using (var left = new CancellationTokenSource()) { var gone = new AskWindow(me, clip, left.Token); gone.Show(); left.Cancel(); Is(await gone.Answer, false, "the app gave up"); } text.AppendLine("ok answers");
+
+        w.GoAccount(); await Until("the devices", () => me.Devices != null); await Both(w, "account-first"); Is((await me.KeyFor(clip.Id)).StartsWith("ma_"), true, "a key"); await Until("the app in the list", () => me.Apps.Count == 1);
+        Device? added = null; me.DeviceAdded += d => added = d; await Task.Delay(500); await At("phone", null, "ann"); await Until("the phone is news", () => added != null); Is(added!.Name, "Pixel 9", "its name"); Is(Math.Abs((added.Seen - DateTime.UtcNow).TotalMinutes) < 5, true, "just now"); var toast = new DeviceToast(added, () => { }); toast.Show(); await Both(toast, "added"); toast.Close();
+        await Both(w, "account"); w.Width = 740; w.Height = 520; await Shot(w, "account-small"); w.Width = 1120; w.Height = 760; Is(new Account().Devices, null, "only loaded when asked"); Is(new Account().Email, "ann@example.com", "still signed in after a restart");
+        var raw = File.ReadAllText(Path.Combine(Places.Data, "account.dat"), Encoding.GetEncoding(28591)); Is(raw.Contains("ann@") || raw.Contains("ma_"), false, "the file is encrypted"); text.AppendLine("ok account page");
+
+        await Press(w, "Sign out Pixel 9"); await Shot(w, "ask-sign-out"); await Press(w, "Sign out"); await Until("the phone is gone", () => me.Devices!.Count == 1); await Press(w, "Remove ClipVault"); await Shot(w, "ask-remove"); await Press(w, "Remove"); await Until("the app is gone", () => me.Apps.Count == 0);
+        who = "bob"; await Press(w, "Delete account"); await Shot(w, "ask-delete"); await Press(w, "Delete"); await Until("another person can't delete it", () => All(w).OfType<TextBlock>().Any(t => t.Text == "That is a different Google account.")); Is(me.SignedIn, true, "still there"); Is(All(w).OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Cancel" && b.IsVisible), false, "the question is closed");
+        Browser = _ => { }; await Press(w, "Delete account"); await Press(w, "Delete"); await Press(w, "Cancel"); await Task.Delay(300); Is(me.SignedIn, true, "delete stopped"); Browser = go; who = "ann"; await Press(w, "Delete account"); await Press(w, "Delete"); await Until("deleted", () => !me.SignedIn); await Shot(w, "deleted"); Is(File.Exists(Path.Combine(Places.Data, "account.dat")), false, "nothing stays"); text.AppendLine("ok devices, apps, delete");
+
+        var again = me.SignIn(default); await again; await Press(w, "Account"); await Until("in again", () => me.Devices != null); await Press(w, "Sign out all"); await Press(w, "Sign out all"); await Until("out everywhere", () => !me.SignedIn);
+        await me.SignIn(default); await At("phone", null, "ann"); await me.Refresh(); await At("sign-out-others", null, "ann"); await Until("signed out from the phone", () => !me.SignedIn); await me.SignIn(default); w.GoAccount(); await me.SignOut(); Is(me.SignedIn, false, "out"); text.AppendLine("ok signing out"); w.Close(); s.Settings.Save();
     }
     static Task Slow(bool on) => Control(on ? "slow" : "fast");
     static async Task Control(string what) { using var c = new System.Net.Http.HttpClient(); (await c.PostAsync(Environment.GetEnvironmentVariable("MYAPPS_TEST_CONTROL") + "/" + what, null)).EnsureSuccessStatusCode(); }

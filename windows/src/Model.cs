@@ -79,7 +79,7 @@ static class Model
 
     public static string Size(long bytes)
     {
-        var mb = bytes / 1e6;
+        if (bytes == 0) return "0 MB"; var mb = bytes / 1e6;
         return mb < 0.05 ? $"{Math.Max(1, bytes / 1000)} KB" : mb < 10 ? mb.ToString("0.0", CultureInfo.InvariantCulture) + " MB" : Math.Round(mb).ToString(CultureInfo.InvariantCulture) + " MB";
     }
     public static string Day(DateTime d) => d.ToLocalTime().ToString("d MMM", CultureInfo.InvariantCulture);
