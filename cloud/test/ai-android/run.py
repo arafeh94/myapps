@@ -30,7 +30,7 @@ gradle = TOP / "gradlew.bat"
 subprocess.run([gradle, "-p", TOP, "assembleDebug", "-q", "-Pserver=http://10.0.2.2:8098", "-Pgoogle=http://10.0.2.2:8097"], env=env, check=True); subprocess.run([gradle, "-p", HERE, "assembleDebug", "lintDebug", "-q"], env=env, check=True)
 if "--build" in sys.argv: sys.exit()
 if (r := phone("start")).returncode: sys.exit("The test phone did not start, or somebody else has it: " + r.stdout + r.stderr)
-server = subprocess.Popen(["node", HERE.parent / "sdk-windows/serve.js"], stdout=subprocess.PIPE, text=True, env={**env, "PORTS": "8098,8097"})
+server = subprocess.Popen(["node", "--max-semi-space-size=4", "--expose-gc", HERE.parent / "sdk-windows/serve.js"], stdout=subprocess.PIPE, text=True, env={**env, "PORTS": "8098,8097"})
 try:
     control = json.loads(server.stdout.readline())["control"]; tell = lambda p: urllib.request.urlopen(control + p, timeout=60).read().decode()
     for apk in (TOP / "app/build/outputs/apk/debug/app-debug.apk", HERE / "build/outputs/apk/debug/ai-android-test-debug.apk"): print(adb("install", "-r", "-t", str(apk)).strip())
