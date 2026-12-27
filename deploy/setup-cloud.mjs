@@ -1,5 +1,6 @@
 // Asks for what the accounts server needs, makes its database login, and prints its settings on the last line for setup-cloud.sh to
-// save. The database admin password is not kept anywhere. HAS_KEY is set when the server already has its master key.
+// save. The database admin password is not kept anywhere. HAS_KEY is set when the server already has its master key,
+// FILES_NOW says who may use Files now, without naming anybody.
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
@@ -14,7 +15,7 @@ const say = t => process.stderr.write(t + '\n'), stop = t => { say(t); process.e
 rl.on('SIGINT', () => stop('\nStopped. Nothing was changed.'));
 if (!/^[A-Za-z0-9_]{1,64}$/.test(name)) stop('DB_NAME may only have letters, numbers and _.');
 
-say('\n1 of 3: the database');
+say('\n1 of 4: the database');
 let db;
 for (let i = 0; i < 3 && !db; i++) {
   const user = await ask('HeatWave admin user: '), password = await ask('Password (not shown): ', true);
@@ -25,7 +26,7 @@ if (!(await db.query('SELECT 1 FROM information_schema.schemata WHERE schema_nam
 const tableThere = async t => (await db.query('SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?', [name, t]))[0].length > 0;
 const people = await tableThere('account_users') ? (await db.query(`SELECT COUNT(*) n FROM \`${name}\`.account_users`))[0][0].n : 0;
 
-say('\n2 of 3: Google');
+say('\n2 of 4: Google');
 say('The client secret of "My Apps Windows", from Vaultwarden. It starts with GOCSPX-.');
 let secret;
 for (let i = 0; i < 3 && !secret; i++) {
@@ -39,7 +40,17 @@ for (let i = 0; i < 3 && !secret; i++) {
 if (!secret) stop('Nothing was changed.');
 say('Google accepts it.');
 
-say('\n3 of 3: the master key');
+say('\n3 of 4: Files, the store for big files');
+say(`Now it is open to ${env.FILES_NOW || 'nobody'}. Type the Google addresses that may use it, all of them, with commas between them.`);
+say('* is everybody with an account, - is nobody, and Enter leaves it as it is.');
+let mayUse;
+while (mayUse === undefined) {
+  const a = (await ask('Who may use Files: ')).split(/[\s,;]+/).filter(Boolean), wrong = a.filter(x => !/^[^@*]+@[^@*]+\.[^@*.]+$/.test(x));
+  if (!a.length) mayUse = null; else if (a.length === 1 && a[0] === '-') mayUse = ''; else if (a.length === 1 && a[0] === '*') mayUse = '*';
+  else if (wrong.length) say(`This is no address: ${wrong.join(' ')}. Try again.`); else mayUse = a.join(',');
+}
+
+say('\n4 of 4: the master key');
 let key = null;
 if (env.HAS_KEY) say('The server already has it. It stays the same.');
 else if (people) {
@@ -65,4 +76,4 @@ if ((await db.query("SELECT 1 FROM mysql.user WHERE user = 'playstore' AND host 
 }
 await db.end();
 say('The database is ready.');
-console.log(JSON.stringify({ DB_HOST: host, DB_USER: 'myapps_accounts', DB_PASSWORD: password, DB_NAME: name, GOOGLE_WINDOWS_SECRET: secret, ...(key && { MASTER_KEY: key }) }));
+console.log(JSON.stringify({ DB_HOST: host, DB_USER: 'myapps_accounts', DB_PASSWORD: password, DB_NAME: name, GOOGLE_WINDOWS_SECRET: secret, ...(mayUse !== null && { FILES_PEOPLE: mayUse }), ...(key && { MASTER_KEY: key }) }));

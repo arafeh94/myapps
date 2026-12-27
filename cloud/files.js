@@ -6,18 +6,21 @@ import { hashToken, newId, open, seal } from './vault.js';
 
 const KB = 1024, MB = 1024 * KB, GB = 1024 * MB, SECOND = 1000, HOUR = 3600 * SECOND, DAY = 24 * HOUR;
 /** docs/files.md, "Limits". */
-export const FILES = { biggest: 4 * GB, many: 500, total: 60 * GB, free: 20 * GB, part: 8 * MB, up: 2, upAll: 40, down: 3, downAll: 60, sent: 30 * GB, got: 60 * GB, ticket: 900 * SECOND, tickets: 50, fresh: 200, quiet: 60 * SECOND, unfinished: DAY, days: 7, sweep: 600 * SECOND };
+export const FILES = { biggest: 4 * GB, many: 500, total: 60 * GB, fair: 1 / 10, free: 20 * GB, part: 8 * MB, up: 2, upAll: 40, down: 3, downAll: 60, sent: 30 * GB, got: 60 * GB, ticket: 900 * SECOND, tickets: 50, fresh: 200, quiet: 60 * SECOND, unfinished: DAY, days: 7, sweep: 600 * SECOND };
 /** A file is kept in pieces, each locked by itself, so any part of it can be read, and never more than one is in memory. */
 export const PIECE = 64 * KB, LOCKED = PIECE + 29;
 const ID = /^[0-9a-f]{32}$/, TYPE = /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,63}$/;
 const gone = () => new Refused(404, 'No such file', 'gone');
+/** Only plain letters change: others that look like them stay other letters. */
+const plain = address => address.trim().replace(/[A-Z]/g, c => c.toLowerCase());
 const OFF = [503, 'Files are off right now', 'files-off'];
 
 /**
  * A private store for files with an end date. `spaces`: how many bytes each app may keep for one person. `dir`: a folder of its own.
+ * `people`: who may use it, as Google addresses with commas between them; `*` is everybody, nothing is nobody. From the settings of the server, never from here.
  * Rows in the database come first and go first: a file on the disk without a row is thrown away.
  */
-export function createFiles({ db, vault, dir, spaces, allow, log, limits = {} }) {
+export function createFiles({ db, vault, dir, spaces, people, allow, log, limits = {} }) {
   const L = { ...FILES, ...limits }, onDisk = name => path.join(dir, name); let on = false, tables = false;
 
   // ---- on and off: accounts and sync go on without it
@@ -100,12 +103,24 @@ export function createFiles({ db, vault, dir, spaces, allow, log, limits = {} })
   const mayMove = async (me, sent, got) => { const d = await dayOf(me.user); need(d.sent + sent <= L.sent && d.got + got <= L.got, 'Enough for today', 429, 'day-full'); };
   /** Said before anything is sent, so nobody sends 8 MB to hear a no. */
   async function mayPut(me, f) { const next = Math.min(L.part, f.size - f.received); await mayMove(me, next, 0); await room(next); }
-  const spaceOf = me => { const n = spaces.get(me.package) ?? 0; need(n > 0, 'This app has no space for files', 403, 'no-files'); return n; };
+  let chosen; const letIn = list => { chosen = new Set(String(list ?? '').split(/[\s,;]+/).map(plain).filter(Boolean)); }; letIn(people); const forAll = () => chosen.has('*');
+  const NO = [403, 'no-files'];
+  /** For every new ticket: the address that Google last said is really this person's. An account without one is on no list. */
+  async function mayUse(me) {
+    need(spaces.get(me.package) > 0, 'This app has no space for files', ...NO); if (forAll()) return;
+    const [u] = chosen.size ? await db.q('SELECT id, data_key, profile FROM account_users WHERE id = ?', [me.user]) : [];
+    need(u && chosen.has(plain(JSON.parse(open(vault.unlock(u.id, u.data_key), `profile|${u.id}`, u.profile)).email)), 'Files is not open to this account', ...NO);
+  }
+  /** When it is open to everybody, nobody gets more than a fair part of it, in all apps together. */
+  async function spaceOf(me, q = db.q) {
+    const n = spaces.get(me.package) ?? 0; if (!forAll()) return n;
+    const [r] = await q('SELECT COALESCE(SUM(size), 0) n FROM files_items WHERE user_id = ? AND package_name <> ? AND ends > ?', [me.user, me.package, Date.now()]); return Math.max(0, Math.min(n, Math.floor(L.total * L.fair) - Number(r.n)));
+  }
 
   async function create(me, b) {
-    const space = spaceOf(me); need(typeof b.id === 'string' && ID.test(b.id), 'id must be 32 hex digits'); need(Number.isSafeInteger(b.size) && b.size > 0, 'size must be a number of bytes');
+    need(typeof b.id === 'string' && ID.test(b.id), 'id must be 32 hex digits'); need(Number.isSafeInteger(b.size) && b.size > 0, 'size must be a number of bytes');
     need(typeof b.type === 'string' && TYPE.test(b.type), 'type must be like video/mp4'); need(Number.isInteger(b.days) && b.days >= 1 && b.days <= L.days, `days must be 1 to ${L.days}`);
-    need(b.size <= Math.min(L.biggest, space), 'This file is too big', 413, 'file-too-big'); allow(`files ${me.user}`, L.fresh, 600); await mayPut(me, { size: b.size, received: 0 });
+    need(b.size <= Math.min(L.biggest, spaces.get(me.package), forAll() ? L.total * L.fair : Infinity), 'This file is too big', 413, 'file-too-big'); allow(`files ${me.user}`, L.fresh, 600); await mayPut(me, { size: b.size, received: 0 });
     const { f, out } = await db.together(async q => {
       const [u] = await q('SELECT data_key FROM account_users WHERE id = ? FOR UPDATE', [me.user]), now = Date.now(), out = [];
       need(u && (await q('SELECT 1 FROM account_keys WHERE hash = ?', [me.hash])).length, 'This device was signed out', 401, 'signed-out');
@@ -113,8 +128,8 @@ export function createFiles({ db, vault, dir, spaces, allow, log, limits = {} })
       let rows = (await q(`SELECT ${COLUMNS} FROM ${FROM} WHERE ${MINE} ORDER BY f.made, f.file_id`, [me.user, me.package])).map(read);
       for (const r of rows) if (r.ends <= now) await take(r); rows = rows.filter(r => r.ends > now);
       const same = rows.find(r => r.id === b.id); if (same) { need(same.size === b.size && same.days === b.days && secretOf(same).type === b.type, 'This id is used', 409, 'id-used'); return { f: same, out }; }
-      let used = rows.reduce((n, r) => n + r.size, 0), many = rows.length; const old = rows.filter(r => r.done);
-      while (used + b.size > space || many >= L.many) { const r = old.shift(); need(r, 'Files that are not finished take the space', 413, 'full'); await take(r); used -= r.size; many--; }
+      const space = await spaceOf(me, q); let used = rows.reduce((n, r) => n + r.size, 0), many = rows.length; const old = rows.filter(r => r.done);
+      while (used + b.size > space || many >= L.many) { const r = old.shift(); need(r, 'Other files take the space', 413, 'full'); await take(r); used -= r.size; many--; }
       const f = { user: me.user, package: me.package, id: b.id, disk: newId(), size: b.size, received: 0, days: b.days, done: false, made: now, ends: now + L.unfinished, dataKey: u.data_key };
       f.secret = seal(vault.unlock(me.user, u.data_key), secretPlace(f), Buffer.from(JSON.stringify({ key: randomBytes(32).toString('base64'), type: b.type })));
       await q('INSERT INTO files_items (user_id, package_name, file_id, disk, size, days, made, ends, secret) VALUES (?)', [[f.user, f.package, f.id, f.disk, f.size, f.days, f.made, f.ends, f.secret]]); return { f, out };
@@ -122,14 +137,14 @@ export function createFiles({ db, vault, dir, spaces, allow, log, limits = {} })
     await drop(out); return { file: view(f, b.type), removed: out.filter(r => !r.ended).map(r => r.id), ...(!f.done && { ticket: giveTicket(me, f.id, 'put'), part: L.part }) };
   }
   async function goOn(me, id) {
-    spaceOf(me); const f = await find(me, id), file = view(f, secretOf(f).type); if (f.done) return { file }; await mayPut(me, f); return { file, ticket: giveTicket(me, id, 'put'), part: L.part };
+    const f = await find(me, id), file = view(f, secretOf(f).type); if (f.done) return { file }; await mayPut(me, f); return { file, ticket: giveTicket(me, id, 'put'), part: L.part };
   }
   async function fetchIt(me, id) {
     const f = await find(me, id); need(f.done, 'It is not all there yet', 409, 'not-ready'); await mayMove(me, 0, 1); return { file: view(f, secretOf(f).type), ticket: giveTicket(me, id, 'get') };
   }
   async function takeAway(me, id) { const f = await find(me, id).catch(e => { if (e.code !== 'gone') throw e; }); if (f) await remove(f); return {}; }
   async function list(me) {
-    const limit = spaceOf(me), rows = (await db.q(`SELECT ${COLUMNS} FROM ${FROM} WHERE ${MINE} AND f.ends > ?`, [me.user, me.package, Date.now()])).map(read).sort((a, b) => b.made - a.made), key = rows.length && vault.unlock(me.user, rows[0].dataKey);
+    const limit = await spaceOf(me), rows = (await db.q(`SELECT ${COLUMNS} FROM ${FROM} WHERE ${MINE} AND f.ends > ?`, [me.user, me.package, Date.now()])).map(read).sort((a, b) => b.made - a.made), key = rows.length && vault.unlock(me.user, rows[0].dataKey);
     return { used: rows.reduce((n, f) => n + f.size, 0), limit, biggest: Math.min(L.biggest, limit), days: L.days, files: rows.map(f => view(f, secretOf(f, key).type)) };
   }
 
@@ -208,7 +223,7 @@ export function createFiles({ db, vault, dir, spaces, allow, log, limits = {} })
       need(!more && (id === undefined || ID.test(id)), 'Not found', 404); const at = `${req.method} ${id ? 'id' : ''}/${what ?? ''}`;
       if (at === 'PUT id/data' || at === 'GET id/data') { need(on, OFF[1], OFF[0], OFF[2]); return req.method === 'PUT' ? put(req, id) : get(req, res, id); }
       const does = { 'POST /': create, 'GET /': list, 'POST id/put': goOn, 'POST id/get': fetchIt, 'POST id/delete': takeAway }[at]; need(does, 'Not found', 404);
-      const me = await keyFrom(req); need(on, OFF[1], OFF[0], OFF[2]); if (does === list) return list(me); spaceOf(me); const b = await readBody(req); return does(await keyFrom(req), id ?? b); // looked up again: it may have been signed out while it was sending
+      const me = await keyFrom(req); need(on, OFF[1], OFF[0], OFF[2]); if (does !== takeAway) await mayUse(me); if (does === list) return list(me); const b = await readBody(req); return does(await keyFrom(req), id ?? b); // looked up again: it may have been signed out while it was sending
     },
     /** Somebody was signed out: `wanted` says for a { user, device, package } if it is one of them. */
     hangUp(wanted) { for (const [h, t] of tickets) if (wanted(t)) tickets.delete(h); cutAll(wanted); },
@@ -221,7 +236,7 @@ export function createFiles({ db, vault, dir, spaces, allow, log, limits = {} })
     /** The server stops: what came in so far is still written down. */
     stop() { clearInterval(timer); cutAll(() => true); }, idle: () => Promise.all([sweeping, ...[...moving].map(m => m.over)]),
     /** For tests. */
-    spaces,
+    spaces, letIn,
     get now() { return { on, moving: moving.size, tickets: tickets.size }; },
   };
 }

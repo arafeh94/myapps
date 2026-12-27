@@ -31,7 +31,7 @@ export function openGate(room, wait) {
 }
 
 /** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes, filesMegabytes } for one with its own limits. `filesDir`: where Files keeps them; without it Files is off. */
-export function createApp({ db, vault, google, apps, filesDir, limits = {}, log = console.error }) {
+export function createApp({ db, vault, google, apps, filesDir, filesPeople, limits = {}, log = console.error }) {
   const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait), enterBox = openGate(L.boxes, L.wait);
   const told = { limits: { item: L.item } }; // in every answer about sync, so an app never has to know the number
 
@@ -65,7 +65,7 @@ export function createApp({ db, vault, google, apps, filesDir, limits = {}, log 
   const ai = createAi({ store: STORE, allow, picked, log: e => log(bare(e)), limits: limits.ai, tell: (user, stateOf) => { for (const l of listeners) if (l.ai && l.user === user) sayAi(l, stateOf(l.package)); } });
 
   // ---- files with an end date: files.js
-  const files = createFiles({ db, vault, dir: filesDir, spaces: new Map(apps.map(a => [a.package, (a.filesMegabytes ?? 0) * MB])), allow, log, limits: limits.files });
+  const files = createFiles({ db, vault, dir: filesDir, people: filesPeople, spaces: new Map(apps.map(a => [a.package, (a.filesMegabytes ?? 0) * MB])), allow, log, limits: limits.files });
   /** Signs somebody out of an app or of everything, and takes the files with it. */
   const withFiles = async (user, pkg, work) => files.drop(await db.together(async q => { const left = await files.clear(q, user, pkg); await work(q); return left; }));
 

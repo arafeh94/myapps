@@ -5,7 +5,7 @@ import { connect, createServer as createDoor } from 'node:net';
 import { openVault } from '../vault.js';
 import { APPS, start, VID } from './people.js';
 
-const limits = JSON.parse(process.env.FILES_LIMITS ?? '{}'), s = await start({ apps: [...APPS, { package: VID, filesMegabytes: 10240 }], limits: { files: limits } }), names = openVault(s.master), open = new Set(); let down = false;
+const limits = JSON.parse(process.env.FILES_LIMITS ?? '{}'), s = await start({ apps: [...APPS, { package: VID, filesMegabytes: 10240 }], limits: { files: { fair: 1, ...limits } } }), names = openVault(s.master), open = new Set(); let down = false;
 // The app talks to this door, so the server can "go away" and come back at the same address.
 const door = createDoor(c => { c.on('error', () => {}); if (down) return c.destroy(); const t = connect(new URL(s.base).port, '127.0.0.1'); open.add(c); c.on('close', () => { open.delete(c); t.destroy(); }); t.on('error', () => {}); t.on('close', () => c.destroy()); c.pipe(t).pipe(c); });
 const control = createServer(async (req, res) => {
@@ -17,6 +17,7 @@ const control = createServer(async (req, res) => {
     else if (u.pathname === '/break') for (const c of open) c.destroy(); // once: whoever comes again gets in
     else if (u.pathname === '/files-end') { await s.db.q('UPDATE files_items f JOIN account_users u ON u.id = f.user_id SET f.ends = 1 WHERE u.google_hash = ?', [names.hash('google', who)]); await s.server.files.sweep(); }
     else if (u.pathname === '/files-small') s.server.files.spaces.set(VID, Number(p.get('megabytes')) * 1024 * 1024);
+    else if (u.pathname === '/files-people') s.server.files.letIn(p.get('list') ?? '*');
     else if (u.pathname === '/sign-out-all') await s.call('POST', '/v1/sign-out-all', {}, (await s.signIn(who, 'control')).key);
     else if (u.pathname === '/memory') out = String(Math.round(process.resourceUsage().maxRSS / 1024)); // the most it ever had, in MB
     else if (u.pathname === '/errors') out = s.errors.map(e => e.stack).join('\n') || 'none';

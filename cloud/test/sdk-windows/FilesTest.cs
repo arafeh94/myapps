@@ -50,6 +50,8 @@ static class FilesTest
         Check("no such file here", Code(a.Upload(Cloud.NewFileId(), Path.Combine(root, "nothing"), "video/mp4")) == "disk"); Check("nowhere to write", Code(a.Download(id, Path.Combine(root, "no", "such", "x"))) == "disk");
         Control("/files-small?megabytes=1"); Check("too big is said before anything is sent", Code(other.Upload(Cloud.NewFileId(), Make("f.mp4", 2 * MB), "video/mp4")) == "file-too-big"); var id3 = Cloud.NewFileId(); Get(other.Upload(id3, small, "video/mp4"));
         Check("the oldest makes room, and the app is told", Get(other.Upload(Cloud.NewFileId(), Make("g.mp4", 1000000), "video/mp4")).Removed.SequenceEqual(new[] { id3 })); Control("/files-small?megabytes=10240");
+        Control("/files-people?list=bob@example.com"); var state = a.Status; Check("an account that isn't chosen is told so, and nothing else changes", Code(a.Upload(Cloud.NewFileId(), small, "video/mp4")) == "no-files" && Code(a.Download(id2, to + "1")) == "no-files" && Code(a.GetSpace()) == "no-files" && a.IsSignedIn && a.Status == state && Get(other.GetSpace()).Limit > 0);
+        Control("/files-people?list=*"); Check("and gets in again", Get(a.GetSpace()).Limit > 0);
         Check("deleting", Code(a.DeleteFile(id)) == "none" && Code(a.DeleteFile(id)) == "none" && Code(b.Download(id, to)) == "gone"); Control("/files-end?who=ann"); Check("one that ended is gone", Code(a.Download(id2, to + "2")) == "gone" && Get(a.GetSpace()).Used == 0);
 
         var id4 = Cloud.NewFileId(); var late = a.Upload(id4, from, "video/mp4", 7, (n, all) => { if (n > MB) Control("/down"); }); Check("without a line it gives up in the end", Code(late) == "offline"); Control("/up"); Check("and goes on later", Code(a.Upload(id4, from, "video/mp4")) == "none");

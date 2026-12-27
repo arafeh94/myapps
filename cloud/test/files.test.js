@@ -46,6 +46,31 @@ test('a file goes up in parts, comes down whole or in part, and is not to be rea
   assert.deepEqual(await ask(b.key, 'POST', `/${f.id}/delete`, {}), { status: 200 }); assert.equal((await get(f.id, t)).status, 404); assert.equal((await ask(a.key, 'GET')).used, 0); assert.ok(!readdirSync(s.filesDir).length);
 });
 
+test('only chosen accounts get in, looked up at every ticket', async () => {
+  const a = await app('ida'), b = await app('jon'), f = await upload(a.key, randomBytes(PIECE)), half = await make(a.key, 2 * PIECE), list = on => s.server.files.letIn(on);
+  const all = async (k, base) => { const r = []; for (const [m, at, body] of [['GET', ''], ['POST', '', { id: newId(), size: 5, type: 'video/mp4', days: 1 }], ['POST', `/${half.file.id}/put`, {}], ['POST', `/${f.id}/get`, {}]]) { const x = await ask(k, m, at, body, base); r.push(x.code ?? x.status); } return r; }, yes = [200, 200, 200, 200], no = ['no-files', 'no-files', 'no-files', 'no-files'];
+  try {
+    list(' Other@example.com;\n IDA@Example.COM ,'); assert.deepEqual(await all(a.key), yes); assert.deepEqual(await all(b.key), no);
+    assert.equal((await ask(a.key, 'GET')).limit, 10 * MB); assert.equal((await s.call('GET', '/v1/account', null, b.store)).email, 'jon@example.com'); // the rest of the account goes on
+    for (const none of ['', ' , ', undefined, 'ida', 'example.com', '*@example.com', 'xida@example.com', '\u0131da@example.com']) { list(none); assert.deepEqual(await all(a.key), no, none); }
+    assert.equal((await ask(a.key, 'POST', '/' + half.file.id + '/delete', {})).status, 200); assert.equal(await row(half.file.id), undefined); // taking away one's own always works
+    // The address is the one Google said last, and only when Google checked it.
+    list('ida@example.com'); const as = async more => { const { nonce } = await s.call('POST', '/v1/nonce'); assert.ok((await s.signIn('ida', 'pc2', STORE, { nonce, idToken: s.google.token('ida', { nonce, ...more }) })).key); return (await ask(a.key, 'GET')).code; };
+    assert.equal(await as({}), undefined); assert.equal(await as({ email: 'new@example.com' }), 'no-files'); assert.equal(await as({ email_verified: false }), 'no-files'); assert.equal(await as({}), undefined);
+    assert.equal((await ask(a.key, 'GET', '', null, await also({}, { filesPeople: undefined }))).code, 'no-files'); // a server without the setting
+  } finally { list('*'); } assert.deepEqual(s.errors, []);
+});
+
+test('open to everybody, one person gets a fair part, in all apps together', async () => {
+  const a = await app('una'), crew = (await s.call('POST', '/v1/apps', { app: CREW }, a.store)).key, base = await also({ total: 40 * MB, fair: 1 / 10 }), id = (k, size) => make(k, size, {}, base);
+  const l = await ask(a.key, 'GET', '', null, base); assert.deepEqual([l.limit, l.biggest], [4 * MB, 4 * MB]); assert.equal((await id(a.key, 4 * MB + 1)).code, 'file-too-big');
+  const one = await upload(a.key, randomBytes(2 * MB), {}, base), two = await upload(crew, randomBytes(1 * MB), {}, base); assert.equal((await ask(a.key, 'GET', '', null, base)).limit, 3 * MB);
+  assert.equal((await id(crew, 3 * MB)).code, 'full'); assert.ok(await row(two.id)); // another app's files never make room, and nothing went for a no
+  assert.deepEqual((await id(a.key, 2 * MB)).removed, [one.id]); assert.equal((await id(crew, 3 * MB)).code, 'full');
+  const more = await Promise.all([1, 2, 3, 4].map(i => id(i % 2 ? a.key : crew, 1 * MB))), first = more.find(x => x.file).file.id; assert.ok(more.some(x => x.code === 'full')); // also at the same moment
+  const [{ n }] = await s.db.q('SELECT SUM(f.size) n FROM files_items f JOIN files_items x ON x.user_id = f.user_id WHERE x.file_id = ?', [first]); assert.ok(Number(n) <= 4 * MB, String(n));
+});
+
 test('nobody else, no other app and no other ticket reaches a file', async () => {
   const a = await app('bob'), f = await upload(a.key, randomBytes(2 * PIECE)), g = await upload(a.key, randomBytes(PIECE)), other = await app('eve'), crew = await s.call('POST', '/v1/apps', { app: CREW }, a.store);
   for (const k of [other.key, crew.key]) {
@@ -126,7 +151,7 @@ test('the oldest make room, unfinished ones do not', async () => {
 
 test('ceilings: all together, the free disk, and what a person moves in a day', async () => {
   const a = await app('kim'), k = a.key, f = await upload(k, randomBytes(MB)), used = Number((await s.db.q('SELECT SUM(received) n FROM files_items'))[0].n);
-  const full = await also({ total: used + MB }); assert.equal((await make(k, 2 * MB, {}, full)).status, 200); assert.equal((await make(k, MB, {}, await also({ total: used + MB - 1 }))).code, 'server-full'); assert.equal((await make(k, 5, {}, await also({ free: 1e15 }))).code, 'server-full');
+  const full = await also({ fair: 1, total: used + MB }); assert.equal((await make(k, 2 * MB, {}, full)).status, 200); assert.equal((await make(k, MB, {}, await also({ fair: 1, total: used + MB - 1 }))).code, 'server-full'); assert.equal((await make(k, 5, {}, await also({ free: 1e15 }))).code, 'server-full');
   const day = await also({ sent: 2 * MB, got: 1.5 * MB }), m = await make(k, 2 * MB, {}, day); assert.equal(m.status, 200, JSON.stringify(m)); assert.equal((await put(m.file.id, m.ticket, 0, Buffer.alloc(MB), day)).status, 200);
   assert.equal((await put(m.file.id, m.ticket, MB, Buffer.alloc(MB), day)).code, 'day-full'); assert.equal((await ask(k, 'POST', `/${m.file.id}/put`, {}, day)).code, 'day-full'); // the first MB went to another server of the same day
   const t = await ticket(k, f.id, day); assert.equal((await get(f.id, t, null, day)).status, 200); await assert.rejects(get(f.id, t, null, day)); assert.equal((await get(f.id, t, null, day)).status, 429); assert.equal((await ask(k, 'POST', `/${f.id}/get`, {}, day)).code, 'day-full');

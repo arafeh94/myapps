@@ -65,13 +65,13 @@ uploaded must stay as it is until `done`: another length is noticed (`changed`),
 | `gone` | no such file (any more): ended, removed, made room, damaged, or never this person's | take the row away, or upload again with a **new id** |
 | `not-ready` | it is not all there yet | later |
 | `file-too-big` | over 4 GB, or over this app's whole space | don't share it |
-| `full` | uploads that are not finished take the space | later |
+| `full` | uploads that are not finished, or this person's other apps, take the space | later |
 | `day-full` | this person sent 30 GB or got 60 GB today (UTC) | tomorrow |
 | `server-full` | the server has no room for anybody now | in some hours |
 | `changed` | the file on this device changed while it was sent | upload again with a new id |
 | `going` | this file is already going up or coming down in this app | nothing |
 | `id-used` | this id belongs to an upload with another size, type or days | a new id |
-| `no-files` | this app has no space for files (`cloud/apps.json`) | hide the feature |
+| `no-files` | Files is not open to this account, or this app has no space for files | hide sharing, and ask `space` again at the next start or sign-in: it can change. Nothing else is affected, and `delete` still works |
 | `files-off` | the server has no Files (now) | as `offline` |
 | `disk` | reading or writing on this device failed, usually because it is full | say so |
 | `no-internet-permission`, `old-store`, `no-store` | Android: the permission is missing; My Apps is from before Files; My Apps is missing | -; "Update My Apps"; - |
@@ -83,7 +83,9 @@ uploaded must stay as it is until `done`: another length is noticed (`changed`),
 | What | Now | Where |
 |---|---|---|
 | One file | 4 GB (4 294 967 296 bytes) | `FILES.biggest` in `cloud/files.js` |
+| Who may use it | only chosen accounts, see section 5 | `FILES_PEOPLE` in the cluster's secret `cloud`, never in this repository |
 | One app of one person | 10 GB for VidDown, 0 for apps without a number | `filesMegabytes` in `cloud/apps.json` |
+| One person in all apps, when it is open to everybody | a tenth of everything: 6 GB. `limit` and `biggest` say what is left of it for this app | `FILES.fair` |
 | Files of one app of a person | 500; the oldest go first | `FILES.many` |
 | Everybody together | 60 GB of what really arrived | `FILES.total` |
 | Free on the disk, always | 20 GB | `FILES.free` |
@@ -146,7 +148,15 @@ itself, and what a caller puts there is thrown away. So 8 MB parts and downloads
 1. A folder on ocivm0 for the pod's user (1001): `install -d -m 700 /srv/myapps/files`. `deploy/cloud.sh` makes it. It is its own volume, `/files`, next to
    the read-only code, and not inside `/srv/myapps/data`, which the store shows to everybody.
 2. Rights of the database login on the new tables `files_items` and `files_days`: run `~/apps/myapps/setup-cloud.sh` again. Until then Files is off.
-3. My Apps for Android with the new calls in `CloudProvider.kt`; older ones make the SDK say `old-store`.
+3. Who may use it: `setup-cloud.sh` asks that too. Until it is answered, nobody may.
+4. My Apps for Android with the new calls in `CloudProvider.kt`; older ones make the SDK say `old-store`.
+
+**Who may use Files** is `FILES_PEOPLE`: Google addresses with commas between them; `*` is everybody, empty or missing is nobody. It is kept only in the
+cluster's secret `cloud`, and its addresses are never logged. To change it, run `setup-cloud.sh` again and type the whole list; Enter leaves it as it is, `-` is nobody.
+- The server compares it with the address Google last confirmed for the account, from its last sign-in, capital letters or not. It looks at every new ticket
+  and at the list of files. Write the address as My Apps shows it: for Gmail, `a.b@` and `ab@` are two different entries here.
+- Somebody who is taken off gets no new tickets. Their files stay until they end, at most 7 days, and they can still delete them.
+- Open to everybody, ten accounts can still fill the server, each with its fair part. A list is what really keeps strangers out.
 
 ## 6. Trying it without the real server
 
@@ -157,7 +167,8 @@ The real server on this PC with a stand-in for Google, its own database (needs `
 - `GET http://127.0.0.1:8097/key?who=ann&machine=pc&app=com.arafeh.downloader` gives `{ "key", "name", "email" }`: what My Apps does after "Allow". The same
   `who` with another `machine` is the same person's second device.
 - `/down` and `/up` break the connection and bring it back; `/break` only breaks it once. `/files-end?who=ann` ends all of a person's files now. `/files-small?megabytes=20` changes the space
-  of VidDown for new files. `/errors` shows what went wrong in the server. `/quit` stops it.
+  of VidDown for new files. `/files-people?list=bob@example.com` opens Files only to those, so everybody
+  else gets `no-files` (the address of `who` is `<who>@example.com`); without `list` to everybody again, as at the start. Here the fair part is off. `/errors` shows what went wrong in the server. `/quit` stops it.
 
 **Windows:** set `CloudOptions.Server` to `http://127.0.0.1:8098`. Signing in needs My Apps: `python cloud/test/stand-in/build.py <folder>` makes a small
 `MyApps.exe` that says yes for a person. Start `<folder>\MyApps.exe ann pc com.arafeh.downloader`, and set `CloudOptions.MyApps` to its path and `MyAppsPipe` to

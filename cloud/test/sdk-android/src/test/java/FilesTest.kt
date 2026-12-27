@@ -46,7 +46,7 @@ class FilesTest {
         while (true) { shadowOf(Looper.getMainLooper()).idle(); if (ok()) return; assertTrue(what, System.currentTimeMillis() < end); Thread.sleep(5) }
     }
     private fun file(name: String, size: Int) = File(app.cacheDir, name).also { it.writeBytes(Random.nextBytes(size)) }
-    @After fun end() { clouds.forEach { it.close() }; tell("/up"); tell("/files-small?megabytes=10240"); assertEquals("none", tell("/errors")) }
+    @After fun end() { clouds.forEach { it.close() }; tell("/up"); tell("/files-people?list=*"); tell("/files-small?megabytes=10240"); assertEquals("none", tell("/errors")) }
 
     @Test fun fromOneDeviceToAnotherWithBreaks() {
         val a = Device("ann", "phone"); val b = Device("ann", "tablet"); val from = file("a.mp4", 30 * MB + 5); val id = a.files.newId(); var broke = 0
@@ -76,6 +76,9 @@ class FilesTest {
         a.done = null; a.up(a.files.newId(), file("h.mp4", 1000_000)); until("room was made") { a.done != null }; assertEquals(listOf(id), a.done!!.removed); tell("/files-small?megabytes=10240")
         a.files.upload(a.files.newId(), CloudSource(5000) { ByteArray(4000).inputStream() }, "video/mp4", failed = { a.code = it.code }) { throw AssertionError() }; until("it got shorter") { a.code == "changed" }
         a.down(a.done!!.id, File(app.cacheDir, "no/such/folder/x")); until("nowhere to write") { a.code == "disk" }
+        val kept = a.done!!.id; tell("/files-people?list=bob@example.com"); a.code = null; a.up(a.files.newId(), small); until("not for this account") { a.code == "no-files" }; a.code = null; a.down(kept, File(app.cacheDir, "k")); until("nor down") { a.code == "no-files" }
+        a.code = null; a.files.space({ a.code = it.code }) { throw AssertionError() }; until("nor the space") { a.code == "no-files" }; assertTrue(a.cloud.isSignedIn)
+        var away = false; a.files.delete(kept) { away = true }; until("one's own can go") { away }; tell("/files-people?list=*"); a.done = null; a.up(a.files.newId(), small); until("and in again") { a.done != null }
         val old = Device("eve", "phone", TestDoor.BEFORE_FILES); old.up(id, small); until("an older My Apps") { old.code == "old-store" }
         val out = Device("fay", "phone", signedIn = false); out.up(id, small); until("signed out") { out.code == "signed-out" }
         shadowOf(app).denyPermissions("android.permission.INTERNET"); a.down(id, small); until("no permission") { a.code == "no-internet-permission" }; shadowOf(app).grantPermissions("android.permission.INTERNET")

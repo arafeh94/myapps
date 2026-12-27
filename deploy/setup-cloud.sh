@@ -1,6 +1,7 @@
 #!/bin/bash
 # Puts accounts and sync online. Run on ocivm0, in a real terminal:  ~/apps/myapps/setup-cloud.sh
-# Running it again is safe: it renews the database login and the Google secret, and keeps the master key.
+# Running it again is safe: it renews the database login and the Google secret, keeps the master key,
+# and asks again who may use Files (Enter leaves that as it is). Those addresses are only in the cluster's secret "cloud".
 set -euo pipefail
 cd "$(dirname "$0")"
 K="sudo k3s kubectl -n myapps"; PUBLIC=https://ocivm0.tail663633.ts.net:10000
@@ -14,11 +15,18 @@ trap 'rm -f "$out" "$old"; $K delete pod setup-cloud --ignore-not-found --wait=f
 $K get secret cloud --ignore-not-found -o json > "$old"
 HAS=$(python3 -c 'import json,sys; t=open(sys.argv[1]).read(); print("yes" if t.strip() and json.loads(t)["data"].get("MASTER_KEY") else "")' "$old")
 
+NOW=$(python3 - "$old" <<'PY'
+import base64,json,re,sys
+t=open(sys.argv[1]).read(); a=[x for x in re.split(r"[\s,;]+",base64.b64decode(json.loads(t)["data"].get("FILES_PEOPLE","")).decode()) if x] if t.strip() else []
+print("everybody" if "*" in a else f"{len(a)} account(s)" if a else "nobody")
+PY
+)
+
 $K delete pod setup-cloud --ignore-not-found >/dev/null 2>&1
 $K apply -f - >/dev/null <<POD
 {"apiVersion":"v1","kind":"Pod","metadata":{"name":"setup-cloud"},"spec":{"restartPolicy":"Never","automountServiceAccountToken":false,
  "containers":[{"name":"setup","image":"node:24-alpine","command":["sleep","3600"],
-  "env":[{"name":"DB_HOST","value":"$DB_HOST"},{"name":"DB_NAME","value":"$DB_NAME"},{"name":"GOOGLE_WINDOWS","value":"$CLIENT"},{"name":"HAS_KEY","value":"$HAS"}],
+  "env":[{"name":"DB_HOST","value":"$DB_HOST"},{"name":"DB_NAME","value":"$DB_NAME"},{"name":"GOOGLE_WINDOWS","value":"$CLIENT"},{"name":"HAS_KEY","value":"$HAS"},{"name":"FILES_NOW","value":"$NOW"}],
   "volumeMounts":[{"name":"app","mountPath":"/app","readOnly":true},{"name":"me","mountPath":"/setup","readOnly":true}]}],
  "volumes":[{"name":"app","hostPath":{"path":"/srv/myapps/cloud"}},{"name":"me","hostPath":{"path":"/srv/myapps/setup"}}]}}
 POD

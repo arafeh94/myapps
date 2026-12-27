@@ -30,7 +30,7 @@ export async function start({ port = 0, limits, apps = APPS } = {}) {
     return ok ? answer({ id_token: google.token(c.who, { aud: 'windows' }) }) : answer({ error: 'invalid_grant' }, 400);
   };
   const master = randomBytes(32).toString('base64'), errors = [];
-  const make = (limits, more) => createApp({ db, filesDir, vault: openVault(master), google: openGoogle({ web: 'web', windows: 'windows', windowsSecret: 'secret' }, ask), apps, limits, log: e => errors.push(e), ...more }), server = make(limits);
+  const make = (limits, more) => createApp({ db, filesDir, filesPeople: '*', vault: openVault(master), google: openGoogle({ web: 'web', windows: 'windows', windowsSecret: 'secret' }, ask), apps, limits, log: e => errors.push(e), ...more }), server = make(limits);
   await new Promise(r => server.listen(port, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`; let ip = 0;
   async function call(method, path, body, key, from) {
