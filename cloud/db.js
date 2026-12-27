@@ -1,0 +1,28 @@
+import { readFile } from 'node:fs/promises';
+import mysql from 'mysql2/promise';
+
+export async function openDb(env = process.env) {
+  const pool = mysql.createPool({
+    host: env.DB_HOST, port: Number(env.DB_PORT || 3306), user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME,
+    connectionLimit: 8, timezone: 'Z', charset: 'utf8mb4',
+    ssl: env.DB_TLS === 'off' ? undefined : env.DB_CA_FILE ? { ca: await readFile(env.DB_CA_FILE) } : { rejectUnauthorized: false },
+  });
+  const on = c => async (sql, args = []) => (await c.query(sql, args))[0];
+  return {
+    q: on(pool),
+    /** Everything inside happens together or not at all. Two devices that got in each other's way try again. */
+    async together(work) {
+      for (let i = 0; ; i++) {
+        const c = await pool.getConnection();
+        try { await c.beginTransaction(); const r = await work(on(c)); await c.commit(); return r; }
+        catch (e) { await c.rollback().catch(() => {}); if (i < 3 && ['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT', 'ER_DUP_ENTRY'].includes(e.code)) continue; throw e; }
+        finally { c.release(); }
+      }
+    },
+    async migrate() {
+      const sql = (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).replace(/--.*$/gm, '');
+      for (const s of sql.split(';').map(x => x.trim()).filter(Boolean)) await pool.query(s);
+    },
+    close: () => pool.end(),
+  };
+}
