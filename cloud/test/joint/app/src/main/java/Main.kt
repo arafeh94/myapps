@@ -80,7 +80,7 @@ class Main : Activity(), CloudListener {
     /** A text field with these words (`b64`), and the keyboard. `copy`, in base64 too, is copied first. */
     private fun field(i: Intent) {
         fun words(k: String) = i.getStringExtra(k)?.let { String(Base64.decode(it, 0)) }
-        val f = EditText(this).apply { id = android.R.id.edit; setText(words("b64").orEmpty()); setSelection(text.length); gravity = Gravity.BOTTOM }; setContentView(f); f.requestFocus()
+        val f = EditText(this).apply { id = android.R.id.edit; setText(words("b64").orEmpty()); setSelection(text.length); gravity = Gravity.CENTER }; setContentView(f); f.requestFocus()
         f.postDelayed({ words("copy")?.let { (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", it)) }; (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(f, 0); say("field") }, 500)
     }
     /** Extras: `tag`; the question as `b64`, and `bytes` to fill it up with x until it has that many; `how`, the instructions; `parts`, with commas. */

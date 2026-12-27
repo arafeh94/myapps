@@ -1,11 +1,13 @@
 // For run.py: one address for the store and the accounts, as on the real server, with the real code of both behind it; and a way through to Relay that
 // notes when things pass. Notes have addresses, times and sizes, never a body.   node servers.mjs <folder> <port> <control port>
-import { spawn } from 'node:child_process'; import { createServer, request } from 'node:http'; import { createInterface } from 'node:readline'; import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process'; import { createServer, request } from 'node:http'; import { readFileSync } from 'node:fs'; import { createInterface } from 'node:readline'; import { fileURLToPath } from 'node:url';
 import { start } from '../people.js';
 
 const [folder, port, controlPort] = process.argv.slice(2), clock = () => performance.timeOrigin + performance.now(), notes = [];
 const store = spawn('node', [fileURLToPath(new URL('../../../windows/test/server.mjs', import.meta.url)), folder], { stdio: ['ignore', 'pipe', 'inherit'] }), shop = JSON.parse(await new Promise(r => createInterface({ input: store.stdout }).once('line', r)));
 const s = await start(); let now = s.server; // with the limits of the real one
+/** Another device of the same person, with ClipVault on it. */
+const other = async () => { const store = (await s.signIn('sam', 'laptop')).key; return { store, app: (await s.call('POST', '/v1/apps', { app: 'com.arafeh.clipvault' }, store)).key }; };
 let hold = 0; const full = [];
 /** Passes everything on as it comes. An answer from the PC waits `hold` ms first, unread, as the server does when it has no room. */
 function pass(to, what) {
@@ -33,6 +35,9 @@ const control = createServer(async (q, a) => {
           const r = request({ host: '127.0.0.1', port: now.address().port, path: '/v1/sync', method: 'POST', headers: { authorization: `Bearer ${app}`, 'content-type': 'application/json', 'content-length': mb * 1048576 } }, a => { a.resume(); }); r.on('error', () => {}); r.write('{'); full.push(r);
         } break;
       case '/empty': for (const r of full.splice(0)) r.destroy(); break;
+      case '/other-saves': { const all = JSON.parse(readFileSync(v.file)), k = (await other()).app; for (const c of all) { const r = await s.call('POST', '/v1/sync', { changes: [c] }, k); if (r.status !== 200) throw new Error(`${c.id}: ${r.status} ${r.code}`); } break; }
+      case '/other-sees': { const k = (await other()).app, all = []; for (let last = 0, more = true; more;) { const r = await s.call('GET', `/v1/sync?after=${last}`, undefined, k); all.push(...r.changes); ({ last, more } = r); } out = JSON.stringify(all); break; }
+      case '/other-removes': out = String((await s.call('DELETE', '/v1/apps/com.arafeh.clipvault', undefined, (await other()).store)).status); break;
       case '/notes': out = JSON.stringify(notes); break;
       case '/errors': out = s.errors.filter(e => !/ECONNRESET/.test(e.stack)).map(e => e.stack).join('\n') || 'none'; break;
       case '/quit': break; default: a.statusCode = 404;
