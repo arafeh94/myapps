@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -119,12 +120,21 @@ sealed partial class MainWindow : Window
 
     StoreApp? Current() => openApp == null ? null : (openApp[1] == 'h' ? store.PhoneApps : store.Apps ?? []).Find(a => openApp.EndsWith(" " + a.Id, StringComparison.Ordinal));
 
+    /// <summary>When work on an app began or ended, so its button can change into the ring and back; and how wide that button was.</summary>
+    readonly Dictionary<string, DateTime> changed = []; readonly Dictionary<string, double> wide = []; HashSet<string>? working;
+    void Notice()
+    {
+        var now = new HashSet<string>((store.Apps ?? []).Where(a => store.WorkOf(a) != null).Select(a => a.Id));
+        if (working != null) foreach (var id in now.Except(working).Concat(working.Except(now)).ToList()) changed[id] = DateTime.UtcNow;
+        working = now;
+    }
+
     void Draw() => Draw(false);
     void Draw(bool fresh)
     {
         // The same page again keeps its place and the keyboard's; another page starts at the top.
         var offset = fresh ? 0 : scroll?.VerticalOffset ?? 0; var focused = page.IsKeyboardFocusWithin && Keyboard.FocusedElement is DependencyObject f ? AutomationProperties.GetName(f) : null;
-        live.Clear(); var a = Current(); if (a == null) openApp = null;
+        live.Clear(); Notice(); var a = Current(); if (a == null) openApp = null;
         var n = store.Updates.Count; badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed; badgeText.Text = n > 99 ? "99" : n.ToString(); places[1].Named(n > 0 ? $"Updates, {n} ready" : "Updates");
         titleBar.Resources.Clear(); if (a != null) Theme.Own(titleBar.Resources, Theme.ColorOf(a));
         DrawWho(); if (place == Place.Account && !account.SignedIn) { place = Place.Apps; places[0].IsChecked = true; }

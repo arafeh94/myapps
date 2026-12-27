@@ -20,18 +20,36 @@ sealed partial class MainWindow
         Status.UpdateReady => $"{a.Latest.Name} is ready", Status.UpToDate => a.IsStore ? "This store, up to date" : "Installed",
         Status.NeedsNewerWindows => $"Needs Windows {Model.WindowsName(a.Latest.MinOs).TrimEnd('+')}", _ => $"{One(a.Category)}, {Model.Size(a.Latest.Size)}",
     };
-    string Doing(StoreApp a, Work w) { var verb = store.InstalledOf(a) == null ? "Installing" : "Updating"; return w.Stage switch { Stage.Waiting => "Waiting", Stage.Downloading => $"{verb}, {w.Percent}%", _ => verb }; }
+    string Doing(StoreApp a, Work w) => w.Stage == Stage.Waiting ? "Waiting" : store.InstalledOf(a) == null || w.Stage == Stage.Installing ? "Installing" : "Updating";
     static string One(string category) => category.EndsWith("s", StringComparison.Ordinal) ? category.Substring(0, category.Length - 1) : category;
 
-    /// <summary>The one thing to do with an app now. Nothing while it is being put in place, which can't be stopped.</summary>
-    Button? Act(StoreApp a, double height = 40, string update = "Strong")
+    /// <summary>
+    /// The one thing to do with an app now. While it is worked on that is the ring, which stops it; putting it in place can't be stopped.
+    /// </summary>
+    /// <param name="own">On the app's own page, where the button stands at the left.</param>
+    FrameworkElement? Act(StoreApp a, double height = 40, string update = "Strong", double least = 88, double space = 22, bool own = false)
     {
-        if (store.WorkOf(a) is { } w) { var b = Ui.Button("Cancel", "Outline", () => store.Cancel(a), $"Cancel {a.Name}", height); Live(a, () => b.Visibility = store.WorkOf(a)?.Stage == Stage.Installing ? Visibility.Hidden : Visibility.Visible); return b; }
-        return store.StatusOf(a) switch
+        var since = changed.TryGetValue(a.Id, out var when) ? DateTime.UtcNow - when : TimeSpan.MaxValue; var size = $"{a.Id} {least}"; if (since < TimeSpan.Zero) since = TimeSpan.MaxValue;
+        string Fill(string style) => style == "Strong" ? Theme.Accent : Theme.Tonal; var status = store.StatusOf(a); var other = own ? "Strong" : "Soft";
+        if (store.WorkOf(a) != null)
         {
-            Status.UpdateReady => Ui.Button("Update", update, () => _ = store.Install(a), $"Update {a.Name}", height), Status.NotInstalled => Ui.Button("Install", "Soft", () => _ = store.Install(a), $"Install {a.Name}", height),
-            Status.UpToDate when !a.IsStore => Ui.Button("Open", "Soft", () => store.Open(a), $"Open {a.Name}", height), _ => null,
+            var ring = new Ring(Fill(status == Status.NotInstalled ? other : update), wide.TryGetValue(size, out var was) ? was : least, height, own); if (since < Ring.Change.TimeSpan) ring.Become(1, since);
+            // Not at once: the second click of a double click on Update would stop it.
+            var stop = new Button { Content = ring }.Named($"Stop {a.Name}"); stop.SetResourceReference(StyleProperty, "Ring"); stop.Click += (_, _) => { if (!changed.TryGetValue(a.Id, out var t) || DateTime.UtcNow - t > TimeSpan.FromMilliseconds(500)) store.Cancel(a); };
+            Live(a, () => { if (store.WorkOf(a) is not { } w) return; stop.IsEnabled = w.Stage != Stage.Installing; ring.Show(w.Stage == Stage.Downloading ? w.Percent / 100d : null, stop.IsEnabled); System.Windows.Automation.AutomationProperties.SetItemStatus(stop, w.Stage == Stage.Downloading ? $"{w.Percent}%" : Doing(a, w)); });
+            return stop;
+        }
+        var (text, style, click) = status switch
+        {
+            Status.UpdateReady => ("Update", update, () => _ = store.Install(a)), Status.NotInstalled => ("Install", other, () => _ = store.Install(a)),
+            Status.UpToDate when !a.IsStore => ("Open", other, () => store.Open(a)), _ => ("", "", (Action?)null),
         };
+        if (click == null) return null;
+        var b = Ui.Button(text, style, click, $"{text} {a.Name}", height); b.MinWidth = least; b.Padding = new Thickness(space, 0, space, 0); b.SizeChanged += (_, e) => wide[size] = e.NewSize.Width;
+        if (since >= Ring.Change.TimeSpan || !SystemParameters.ClientAreaAnimation) return b;
+        // It was a ring a moment ago, and grows back.
+        b.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); var back = new Ring(Fill(style), Math.Max(least, b.DesiredSize.Width), height, own) { HorizontalAlignment = own ? HorizontalAlignment.Left : HorizontalAlignment.Center };
+        var both = new Grid(); both.Children.Add(b); both.Children.Add(back); b.Opacity = 0; back.Show(status == Status.UpToDate ? 1 : 0, false); back.Become(0, since, () => { both.Children.Remove(back); b.Opacity = 1; }); return both;
     }
     TextBlock State(StoreApp a, double size) { var t = Ui.Words("", size, Theme.Muted); Live(a, () => t.Text = Say(a)); return t; }
 
@@ -53,7 +71,7 @@ sealed partial class MainWindow
     Border Tile(StoreApp a)
     {
         var own = new SolidColorBrush(Theme.ColorOf(a)); var banner = Ui.Picture(a.Banner, own, new CornerRadius(20, 20, 0, 0), 760); banner.SizeChanged += (_, e) => { if (e.WidthChanged) banner.Height = Math.Round(e.NewSize.Width * .45); }; banner.Height = 143;
-        var name = Ui.Plain(Ui.Words(a.Name, 16, bold: true), a.Name, () => OpenApp(a)); var act = Act(a, 36); if (act != null) { act.VerticalAlignment = VerticalAlignment.Center; act.MinWidth = 80; act.Padding = new Thickness(15, 0, 15, 0); }
+        var name = Ui.Plain(Ui.Words(a.Name, 16, bold: true), a.Name, () => OpenApp(a)); var act = Act(a, 36, least: 80, space: 15); if (act != null) act.VerticalAlignment = VerticalAlignment.Center;
         var texts = Ui.Stack(name, State(a, 13)).At(12, 0, 8); texts.VerticalAlignment = VerticalAlignment.Center;
         var all = Ui.Stack(Cover(banner, a), Ui.Columns("auto * auto", Ui.Icon(a, 48), texts, act).At(14, 14, 14, 14)); return Ui.Box(all, 0);
     }
@@ -90,12 +108,17 @@ sealed partial class MainWindow
         UIElement Fact(string value, string name, bool first = false) { var s = Ui.Stack(Ui.Words(value, 15, bold: true), Ui.Words(name, 13, Theme.Muted)); return new Border { Child = s, Padding = new Thickness(first ? 0 : 22, 0, 26, 0), BorderThickness = new Thickness(first ? 0 : 1, 0, 0, 0) }.Colour(Border.BorderBrushProperty, Theme.Line); }
         var facts = Ui.Row(Fact(status == Status.UpdateReady ? $"{here!.Name} to {r.Name}" : r.Name, "Version", true), Fact(Model.Size(r.Size), "Size"), Fact(a.IsPhone ? Model.AndroidName(r.MinOs) : Model.WindowsName(r.MinOs), a.IsPhone ? "Android" : "Windows")).At(0, 12);
         var tag = Ui.Words(a.Tagline, 16, Theme.Accent, true).At(0, 2); var who = Ui.Columns("auto *", Ui.Icon(a, 112), Ui.Stack(Ui.Heading(a.Name, 34), tag, facts).At(24)); 
-        WrapPanel buttons = new() { Margin = new Thickness(0, 16, 0, 0) }; void Add(Button? b) { if (b != null) buttons.Children.Add(b.At(0, 4, 13, 0)); }
+        WrapPanel buttons = new() { Margin = new Thickness(0, 16, 0, 0) }; void Add(FrameworkElement? b) { if (b != null) buttons.Children.Add(b.At(0, 4, 13, 0)); }
         if (a.IsPhone) Add(Ui.Button("Scan", "Strong", () => Scan(a), $"Scan {a.Name}"));
-        else if (store.WorkOf(a) != null) { Add(Act(a)); var t = State(a, 15); t.VerticalAlignment = VerticalAlignment.Center; buttons.Children.Add(t); }
+        else if (store.WorkOf(a) != null)
+        {
+            Add(Act(a, least: 136, own: true)); var t = Ui.Words("", 15, Theme.Muted); t.VerticalAlignment = VerticalAlignment.Center; buttons.Children.Add(t);
+            Live(a, () => { if (store.WorkOf(a) is { } w) t.Text = w.Stage == Stage.Downloading ? $"{w.Percent}% of {Model.Size(r.Size)}" : Doing(a, w); });
+            if (changed.TryGetValue(a.Id, out var when) && DateTime.UtcNow - when < Ring.Change.TimeSpan && SystemParameters.ClientAreaAnimation) { t.Opacity = 0; t.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1, TimeSpan.FromMilliseconds(150)) { BeginTime = TimeSpan.FromMilliseconds(250) }); }
+        }
         else
         {
-            var act = Act(a); if (act != null && status != Status.UpdateReady) act.SetResourceReference(StyleProperty, "Strong"); if (act != null) act.MinWidth = 136; Add(act);
+            var act = Act(a, least: 136, own: true); Add(act);
             if (here != null && !a.IsStore) { if (status == Status.UpdateReady) Add(Ui.Button("Open", "Outline", () => store.Open(a), $"Open {a.Name}")); Add(Ui.Button("Uninstall", "Outline", () => AskUninstall(a), $"Uninstall {a.Name}")); }
             if (act == null) { var t = State(a, 15); t.VerticalAlignment = VerticalAlignment.Center; buttons.Children.Add(t); }
         }
@@ -126,7 +149,7 @@ sealed partial class MainWindow
     UIElement UpdatesPage()
     {
         var ready = store.Updates; var busy = store.Apps!.Where(a => store.WorkOf(a) != null && !ready.Contains(a)).ToList(); var waiting = ready.Where(a => store.WorkOf(a) == null).ToList();
-        var sum = ready.Count == 0 ? "Everything is up to date" : $"{ready.Count} update{(ready.Count == 1 ? "" : "s")} ready, {Model.Size(ready.Sum(a => a.Latest.Size))}";
+        var working = store.Apps!.Where(a => store.WorkOf(a) != null).ToList(); var sum = working.Count > 0 ? $"Updating {working.Count} app{(working.Count == 1 ? "" : "s")}, {Model.Size(working.Sum(a => a.Latest.Size))}" : ready.Count == 0 ? "Everything is up to date" : $"{ready.Count} update{(ready.Count == 1 ? "" : "s")} ready, {Model.Size(ready.Sum(a => a.Latest.Size))}";
         var all = waiting.Count > 0 ? Ui.Button("Update all", "Strong", () => _ = store.InstallAll(waiting), "Update all") : null; if (all != null) { all.VerticalAlignment = VerticalAlignment.Center; all.MinWidth = 128; }
         var s = Body(Ui.Columns("* auto", Ui.Stack(Ui.Heading("Updates", 28), Ui.Words(sum, 15, Theme.Muted)), all));
         if (ready.Count + busy.Count > 0) s.Children.Add(Ui.Box(Lines(ready.Concat(busy).Select(Wanted)), 0).At(0, 18));
@@ -139,16 +162,17 @@ sealed partial class MainWindow
         var t = store.Settings.CheckedAt.ToLocalTime(); if (store.Settings.CheckedAt == default) return "Not checked yet";
         var days = (DateTime.Now.Date - t.Date).Days; return $"Last checked {(days == 0 ? "today" : days == 1 ? "yesterday" : Model.Day(store.Settings.CheckedAt))}, {t.ToString("H:mm", CultureInfo.InvariantCulture)}";
     }
-    UIElement AppRow(StoreApp a, UIElement second, UIElement? third, Button? act)
+    UIElement AppRow(StoreApp a, UIElement second, UIElement? third, FrameworkElement? act)
     {
         var name = Ui.Plain(Ui.Words(a.Name, 17, bold: true), a.Name, () => OpenApp(a)); var texts = Ui.Stack(name, second, third).At(20, 0, 20); texts.VerticalAlignment = VerticalAlignment.Center; if (act != null) act.VerticalAlignment = VerticalAlignment.Center;
         return Ui.Columns("auto * auto", Cover(Ui.Icon(a, 64), a), texts, act).At(18, 16, 16, 16);
     }
     UIElement Wanted(StoreApp a)
     {
-        if (store.WorkOf(a) == null) return AppRow(a, Ui.Words($"{store.InstalledOf(a)!.Name} to {a.Latest.Name}", 14, Theme.Muted), Ui.Words(a.Latest.Notes, 15, wrap: true).At(0, 4), Act(a, 40, "Soft"));
-        var bar = new ProgressBar { Maximum = 100 }.Named($"{a.Name}, progress").At(0, 9); bar.SetResourceReference(StyleProperty, "Progress");
-        Live(a, () => bar.Value = store.WorkOf(a) is { } w ? w.Stage == Stage.Installing ? 100 : w.Percent : 0); var width = new Grid(); width.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 620 }); width.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) }); width.Children.Add(bar); return AppRow(a, State(a, 14), width, Act(a));
+        // The same row before and during the update, so nothing moves.
+        var from = store.InstalledOf(a) is { } i ? $"{i.Name} to {a.Latest.Name}" : Model.Size(a.Latest.Size); var second = Ui.Words("", 14, Theme.Muted);
+        Live(a, () => second.Text = store.WorkOf(a)?.Stage switch { Stage.Waiting => from + ", waiting", Stage.Installing => "Installing", _ => from });
+        return AppRow(a, second, Ui.Words(a.Latest.Notes, 15, wrap: true).At(0, 4), Act(a, 40, "Soft"));
     }
 
     UIElement SettingsPage()
