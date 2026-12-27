@@ -11,7 +11,7 @@ const door = createDoor(c => { c.on('error', () => {}); if (down) return c.destr
   c.on('data', d => {
     const what = /^POST \S+\/(take|answer) HTTP/.exec(d.toString('latin1'))?.[1]; if (held.now && what) held[what]++;
     if (what !== 'answer' || !held.ms) return t.write(d);
-    const ms = held.ms; Object.assign(held, { ms: 0, now: true, take: 0, answer: 1 }); c.pause(); setTimeout(() => { held.now = false; if (!t.destroyed) t.write(d); c.resume(); }, ms); // as a full server, which reads it later
+    const ms = held.ms; Object.assign(held, { ms: 0, now: true, take: 0, answer: 1 }); const body = d.indexOf('\r\n\r\n') + 4; t.write(d.subarray(0, body)); c.pause(); setTimeout(() => { held.now = false; if (!t.destroyed && body < d.length) t.write(d.subarray(body)); c.resume(); }, ms); // as a full server, which reads the box later
   }); });
 async function restart(ai) { const old = now; now = s.make({ ai: { app: 1000, person: 1000, ...ai } }); await new Promise(r => now.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${now.address().port}`; old.hangUp(); old.closeAllConnections(); if (old !== s.server) old.close(); }
 
