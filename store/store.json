@@ -1,7 +1,15 @@
 {
+  "package": "com.arafeh.myapps",
   "name": "My Apps",
   "tagline": "All your own apps in one place",
   "description": "Installs and updates the apps you make, straight from your own server.",
   "category": "Tools",
-  "color": "#2F5E56"
+  "color": "#2F5E56",
+  "windows": {
+    "build": "dotnet build windows -c Release --nologo",
+    "exe": "windows/bin/Release/MyApps.exe",
+    "install": "self",
+    "path": "MyApps/MyApps.exe",
+    "minOs": 18362
+  }
 }

@@ -1,0 +1,136 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using Path = System.Windows.Shapes.Path;
+
+namespace MyApps;
+
+/// <summary>The small parts every page is made of.</summary>
+static class Ui
+{
+    public static T Colour<T>(this T e, DependencyProperty p, string name) where T : FrameworkElement { e.SetResourceReference(p, name); return e; }
+    public static T At<T>(this T e, double left = 0, double top = 0, double right = 0, double bottom = 0) where T : FrameworkElement { e.Margin = new Thickness(left, top, right, bottom); return e; }
+    public static T Cell<T>(this T e, int column, int row = 0, int columns = 1) where T : UIElement { Grid.SetColumn(e, column); Grid.SetRow(e, row); Grid.SetColumnSpan(e, columns); return e; }
+    public static T Named<T>(this T e, string name) where T : DependencyObject { AutomationProperties.SetName(e, name); return e; }
+
+    public static TextBlock Words(string text, double size = 15, string colour = Theme.Text, bool bold = false, bool wrap = false) => new TextBlock
+    { Text = text, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis }.Colour(TextBlock.ForegroundProperty, colour);
+    public static TextBlock Heading(string text, double size = 19) => Words(text, size, bold: true);
+
+    public static StackPanel Stack(params UIElement?[] children) => Fill(new StackPanel(), children);
+    public static StackPanel Row(params UIElement?[] children) => Fill(new StackPanel { Orientation = Orientation.Horizontal }, children);
+    static StackPanel Fill(StackPanel p, UIElement?[] children) { foreach (var c in children) if (c != null) p.Children.Add(c); return p; }
+    /// <summary>One row: "*" takes what is left, "auto" what it needs.</summary>
+    public static Grid Columns(string widths, params UIElement?[] children)
+    {
+        var g = new Grid(); foreach (var w in widths.Split(' ')) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w == "*" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        for (var i = 0; i < children.Length; i++) if (children[i] != null) g.Children.Add(children[i]!.Cell(i)); return g;
+    }
+    public static Border Box(UIElement child, double padding = 18) => new Border { CornerRadius = new CornerRadius(20), Padding = new Thickness(padding), Child = child }.Colour(Border.BackgroundProperty, Theme.Card);
+    public static Rectangle Rule() => new Rectangle { Height = 1, SnapsToDevicePixels = true }.Colour(Shape.FillProperty, Theme.Line);
+
+    public static Button Button(string text, string style, Action click, string? name = null, double height = 0)
+    {
+        var b = new Button { Content = text }; b.SetResourceReference(FrameworkElement.StyleProperty, style); b.Click += (_, _) => click(); if (name != null) b.Named(name); if (height > 0) { b.MinHeight = height; b.Height = height; } return b;
+    }
+    public static Button Link(string text, Action click) { var b = Button(text, "Plain", click); b.FontWeight = FontWeights.SemiBold; b.FontSize = 14; return b; }
+    public static Button Plain(UIElement content, string name, Action click) { var b = new Button { Content = content }.Named(name); b.SetResourceReference(FrameworkElement.StyleProperty, "Plain"); b.Click += (_, _) => click(); return b; }
+
+    static readonly Dictionary<string, Geometry> shapes = new Dictionary<string, string>
+    {
+        ["find"] = "M12,7 A5.5,5.5 0 1 1 1,7 A5.5,5.5 0 1 1 12,7 M10.5,11 L15,15.5", ["back"] = "M7,0 L0,7 L7,14", ["updates"] = "M8,0 V12 M2,6.5 L8,12.5 L14,6.5 M1,17 H15", ["settings"] = "M0,4 H18 M0,13 H18",
+        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10",
+    }.ToDictionary(x => x.Key, x => Geometry.Parse(x.Value));
+    /// <summary>A line drawing in the colour of the text around it.</summary>
+    public static Path Line(string shape, double thick = 2.2)
+    {
+        var p = new Path { Data = shapes[shape], StrokeThickness = thick, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+        p.SetBinding(Shape.StrokeProperty, new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self }); return p;
+    }
+
+    static readonly Dictionary<string, Task<ImageSource?>> pictures = [];
+    /// <summary>Pictures stay in memory while the window is open: see <see cref="Forget"/>.</summary>
+    public static void Forget() => pictures.Clear();
+    static async Task<ImageSource?> Fetch(string path, int width)
+    {
+        try
+        {
+            var bytes = await Store.Picture(path);
+            return await Task.Run<ImageSource?>(() => { var i = new BitmapImage(); i.BeginInit(); i.CacheOption = BitmapCacheOption.OnLoad; i.DecodePixelWidth = width; i.StreamSource = new MemoryStream(bytes); i.EndInit(); i.Freeze(); return i; });
+        }
+        catch (Exception e) { Log.Write($"{path}: {e.Message}"); return null; } // a missing or broken picture leaves its coloured place
+    }
+    static async void Show(string? path, int width, Action<ImageSource> put, Action? missing = null)
+    {
+        if (path == null) return; var key = path + width;
+        if (!pictures.TryGetValue(key, out var t)) pictures[key] = t = Fetch(path, width);
+        if (t.IsCompleted) await Task.Yield(); if (await t is { } i) put(i); else { pictures.Remove(key); missing?.Invoke(); }
+    }
+    public static Border Picture(string? path, Brush behind, CornerRadius round, int width)
+    {
+        Border? back = null; var top = new Border { CornerRadius = round }; Show(path, width, i => { var b = new ImageBrush(i) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality); top.Background = b; back!.Background = null; }, () => back!.Background = behind);
+        back = new Border { CornerRadius = round, Background = behind, Child = top, SnapsToDevicePixels = true }; return back;
+    }
+    public static Border Icon(StoreApp a, double size) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), 256); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
+    public static Image Shot(string path, string name, double height) { var i = new Image { Height = height, Stretch = Stretch.Uniform }.Named(name); RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); Show(path, 900, s => i.Source = s); return i; }
+    public static Image Art(string name, double width) { var i = new Image { Source = new BitmapImage(new Uri($"pack://application:,,,/art/{name}.png")), Width = width }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); return i; }
+    public static Border Code(string text, double size) => new Border { Width = size, Height = size, CornerRadius = new CornerRadius(14), Background = Brushes.White, Padding = new Thickness(size / 20), Child = new Image { Source = Qr.Picture(text) } }.Named("Scan code for " + text);
+
+    /// <summary>A grey place for something that is still loading.</summary>
+    public static Border Waiting(double height, double width = double.NaN)
+    {
+        var b = new Border { Height = height, Width = width, CornerRadius = new CornerRadius(20), HorizontalAlignment = double.IsNaN(width) ? HorizontalAlignment.Stretch : HorizontalAlignment.Left }.Colour(Border.BackgroundProperty, Theme.Line);
+        if (SystemParameters.ClientAreaAnimation) b.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, .5, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }); return b;
+    }
+}
+
+/// <summary>Equal columns, as many as fit; a row is as high as its highest child.</summary>
+sealed class Tiles(double least, double gap) : Panel
+{
+    (int Count, double Width) Split(double w) { if (double.IsInfinity(w)) w = least; var n = Math.Max(1, (int)((w + gap) / (least + gap))); return (n, (w - gap * (n - 1)) / n); }
+    double Lay(double width, bool arrange)
+    {
+        var (n, w) = Split(width); double y = 0;
+        for (var i = 0; i < InternalChildren.Count; i += n)
+        {
+            var row = Enumerable.Range(i, Math.Min(n, InternalChildren.Count - i)).Select(k => InternalChildren[k]).ToList();
+            if (!arrange) foreach (var c in row) c.Measure(new Size(w, double.PositiveInfinity));
+            var h = row.Max(c => c.DesiredSize.Height);
+            if (arrange) for (var k = 0; k < row.Count; k++) row[k].Arrange(new Rect(k * (w + gap), y, w, h));
+            y += h + gap;
+        }
+        return Math.Max(0, y - gap);
+    }
+    protected override Size MeasureOverride(Size s) => new(double.IsInfinity(s.Width) ? least : s.Width, Lay(s.Width, false));
+    protected override Size ArrangeOverride(Size s) { Lay(s.Width, true); return s; }
+}
+
+/// <summary>The first child on the left with the others in a column beside it, or all under each other when there is less room.</summary>
+sealed class Beside(double column, double gap, double least) : Panel
+{
+    double Lay(double width, bool arrange)
+    {
+        var two = width >= least; var first = InternalChildren[0]; var left = two ? width - column - gap : width; var other = two ? column : width; double y = 0;
+        if (!arrange) first.Measure(new Size(left, double.PositiveInfinity)); else first.Arrange(new Rect(0, 0, left, first.DesiredSize.Height));
+        if (!two) y = first.DesiredSize.Height + gap;
+        for (var i = 1; i < InternalChildren.Count; i++)
+        {
+            var c = InternalChildren[i]; if (!arrange) c.Measure(new Size(other, double.PositiveInfinity)); else c.Arrange(new Rect(width - other, y, other, c.DesiredSize.Height));
+            y += c.DesiredSize.Height + gap;
+        }
+        return Math.Max(first.DesiredSize.Height, y - gap);
+    }
+    protected override Size MeasureOverride(Size s) => new(s.Width, Lay(s.Width, false));
+    protected override Size ArrangeOverride(Size s) { Lay(s.Width, true); return s; }
+}

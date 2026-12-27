@@ -19,9 +19,11 @@ CREATE TABLE IF NOT EXISTS playstore_releases (
   file         VARCHAR(60)  CHARACTER SET ascii NOT NULL,
   size         BIGINT       NOT NULL,
   sha256       CHAR(64)     NOT NULL,
-  cert_sha256  CHAR(64)     NOT NULL, -- who signed it; empty for an unsigned Windows app
+  cert_sha256  CHAR(64)     NOT NULL, -- who signed it
   min_os       INT          NOT NULL, -- Android API level, or Windows build number
   created_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  signed_text  TEXT         NULL, -- Windows only: what tools/publish.py signed, checked by the app before it installs
+  signature    VARCHAR(1024) CHARACTER SET ascii NULL,
   UNIQUE KEY playstore_releases_version (package_name, platform, version_code),
   CONSTRAINT playstore_releases_app FOREIGN KEY (package_name) REFERENCES playstore_apps (package_name)
 ) DEFAULT CHARSET = utf8mb4;
