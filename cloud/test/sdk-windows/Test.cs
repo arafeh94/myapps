@@ -28,6 +28,31 @@ sealed class PretendStore
     }
 }
 
+/// <summary>Stands in for "AI for apps" in My Apps, at its pipe: docs/ai.md, section 6. The real one is tested in windows/test/run.py.</summary>
+sealed class PretendAi : IDisposable
+{
+    /// <summary>State is what it says. How: echo, wait (until the app hangs up), crash, silent, old (a My Apps from before, which reads 4000 bytes and knows no questions), or the code it refuses with.</summary>
+    public readonly string Pipe = "MyApps.sdk-test." + Guid.NewGuid().ToString("N"); public volatile string State = "ready", How = "echo"; public readonly List<string> Asked = new List<string>(); public int Left; volatile bool over;
+    public PretendAi() { for (var i = 0; i < 6; i++) new Thread(Serve) { IsBackground = true }.Start(); }
+    public string Last { get { lock (Asked) return Asked.Last(); } } public int Count { get { lock (Asked) return Asked.Count; } }
+    public void Dispose() { over = true; }
+    void Serve()
+    {
+        while (!over)
+            using (var p = new NamedPipeServerStream(Pipe, PipeDirection.InOut, 6, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+                try
+                {
+                    p.WaitForConnection(); var how = How; var all = new List<byte>(); int b; while (all.Count < (how == "old" ? 4000 : 400000) && (b = p.ReadByte()) >= 0 && b != '\n') all.Add((byte)b); var line = Encoding.UTF8.GetString(all.ToArray()); lock (Asked) Asked.Add(line);
+                    var asks = line.Contains("\"want\":\"ai-ask\""); string said = "{\"state\":\"" + State + "\",\"limits\":{\"question\":65536,\"answer\":262144,\"seconds\":120}}"; if (line.Contains("ai-allow")) { State = "ready"; said = "{\"state\":\"ready\"}"; }
+                    if (how == "old") said = "{\"error\":\"not-understood\",\"message\":\"My Apps did not understand that.\"}";
+                    else if (how == "unknown-app" || asks && how != "echo") { if (how == "crash") continue; if (how == "wait") { p.ReadByte(); Interlocked.Increment(ref Left); continue; } said = "{\"error\":\"" + how + "\",\"message\":\"No: " + how + "\"}"; }
+                    else if (asks) { var parts = System.Text.RegularExpressions.Regex.Match(line, "\"parts\":\\[(.*?)\\]").Groups[1].Value; var text = System.Text.RegularExpressions.Regex.Match(line, "\"text\":(\"(?:[^\"\\\\]|\\\\.)*\")").Groups[1].Value; said = parts == "" ? "{\"answer\":" + text + "}" : "{\"parts\":{" + string.Join(",", parts.Split(',').Select(n => n + ":" + text)) + "}}"; }
+                    var o = Encoding.UTF8.GetBytes(said + "\n"); p.Write(o, 0, o.Length); p.WaitForPipeDrain();
+                }
+                catch (IOException) { }
+    }
+}
+
 /// <summary>A pretend app on a pretend PC: a list of things, kept the way ClipVault keeps its own.</summary>
 sealed class Pc : IDisposable
 {
@@ -61,7 +86,30 @@ static class T
     static int Main(string[] a)
     {
         Root = a[0]; Server = a[1]; control = a[2]; ServicePointManager.DefaultConnectionLimit = 20;
-        try { Run(); Console.WriteLine(passed + " checks pass"); return 0; } catch (Exception e) { Console.WriteLine(e); return 1; }
+        try { RunAi(); Run(); Console.WriteLine(passed + " checks pass"); return 0; } catch (Exception e) { Console.WriteLine(e); return 1; }
+    }
+    static AiState StateOf(Cloud c) { Thread.Sleep(2100); return c.GetAi().Result.State; }
+    static void RunAi()
+    {
+        using (var my = new PretendAi()) using (var c = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "ai"), Server = "http://127.0.0.1:1", MyApps = Me, MyAppsPipe = my.Pipe }))
+        {
+            my.How = "old"; Check("an old My Apps", c.GetAi().Result.State == AiState.OldStore && Code(c.Ask(new string('x', 60000))) == "old-store" && Code(c.AskParts("x", "y", new[] { "a" })) == "old-store"); Check("and it never gets a question", my.Asked.All(x => x.Contains("ai-state"))); my.How = "echo";
+            foreach (var s in new Dictionary<string, AiState> { { "ready", AiState.Ready }, { "needs-allow", AiState.NeedsAllow }, { "off", AiState.Off }, { "no-ai", AiState.NoAi }, { "not-declared", AiState.NotDeclared }, { "limit", AiState.Limit }, { "something new", AiState.Off } }) { my.State = s.Key; Check("the state " + s.Key, StateOf(c) == s.Value); }
+            my.How = "unknown-app"; using (var c2 = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "ai4"), Server = "http://127.0.0.1:1", MyApps = Me, MyAppsPipe = my.Pipe })) Check("a copy that is not the store's asks", Code(c2.Ask("x")) == "not-declared"); Check("a copy that is not the store's", StateOf(c) == AiState.NotDeclared); my.How = "echo"; Check("it says which app it is", my.Last == "{\"v\":1,\"want\":\"ai-state\",\"app\":\"com.arafeh.clipvault\"}");
+            Thread.Sleep(2100); var n = my.Count; for (var i = 0; i < 5000; i++) c.GetAi().Wait(); Check("the state can be asked often", my.Count - n <= 2);
+            my.State = "needs-allow"; Check("before Allow", StateOf(c) == AiState.NeedsAllow); Check("Allow", c.AllowAi().Result.State == AiState.Ready && c.GetAi().Result.State == AiState.Ready);
+            var hard = "a \"b\" \\ </script>\r\n \u0645\u0631\u062d\u0628\u0627 \ud83d\ude00"; Check("an answer", c.Ask(hard, "Reply kindly").Result == hard); Check("what the app wants stays apart from the text", my.Last.Contains("\"instructions\":\"Reply kindly\"") && !my.Last.Contains("parts"));
+            Check("no instructions", c.Ask("x").Result == "x" && !my.Last.Contains("instructions")); var most = new string('<', 65000); Check("a long one", c.Ask(most).Result == most); n = my.Count; Check("too long", Code(c.Ask(new string('\u0645', 33000))) == "question-too-big" && my.Count == n);
+            var parts = c.AskParts(hard, "Two ways", new[] { "formal", "casual_2" }).Result; Check("an answer in parts", parts.Count == 2 && parts["formal"] == hard && parts["casual_2"] == hard && my.Last.Contains("\"parts\":[\"formal\",\"casual_2\"]"));
+            n = my.Count; foreach (var bad in new[] { new string[0], new[] { "a", "a" }, new[] { "A" }, new[] { "1a" }, new[] { "a b" }, new[] { "a\n" }, new[] { new string('a', 33) }, new string[] { null }, Enumerable.Range(0, 9).Select(i => "p" + i).ToArray() }) try { c.AskParts("x", "y", bad); Check("wrong names", false); } catch (ArgumentException) { } Check("wrong names are refused here", my.Count == n);
+            foreach (var code in new[] { "off", "no-ai", "needs-allow", "not-declared", "limit", "expired", "failed", "cancelled", "answer-too-big", "too-many", "not-understood" }) { my.How = code; var e = (CloudException)c.Ask("x").ContinueWith(t => t.Exception.InnerException).Result; Check("the error " + code, e.Code == code && e.Message == "No: " + code); }
+            my.How = "crash"; Check("My Apps closing in the middle", Code(c.Ask("x")) == "off"); my.How = "wait"; var stop = new CancellationTokenSource(); n = my.Count; var going = c.Ask("x", null, stop.Token); Until("it works on it", () => my.Count == n + 1); stop.Cancel(); Check("it can be stopped", Code(going) == "TaskCanceledException"); Until("which My Apps hears", () => my.Left == 1);
+            Check("stopped before it began", Code(c.Ask("x", null, stop.Token)) == "TaskCanceledException" && my.Count == n + 1); my.How = "echo";
+            // At any moment: an answer after that, or being stopped, but never an answer to somebody who had stopped it while it was still going.
+            int late = 0, had = 0; for (var i = 0; i < 300; i++) { var s = new CancellationTokenSource(); var t = c.Ask("y" + i, null, s.Token); if (i % 3 != 0) Thread.SpinWait(i * 400); else Thread.Sleep(i % 5); var done = t.IsCompleted; s.Cancel(); try { t.Wait(20000); if (done) had++; else late++; } catch (AggregateException) { } } Check("no answer after it was stopped (" + had + " were there before, " + late + " after)", late <= 1); // one may end just between the two lines above
+        }
+        using (var none = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "ai2"), Server = "http://127.0.0.1:1", MyApps = Path.Combine(Root, "MyApps.exe") })) Check("without My Apps", none.GetAi().Result.State == AiState.OldStore && Code(none.Ask("x")) == "no-store");
+        using (var closed = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "ai3"), Server = "http://127.0.0.1:1", MyApps = Me, MyAppsPipe = "MyApps.nobody" })) Check("looking never starts My Apps", closed.GetAi().Result.State == AiState.Off);
     }
     static void Run()
     {

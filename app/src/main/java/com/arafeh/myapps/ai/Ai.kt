@@ -1,5 +1,6 @@
 package com.arafeh.myapps.ai
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -13,9 +14,9 @@ import kotlin.concurrent.thread
 class AiProblem(val code: String, message: String = words(code)) : Exception(message) {
     companion object {
         fun words(code: String) = when (code) {
-            "off" -> "Your PC is off."; "needs-allow" -> "Allow it in My Apps first."; "not-declared" -> "This app may not ask the AI."; "limit" -> "That was enough for today. Try again tomorrow."
+            "off" -> "Your PC is off."; "no-ai" -> "Set up AI on your PC."; "needs-allow" -> "Allow it in My Apps first."; "not-declared" -> "This app may not ask the AI."; "limit" -> "That was enough for today. Try again tomorrow."
             "expired" -> "The AI took too long. Try again."; "cancelled" -> "It was stopped."; "question-too-big" -> "That is too long to ask."; "answer-too-big" -> "The answer is too long."
-            "too-many" -> "Too many questions at once. Wait for one of them."; "signed-out" -> "Sign in first."; "offline" -> "Can't reach My Apps. Check the connection and try again."; "busy", "slow-down" -> "Busy. Try again in a moment."
+            "too-many" -> "Too many questions at once. Wait for one of them."; "not-understood" -> "My Apps did not understand that."; "signed-out" -> "Sign in first."; "offline" -> "Can't reach My Apps. Check the connection and try again."; "busy", "slow-down" -> "Busy. Try again in a moment."
             else -> "The AI did not answer. Try again."
         }
     }
@@ -87,13 +88,13 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
     inner class Question internal constructor(private val pkg: String, private val name: String, private val key: String, private val id: String) {
         internal val place = "$pkg $id"
         private val stop = CountDownLatch(1)
-        private var line: HttpURLConnection? = null; private var sent: String? = null
+        private var line: HttpURLConnection? = null; private var sent: String? = null; private var parts: List<String>? = null
         /** It has ended, one way or the other. */
         @Volatile var over = false; private set
         private val until = System.nanoTime() + LONGEST
 
-        /** Waits for the answer to [body], the JSON of the app. Throws an [AiProblem]. Call it once. */
-        fun answer(body: () -> ByteArray): String = try {
+        /** Waits for the answer to [body], the JSON of the app, and gives { "answer" } or { "parts" }. Throws an [AiProblem]. Call it once. */
+        fun answer(body: () -> ByteArray): JSONObject = try {
             val text = inside(body()); val now = seen[pkg]?.takeIf { it.key == key && System.nanoTime() - it.at < STILL_TRUE }?.look
             try { send(text, now ?: look(pkg, key, this), id, now != null) }
             // The PC's key is new, or what was true a moment ago isn't any more: once again, with a new state and under a new name.
@@ -117,12 +118,21 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
 
         /** What goes into the box: only what the contract names. */
         private fun inside(body: ByteArray): ByteArray {
-            val said = try { JSONObject(body.toString(Charsets.UTF_8)) } catch (_: JSONException) { throw AiProblem("failed") }
-            val text = said.opt("text") as? String ?: throw AiProblem("failed"); val instructions = said.opt("instructions") as? String
-            return JSONObject().put("v", 1).put("text", text).apply { if (!instructions.isNullOrEmpty()) put("instructions", instructions) }.toString().toByteArray()
+            val said = try { JSONObject(body.toString(Charsets.UTF_8)) } catch (_: JSONException) { throw AiProblem("not-understood") }
+            val text = said.opt("text") as? String ?: throw AiProblem("not-understood"); val names = if (said.has("parts")) said.optJSONArray("parts")?.let { a -> List(a.length()) { a.opt(it) as? String ?: "" } }.orEmpty() else null
+            if (names != null && (names.size !in 1..8 || names.toSet().size != names.size || !names.all(NAME::matches))) throw AiProblem("not-understood")
+            parts = names; val instructions = said.opt("instructions") as? String
+            return JSONObject().put("v", 1).put("text", text).apply { if (!instructions.isNullOrEmpty()) put("instructions", instructions); if (names != null) put("parts", JSONArray(names)) }.toString().toByteArray()
         }
 
-        private fun send(text: ByteArray, now: AiLook, id: String, old: Boolean): String {
+        /** Exactly what was asked for, or it is no answer. */
+        private fun outside(said: String): JSONObject {
+            val j = JSONObject(said); val names = parts ?: return JSONObject().put("answer", j.getString("text")); val got = j.getJSONObject("parts")
+            if (got.length() != names.size || names.any { (got.opt(it) as? String).isNullOrBlank() }) throw AiProblem("failed")
+            return JSONObject().put("parts", got)
+        }
+
+        private fun send(text: ByteArray, now: AiLook, id: String, old: Boolean): JSONObject {
             if (now.state != "ready") throw AiProblem(now.state)
             if (text.size > now.question) throw AiProblem("question-too-big")
             val pc = now.pc!!; if (!pcs.use(pc)) throw AiProblem("needs-allow")
@@ -140,7 +150,7 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
                 heard = System.nanoTime(); pause = 500
                 if (r.status == 200) when (r.json.optString("state")) {
                     "working" -> { post = false; arrived = true }
-                    "answered" -> return try { JSONObject(AiLock.openAnswer(mine.k, where, r.json.optString("box"))).getString("text") } catch (_: AiLock.Unreadable) { throw AiProblem("failed") } catch (_: JSONException) { throw AiProblem("failed") }
+                    "answered" -> return try { outside(AiLock.openAnswer(mine.k, where, r.json.optString("box"))) } catch (_: AiLock.Unreadable) { throw AiProblem("failed") } catch (_: JSONException) { throw AiProblem("failed") }
                     "failed" -> if (r.code == "unreadable") throw Again(r.code) else throw AiProblem(r.code)
                     else -> throw AiProblem("failed")
                 } else if (r.code == "gone" && !(arrived && back != 0L)) { // it never arrived, or the server restarted: the same one once more, which the PC never answers twice
@@ -171,6 +181,7 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
     }
 
     private companion object {
+        val NAME = Regex("[a-z][a-z0-9_]{0,31}")
         const val MOST_OPEN = 4 // as many as the server takes from one person
         const val SECOND = 1_000_000_000L
         const val STILL_TRUE = 60 * SECOND

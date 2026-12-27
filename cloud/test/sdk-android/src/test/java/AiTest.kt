@@ -44,7 +44,7 @@ private fun request(method: String, path: String, key: String?, body: ByteArray?
 /** My Apps on the phone: its own code for the AI, and what CloudProvider.kt does around it, with a stream in the place of the pipe. */
 private class Store(who: String, private val old: Boolean = false) : Cloud.Door {
     var kept: Set<String> = emptySet(); @Volatile var key: String? = null; val asked: MutableList<String> = Collections.synchronizedList(ArrayList()); var ended = 0
-    val ai = Ai(AiPcs({ kept }, { kept = it }), { _, _ -> ended++; key = null }, ::request); private val me = who; var last: InputStream? = null
+    val ai = Ai(AiPcs({ kept }, { kept = it }), { _, _ -> ended++; key = null }, ::request); private val me = who; var last: InputStream? = null; @Volatile var done = 0
     fun allow() { key = JSONObject(tell("/key?who=$me&machine=p1")).getString("key") }
     override fun ask(what: String, body: String?): Cloud.Answer {
         asked += what.substringBefore("?after"); if (old && "ai" in what) throw IllegalArgumentException("Not allowed: $what")
@@ -56,7 +56,7 @@ private class Store(who: String, private val old: Boolean = false) : Cloud.Door 
         if (method == "ai-cancel") { ai.cancel(APP, id!!); return Cloud.AiAnswer() }
         if (method == "ai-ask") {
             val said = CompletableFuture<ByteArray>(); var q: Ai.Question? = null; val wrong = try { q = ai.question(APP, APP, key ?: throw AiProblem("signed-out"), id!!); null } catch (e: AiProblem) { e }
-            thread { said.complete((try { JSONObject().put("answer", (q ?: throw wrong!!).answer { body!!.toByteArray() }) } catch (e: AiProblem) { JSONObject().put("error", e.code).put("message", e.message) }).toString().toByteArray()) }
+            thread { said.complete((try { (q ?: throw wrong!!).answer { body!!.toByteArray() } } catch (e: AiProblem) { JSONObject().put("error", e.code).put("message", e.message) }).toString().toByteArray()); done++ }
             return Cloud.AiAnswer(body = object : InputStream() {
                 val all by lazy { ByteArrayInputStream(said.get()) }; override fun read() = all.read(); override fun read(b: ByteArray, off: Int, len: Int) = all.read(b, off, len)
                 override fun close() { q?.cancel() }
@@ -80,7 +80,7 @@ class AiTest {
         val end = System.currentTimeMillis() + seconds * 1000
         while (true) { shadowOf(Looper.getMainLooper()).idle(); if (ok()) return; if (System.currentTimeMillis() > end) throw AssertionError("$what; ${all.map { "${it.cloud.ai} ${it.log.lastOrNull()}" }}"); Thread.sleep(20) }
     }
-    @After fun end() { all.forEach { it.cloud.close() }; tell("/up"); assertEquals(listOf<String>(), tell("/errors").lines().filterNot { it == "none" || "ECONNRESET" in it || it.startsWith("    at ") }) /* hanging up in the middle is no surprise */ }
+    @After fun end() { all.forEach { it.cloud.close() }; tell("/up"); assertEquals("none", tell("/errors")) }
 
     private fun pc(who: String, more: String = "") = JSONObject(tell("/pc?who=$who$more"))
     private fun JSONArray.list() = (0 until length()).map { get(it) }
@@ -97,9 +97,9 @@ class AiTest {
         pc("ada", "&state=needs-allow"); until("a PC came, by itself") { k.told.lastOrNull() == CloudAi(AiState.NeedsAllow) }; assertEquals("!needs-allow", k.says("x"))
         var now: CloudAi? = null; k.cloud.allowAi { now = it }; until("allow") { now != null }; assertEquals(CloudAi(AiState.NeedsAllow), now); until("the PC was told") { "wants" in pc("ada").getJSONArray("heard").list() }
         pc("ada", "&state=ready"); until("allowed") { k.told.last().state == AiState.Ready }; assertEquals(listOf(65536, 262144), listOf(k.cloud.ai.questionLimit, k.cloud.ai.answerLimit)); assertEquals("|x", k.says("x"))
-        pc("ada", "&state=limit"); until("limit") { k.told.last().state == AiState.Limit }; assertEquals("!limit", k.says("x")); pc("ada", "&state=not-declared"); until("not declared") { k.told.last().state == AiState.NotDeclared }; assertEquals("!not-declared", k.says("x"))
+        pc("ada", "&state=no-ai"); until("no AI") { k.told.last().state == AiState.NoAi }; assertEquals("!no-ai", k.says("x")); pc("ada", "&state=limit"); until("limit") { k.told.last().state == AiState.Limit }; assertEquals("!limit", k.says("x")); pc("ada", "&state=not-declared"); until("not declared") { k.told.last().state == AiState.NotDeclared }; assertEquals("!not-declared", k.says("x"))
         val before = s.asked.count { it == "ai-state" }; repeat(100_000) { k.cloud.ai }; Thread.sleep(200); assertTrue("reading it asks nobody", s.asked.count { it == "ai-state" } - before <= 1)
-        pc("ada", "&do=off"); until("off") { k.told.last().state == AiState.Off }; pc("ada"); tell("/down"); var a: CloudAi? = null; k.cloud.allowAi { a = it }; until("no connection") { a != null }; assertEquals(CloudAi(AiState.Off, offline = true), a); assertEquals("!offline", k.says("x", seconds = 40)); tell("/up")
+        pc("ada", "&do=off"); until("off") { k.told.last().state == AiState.Off }; pc("ada"); tell("/down"); Thread.sleep(200); var a: CloudAi? = null; k.cloud.allowAi { a = it }; until("no connection") { a != null }; assertEquals(CloudAi(AiState.Off, offline = true), a); assertEquals("!offline", k.says("x", seconds = 40)); tell("/up")
         until("back", 40) { k.cloud.ai.state == AiState.Ready }; tell("/sign-out-others?who=ada"); until("signed out", 40) { k.told.last().state == AiState.SignedOut && !k.cloud.isSignedIn }
     }
 
@@ -117,11 +117,34 @@ class AiTest {
         val asked = pc("dot").getJSONArray("asked").getJSONObject(0); assertEquals(listOf(APP, "Reply kindly"), listOf(asked.getString("app"), asked.getString("instructions"))); assertEquals(1, s.kept.size)
         val most = "x".repeat(65536 - """{"v":1,"text":""}""".length); assertEquals("|$most", k.says(most)); assertEquals("!question-too-big", k.says(most + "x")); assertEquals("!question-too-big", k.says("x".repeat(3_000_000)))
         pc("dot", "&how=big"); assertEquals("\u0645".repeat(131000), k.says("x"))
-        for (code in listOf("failed", "limit", "needs-allow", "not-declared", "answer-too-big", "off")) { pc("dot", "&how=$code"); assertEquals("!$code", k.says("x")) }
+        for (code in listOf("failed", "no-ai", "limit", "needs-allow", "not-declared", "answer-too-big", "off")) { pc("dot", "&how=$code"); assertEquals("!$code", k.says("x")) }
         pc("dot", "&how=wrong"); assertEquals("!failed", k.says("x")) // a changed answer is not shown
         val was = pc("dot").getInt("known"); pc("dot", "&how=unreadable-once"); assertEquals("|again", k.says("again")); assertEquals(was + 2, pc("dot").getInt("known")) // under a new id
         pc("dot", "&how=unreadable"); assertEquals("!unreadable", k.says("x")); assertEquals(was + 4, pc("dot").getInt("known"))
         pc("dot", "&how=deaf"); val from = System.currentTimeMillis(); assertEquals("!off", k.says("x")); assertTrue("${System.currentTimeMillis() - from}", System.currentTimeMillis() - from in 7000..12000)
+    }
+
+    @Test fun parts() {
+        val (k, s) = with("ivy"); val names = listOf("formal", "casual", "polite_2")
+        fun ask(): Any? { var said: Any? = null; k.cloud.askParts("see you", "Two ways", names, { said = it.code }) { said = it }; until("parts") { said != null }; return said }
+        val got = ask(); assertEquals(mapOf("formal" to "formal: see you", "casual" to "casual: see you", "polite_2" to "polite_2: see you"), got); assertEquals(names, (got as Map<*, *>).keys.toList())
+        assertEquals("""["formal","casual","polite_2"]""", pc("ivy").getJSONArray("asked").getJSONObject(0).getJSONArray("parts").toString())
+        for (how in listOf("part", "more", "wrong")) { pc("ivy", "&how=$how"); assertEquals(how, "failed", ask()) }; pc("ivy", "&how=no-ai"); assertEquals("no-ai", ask())
+        for (bad in listOf(listOf(), listOf("a", "a"), listOf("A"), listOf("1a"), listOf("a b"), listOf("a\n"), listOf("a".repeat(33)), List(9) { "p$it" })) try { k.cloud.askParts("x", "y", bad) { }; throw AssertionError("$bad was taken") } catch (_: IllegalArgumentException) { }
+        // My Apps checks again
+        for (bad in listOf("{}", "no", """{"text":5}""", """{"text":"a","parts":[]}""", """{"text":"a","parts":["B"]}""", """{"text":"a","parts":"b"}""", """{"text":"a","parts":["b","b"]}""")) assertEquals(bad, "not-understood", JSONObject(CompletableFuture.supplyAsync { s.ai("ai-ask", "%032x".format(bad.hashCode()), bad).body!!.readBytes().toString(Charsets.UTF_8) }.get()).getString("error"))
+    }
+
+    @Test fun noAnswerAfterACancel() {
+        val (k, s) = with("jan"); s.asked.clear()
+        // The answer is there and waits for its turn on the main thread, when the person cancels.
+        repeat(3) { val before = s.done; val a = Asked(k, "x$it"); while (s.done == before) Thread.sleep(5); Thread.sleep(150); assertEquals(0, a.times); a.q.cancel(); Thread.sleep(100); until("quiet") { true }; assertEquals(0, a.times) }
+        assertEquals(3, pc("jan").getInt("known"))
+        // At any moment, and none may slip through.
+        repeat(40) {
+            val a = Asked(k, "y$it"); val end = System.nanoTime() + it * 3_000_000L; while (System.nanoTime() < end) shadowOf(Looper.getMainLooper()).idle()
+            val had = a.times; a.q.cancel(); repeat(5) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle() }; assertEquals(had, a.times)
+        }
     }
 
     @Test fun cancelAndTheAppGoing() {

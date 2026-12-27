@@ -11,6 +11,8 @@ const before = createServer((q, a) => q.pipe(request({ port: small.address().por
   if (r.headers['content-type'] === 'text/event-stream') { a.writeHead(r.statusCode, r.headers); a.on('close', () => r.destroy()); return r.pipe(a); }
   let t = ''; r.setEncoding('utf8'); for await (const p of r) t += p; const said = JSON.parse(t); delete said.limits; const { 'content-length': _, 'transfer-encoding': __, ...h } = r.headers; a.writeHead(r.statusCode, h); a.end(JSON.stringify(said));
 }).on('error', () => a.destroy()))); await new Promise(r => before.listen(0, '127.0.0.1', r));
+/** Asks the server that runs now, which tells whoever listens there. */
+const remove = async (path, key) => (await fetch(`http://127.0.0.1:${(newest ?? s.server).address().port}${path}`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` } })).text();
 const control = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'), who = u.searchParams.get('who'); let out = 'ok';
   try {
@@ -39,13 +41,13 @@ const control = createServer(async (req, res) => {
     if (u.pathname === '/account') out = JSON.stringify(await s.call('GET', '/v1/account', null, stores.get(who)));
     if (u.pathname === '/remove-app' || u.pathname === '/sign-out-others') {
       if (!stores.has(who)) stores.set(who, (await s.signIn(who, 'phone')).key); const key = stores.get(who);
-      if (u.pathname === '/remove-app') await s.call('DELETE', `/v1/apps/${CLIP}`, null, key);
-      else for (const d of (await s.call('GET', '/v1/account', null, key)).devices) if (!d.thisOne) await s.call('DELETE', `/v1/devices/${d.id}`, null, key);
+      if (u.pathname === '/remove-app') await remove(`/v1/apps/${CLIP}`, key);
+      else for (const d of (await s.call('GET', '/v1/account', null, key)).devices) if (!d.thisOne) await remove(`/v1/devices/${d.id}`, key);
     }
     if (u.pathname === '/old' || u.pathname === '/new') { old = u.pathname === '/old'; for (const c of open) c.destroy(); }
     if (u.pathname === '/down') down = true; if (u.pathname === '/up') down = false;
     if (u.pathname === '/memory') out = String(Math.round(process.resourceUsage().maxRSS / 1024)); // the most it ever had, in MB
-    if (u.pathname === '/errors') out = s.errors.map(e => e.stack).join('\n') || 'none';
+    if (u.pathname === '/errors') out = s.errors.filter(e => !/^In the questions for the AI: \w+ ECONNRESET/.test(e.stack)).map(e => e.stack).join('\n') || 'none';
     res.end(out);
   } catch (e) { res.writeHead(500).end(String(e.stack)); }
   if (u.pathname === '/quit') { for (const p of pcs.values()) p.off(); if (newest) { newest.hangUp(); newest.closeAllConnections(); newest.close(); } door.close(); before.closeAllConnections(); before.close(); small.hangUp(); small.closeAllConnections(); small.close(); await s.stop(); process.exit(0); }

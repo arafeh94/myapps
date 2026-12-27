@@ -79,8 +79,7 @@ class CloudProvider : ContentProvider() {
         val wrong = try { q = accounts.ai.question(pkg, Accounts.storeName(pkg), accounts.keyOf(pkg) ?: throw AiProblem("signed-out"), id); null } catch (e: AiProblem) { e }
         thread(name = "My Apps question") {
             val said = try {
-                val text = ParcelFileDescriptor.AutoCloseInputStream(body).use { from -> (q ?: throw wrong!!).answer { try { from.readUpTo(MOST_QUESTION) } catch (_: IllegalArgumentException) { throw AiProblem("question-too-big") } } }
-                JSONObject().put("answer", text)
+                ParcelFileDescriptor.AutoCloseInputStream(body).use { from -> (q ?: throw wrong!!).answer { try { from.readUpTo(MOST_QUESTION) } catch (_: IllegalArgumentException) { throw AiProblem("question-too-big") } } }
             } catch (e: AiProblem) { JSONObject().put("error", e.code).put("message", e.message) }
             try { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(said.toString().toByteArray()) } } catch (_: IOException) { /* the app no longer listens */ }
         }
