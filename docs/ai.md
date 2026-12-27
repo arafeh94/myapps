@@ -23,8 +23,12 @@ Words: *PC* is a Windows device signed in to My Apps with "AI for apps" on. *Lin
 | `ready` | A PC is there and the person allowed this app | ask |
 | `needs-allow` | The person has not allowed it yet. `where`: `pc`, or `phone` when this phone must first accept a new PC | offer "Allow", which calls `allow` |
 | `off` | The answering PC isn't there: off, asleep, offline, signed out, or "AI for apps" is off. Another PC that is on doesn't step in | say "Your PC is off" |
+| `no-ai` | The PC is there, but its AI can't answer: Relay is missing or needs an update, or no AI is signed in | say "Set up AI on your PC" |
 | `not-declared` | The app's release doesn't declare `ai` | hide the feature; this is a mistake of the app's maker |
 | `limit` | This app asked as much as it may today | say so, try tomorrow |
+
+When several are true, the first of these counts: `off`, `not-declared`, `no-ai`, `needs-allow`, `limit`, `ready`. `no-ai` is the PC's own state, the same for every app that is declared. It comes before `needs-allow`, because
+allowing an app helps nobody while the PC has no AI, and after `not-declared`, because setting up the AI wouldn't help that app.
 
 `ready` is what was true a moment ago. A PC that lost its power is only noticed at the first question, which then fails with `off` within 8 seconds.
 
@@ -32,10 +36,10 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 
 | Code | Meaning | Ask again? |
 |---|---|---|
-| `off`, `needs-allow`, `not-declared`, `limit` | as above | no; look at the state |
+| `off`, `no-ai`, `needs-allow`, `not-declared`, `limit` | as above | no; look at the state |
 | `expired` | no answer within 2 minutes, or nobody fetched it within 1 minute | the person may |
 | `cancelled` | the app or the person stopped it | no |
-| `failed` | the AI or Relay couldn't answer | the person may |
+| `failed` | the AI is there but gave no good answer, or not all `parts` | the person may |
 | `unreadable` | the PC couldn't open the box, usually because its key is new | My Apps gets the state again and asks once more, by itself |
 | `question-too-big`, `answer-too-big` | over the limit | no |
 | `too-many` | this person already has 4 questions open | when one is done |
@@ -58,7 +62,9 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | New questions: one app of a person / one person | 20 / 40 a minute | `AI.app`, `AI.person` |
 | Questions a day, for each app by itself | one number that the person sets, 200 to begin with; the answering PC keeps and counts it | My Apps for Windows |
 
-Apps never write these numbers down: the state brings `limits`.
+| Parts of one answer | 1 to 8 names, each like `[a-z][a-z0-9_]{0,31}`, none twice | the SDK, both My Apps |
+
+Apps never write these numbers down: the state brings `limits`. The rule for parts is fixed.
 
 ## 3. The server's routes
 
@@ -76,6 +82,7 @@ app asked. *Answering* routes take only My Apps' own key on a **Windows** device
     { "v": 1, "key": "<the PC's public key, see The lock>", "apps": { "com.arafeh.clipvault": "ready", "com.arafeh.crew": "needs-allow" } }
 
 `apps` has every **Android** app of the store with a good signed declaration, as `ready`, `needs-allow` or `limit`. What isn't in it is `not-declared`. At most 100.
+Beside them, `"ai": false` says that this PC's AI can't answer now: every app in `apps` then gets `no-ai`, and its own state counts again later. Left out means `true`. `no-ai` is not a value inside `apps`.
 
 | Event | Data | What the PC does |
 |---|---|---|
@@ -89,7 +96,7 @@ app asked. *Answering* routes take only My Apps' own key on a **Windows** device
 
 A comment line comes every 25 seconds. Nothing for 70 seconds, or an end: connect again after 1, 2, 4 ... at most 60 seconds, from 1 again after a `ready`.
 
-**`POST /v1/ai/apps`** `{ "apps": { ... } }` replaces the list when something changed (Allow, the switch, the limit, a new release) and **every 5 minutes in any case**: a line that
+**`POST /v1/ai/apps`** `{ "apps": { ... }, "ai": false }` replaces both when something changed (Allow, the switch, the limit, a new release, Relay or its sign-in; `ai` left out is `true` here too) and **every 5 minutes in any case**: a line that
 was not heard of for 11 minutes is closed. 409 `off`: there is no line, so connect again.
 
 **`POST /v1/ai/answering`** `{ "pc": "<device id>" }`: the person picked the answering PC. It may be any Windows device of theirs, also one that is off now; 404 `no-such-pc` otherwise. Works without a line. Answers `{ "answering": "<id>" }`.
@@ -97,7 +104,7 @@ was not heard of for 11 minutes is closed. 409 `off`: there is no line, so conne
 **`POST /v1/ai/questions/<id>/take`** `{}` within 8 seconds, then every 10 seconds while the AI works. Answers `{ "left": 95000 }`. A 404 `gone`, or a 410 with the
 code it ended with (`cancelled`, `expired`, `off`, `given`): stop, nobody waits for it.
 
-**`POST /v1/ai/questions/<id>/answer`** `{ "box": "..." }`, or `{ "failed": "needs-allow" | "not-declared" | "limit" | "failed" | "unreadable" | "answer-too-big" }`. The first one counts; a second is 409
+**`POST /v1/ai/questions/<id>/answer`** `{ "box": "..." }`, or `{ "failed": "no-ai" | "needs-allow" | "not-declared" | "limit" | "failed" | "unreadable" | "answer-too-big" }`. The first one counts; a second is 409
 `answered`, a late one 410 as above. `off` is sent here too, as `{ "failed": "off" }`, when Windows is about to sleep. 503 `busy`: try again after a second.
 
 Turning it off, closing My Apps and going to sleep: answer `off` for what is in hand, then close the line.
@@ -111,7 +118,7 @@ Turning it off, closing My Apps and going to sleep: answer `off` for what is in 
 `pc` is the answering PC, with every state but `off`; then it is `null`.
 With My Apps' own key, on any device, the same route gives `{ "answering": "<id>" or null, "pcs": [ { "id", "key" } ] }`: the choice, and all PCs that have a line now. The PC's settings page uses it, also while "AI for apps" is off there; names come from `/v1/account`.
 
-**`POST /v1/ai/questions`** `{ "id": "<32 hex, new and random, lower case>", "to": "<the PC's id>", "box": "..." }`. `to` must be the answering PC, and nothing is sent when the state isn't `ready`: 409 `off`, 403 `needs-allow` or `not-declared`, 429 `limit`.
+**`POST /v1/ai/questions`** `{ "id": "<32 hex, new and random, lower case>", "to": "<the PC's id>", "box": "..." }`. `to` must be the answering PC, and nothing is sent when the state isn't `ready`: 409 `off` or `no-ai`, 403 `needs-allow` or `not-declared`, 429 `limit`.
 It answers when there is an answer, and after 25 seconds at the latest:
 
     { "state": "working" }                        still waiting: GET it
@@ -124,7 +131,7 @@ The same `id` again from the same app never makes a second question: it waits fo
 
 **`DELETE /v1/ai/questions/<id>`** cancels. Always `{}`, also when it is over or never arrived; one that arrives after it was cancelled is not asked. (Of ids the server doesn't know it takes 40 a minute.)
 
-**`POST /v1/ai/allow`** `{}` the person pressed Allow in the app: the answering PC hears `wants`. Answers `{ "state": ... }`; 3 in 10 minutes.
+**`POST /v1/ai/allow`** `{}` the person pressed Allow in the app: the answering PC hears `wants`, if the state is `needs-allow`. Answers `{ "state": ... }`; 3 in 10 minutes.
 
 **`GET /v1/listen?ai=1`** is the listening of today, and also gives `event: ai` with `{ "state": "ready" }` at the start and whenever it changes. **Only a listener that asks with `ai=1` ever gets it.** (The apps that are out
 now would ignore it: both SDKs and both My Apps compare the lines they know and skip the rest. It is still not sent to them.)
@@ -171,8 +178,18 @@ My Apps for Android (minSdk 26), not in the apps, so ClipVault's minSdk 21 doesn
 
 - OAEP uses SHA-256 **and MGF1 with SHA-256**, no label. On Android say it, because its default for MGF1 is SHA-1: `Cipher.getInstance("RSA/ECB/OAEPwithSHA-256andMGF1Padding")` with `OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)`. On Windows: `RSAEncryptionPadding.OaepSHA256` with `RSACng`; `RSACryptoServiceProvider` can't.
 - Check the mac before decrypting anything, comparing all 32 bytes always. Everything that goes wrong is one error, `unreadable`. The phone treats an answer it can't open as `failed`.
-- Inside the question: `{ "v": 1, "text": "...", "instructions": "..." }`. `instructions` is optional: what the app wants, apart from `text`, which may be somebody else's words. Inside the answer: `{ "v": 1, "text": "..." }`.
+- Inside the question: `{ "v": 1, "text": "...", "instructions": "...", "parts": ["formal", "casual"] }`. `instructions` is optional: what the app wants, apart from `text`, which may be somebody else's words. `parts` is optional too, see below.
+- Inside the answer: `{ "v": 1, "text": "..." }`, or with parts `{ "v": 1, "parts": { "formal": "...", "casual": "..." } }`. Never both.
 - `docs/ai-vectors.json` has a key, a question and an answer to test against, and `cloud/test/ai-box.js` does it in JavaScript. The boxes were opened with .NET Framework 4.8's classes (C# 5 compiler), and the RSA part with Java's. Not tried on an Android phone yet.
+
+**Answers in parts.** An app can ask for several named answers in one question, which counts as one. The server knows nothing of it.
+- `parts` has 1 to 8 names, each like `[a-z][a-z0-9_]{0,31}`, none twice. What each name means the app says in `instructions`. Without `parts` everything is as before; an empty list is wrong, not "none".
+- The names are all an app can choose: **it never sends a schema.** My Apps for Windows makes it, always in this form, for Relay's `schema`, and reads the reply from `json`:
+
+      { "type": "object", "properties": { "formal": { "type": "string" }, "casual": { "type": "string" } }, "required": ["formal", "casual"], "additionalProperties": false }
+
+- The answer has exactly the names that were asked for. One that is missing, isn't text or is only white space: the whole question is `failed`. Anything else in the reply is left out. All parts together, as JSON, keep to the limit of an answer.
+- Wrong names: the SDK throws before it asks. Both My Apps check again and answer `not-understood`; in a box from a phone the PC answers `failed`. The phone also takes an answer whose names aren't the ones it asked for as `failed`.
 
 **Noticing a swapped key.** The server hands out the PC's key, so a server that somebody took over could hand out its own and read along. So:
 1. The phone remembers `id` and `key` of the first PC it uses, for this account. This one it accepts without a question.
@@ -198,7 +215,7 @@ Through `CloudProvider`, as today; new values for `method` in `call`. A My Apps 
 | `method` | In | Out, in the Bundle |
 |---|---|---|
 | `ai-state` | | `state`, `where`, `question` and `answer` (the limits, in bytes) |
-| `ai-ask` | `arg`: the id (32 hex). `body`: a pipe with `{ "v": 1, "text", "instructions" }` | at once: `body`, a pipe with one JSON object when it is done: `{ "answer": "..." }` or `{ "error": "<code>", "message": "..." }` |
+| `ai-ask` | `arg`: the id (32 hex). `body`: a pipe with `{ "v": 1, "text", "instructions", "parts" }`, the last two optional | at once: `body`, a pipe with one JSON object when it is done: `{ "answer": "..." }`, with `parts` `{ "parts": { "<name>": "..." } }`, or `{ "error": "<code>", "message": "..." }` |
 | `ai-cancel` | `arg`: the id | |
 | `ai-allow` | | `state`. With `where: "phone"` the SDK starts the intent `com.arafeh.myapps.AI_ALLOW` |
 
@@ -217,11 +234,16 @@ The pipe of `Broker.cs`: one line of JSON each way, for each connection. My Apps
     { "state": "ready" }
 
     { "v": 1, "want": "ai-ask", "app": "...", "text": "...", "instructions": "..." }
-    { "answer": "..." }     or, as today,     { "error": "needs-allow", "message": "Allow it in My Apps first." }
+    { "answer": "..." }
+
+    { "v": 1, "want": "ai-ask", "app": "...", "text": "...", "instructions": "...", "parts": ["formal", "casual"] }
+    { "parts": { "formal": "...", "casual": "..." } }
+
+    in both cases, as today,     { "error": "needs-allow", "message": "Allow it in My Apps first." }
 
 - **Cancel** is hanging up, as for `key`.
 - **`ai-state` comes first**, before the first `ai-ask` of a program. My Apps of today answers `not-understood`, which the SDK turns into `old-store`. It also reads only 4000 bytes: a long question sent to it blind would leave both sides waiting for each other.
-- For `ai-ask` My Apps reads up to 400,000 bytes, in blocks, within 5 seconds; `question-too-big` when `text` and `instructions` as JSON are over the limit. Everything else stays at 4000.
+- For `ai-ask` My Apps reads up to 400,000 bytes, in blocks, within 5 seconds; `question-too-big` when `text`, `instructions` and `parts` as JSON are over the limit. Everything else stays at 4000.
 - The pipe has 8 places. At most 4 `ai-ask` wait at once, the next hears `too-many`: signing in must always find a place.
 - A Windows app never opens the Allow window by asking, only with `ai-allow`.
 - While "AI for apps" is on, My Apps stays running also without a window. With "Start with Windows" off it closes after a minute today, and phones would see `off`.
