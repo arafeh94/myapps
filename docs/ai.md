@@ -42,7 +42,7 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | `failed` | the AI is there but gave no good answer, or not all `parts` | the person may |
 | `unreadable` | the PC couldn't open the box, usually because its key is new | My Apps gets the state again and asks once more, by itself |
 | `question-too-big`, `answer-too-big` | over the limit | no |
-| `too-many` | this person already has 4 questions open, or answers that no app fetched yet | when one is done |
+| `too-many` | this app already has 2 questions open on this phone, or this person 4 (or answers that no app fetched yet) | when one is done |
 | `gone` | the server doesn't know the question (any more), usually after a restart | see "When something breaks" |
 | `given` | the answer was handed out already | the person may |
 | `old-store` | My Apps on this device or the PC is from before this | say "Update My Apps" |
@@ -58,8 +58,9 @@ Errors of one question. The SDK throws them as `CloudException.Code`, next to th
 | The PC must be heard of while it works, every | 30 s (it says so every 10 s) | `AI.silent` |
 | An answer waits for the app | 60 s | `AI.keep` |
 | Questions open: one person (with answers that wait to be fetched) / everybody | 4 / 200 | `AI.open`, `AI.all` |
-| Boxes held, all together | 8 MB | `AI.room` |
-| Boxes coming in at once, all together; the rest waits up to 15 s | 4 MB, of the 20 MB that all may use | `LIMITS.boxes` in `cloud/app.js` |
+| Boxes held: one person / all together | 1 MB / 8 MB. When all of it is full, answers that nobody fetched yet give way to somebody who has less in there; they end as `expired` | `AI.share`, `AI.room` |
+| Boxes over 64 KB coming in at once: one person / all together; the rest waits up to 15 s, then 503 `busy` | 0.75 MB / 4 MB, of the 14 MB that all may use | `LIMITS.oneBoxes`, `LIMITS.boxes` in `cloud/app.js` |
+| A box over 64 KB has to arrive within / a smaller one | 12 s / 60 s, then 503 `busy` | `LIMITS.send` |
 | Who stops reading is cut off after | 30 s | `AI.stall` |
 | New questions: one app of a person / one person | 20 / 40 a minute | `AI.app`, `AI.person` |
 | Questions a day, for each app by itself | one number that the person sets, 200 to begin with; the answering PC keeps and counts it | My Apps for Windows |
@@ -75,7 +76,7 @@ new, so an older server answers 404 without a code: that counts as `off`. Fields
 
 **Who may what:** *asking* routes take the key of an app (never My Apps' own) on an **Android** device, and reach only questions this same person, device and
 app asked. *Answering* routes take only My Apps' own key on a **Windows** device, and reach only questions sent to this PC. Anything else is 403
-(`not-an-app`, `use-my-apps`, `store-only`, `not-a-pc`), and a question of somebody else looks like one that doesn't exist.
+(`not-an-app`, `use-my-apps`, `store-only`, `not-a-pc`), and a question of somebody else looks like one that doesn't exist. Ids belong to a person: two people may use the same one, and neither notices. An id that another app or phone of the same person used is 409 `id-used`.
 
 ### The PC
 
@@ -108,7 +109,7 @@ was not heard of for 11 minutes is closed. 409 `off`: there is no line, so conne
 - **404 `gone`:** go on. The server restarted and forgot it, and the phone may send the same id again. Finish it, but not after the time in the last `left`, and keep the answer for 2 minutes. When the id comes again as a `question`, take it and send that answer.
 
 **`POST /v1/ai/questions/<id>/answer`** `{ "box": "..." }`, or `{ "failed": "no-ai" | "needs-allow" | "not-declared" | "limit" | "failed" | "unreadable" | "answer-too-big" }`. The first one counts; a second is 409
-`answered`, a late one 410 as above, and a 404 means: keep the answer, as above. `off` is sent here too, as `{ "failed": "off" }`, when Windows is about to sleep. 503 `busy`: try again after a second; that counts as a sign of life, like `take`.
+`answered`, a late one 410 as above, and a 404 means: keep the answer, as above. `off` is sent here too, as `{ "failed": "off" }`, when Windows is about to sleep. When there is no room for it the server waits up to 25 seconds before it reads the box, so give this request a minute; go on with `take` meanwhile. 503 `busy`: try again after a second; that counts as a sign of life, like `take`.
 
 Turning it off, closing My Apps and going to sleep: answer `off` for what is in hand, then close the line.
 
@@ -127,6 +128,8 @@ It answers when there is an answer, and after 25 seconds at the latest:
     { "state": "working" }                        still waiting: GET it
     { "state": "answered", "box": "..." }         handed out once, then the server forgets it
     { "state": "failed", "code": "off" }          a code from section 1
+
+The server may refuse before it has read the box: the state, the open questions, how often and how much. A key that was signed out while the box was coming in is 401 `signed-out`, and the question is not passed on.
 
 The same `id` again from the same app never makes a second question: it waits for the first one.
 
@@ -195,7 +198,9 @@ My Apps for Android (minSdk 26), not in the apps, so ClipVault's minSdk 21 doesn
 - Wrong names: the SDK throws before it asks. Both My Apps check again and answer `not-understood`; in a box from a phone the PC answers `failed`. The phone also takes an answer whose names aren't the ones it asked for as `failed`.
 
 **Noticing a swapped key.** The server hands out the PC's key, so a server that somebody took over could hand out its own and read along. So:
-1. The phone remembers `id` and `key` of the first PC it uses, for this account. This one it accepts without a question.
+1. The phone remembers `id` and `key` of the PCs it uses, for each account. The very first PC that this phone ever uses, for any account, it accepts without a question. Once it has known one, an account without a list asks about its first PC too, as in 2.
+   The account is Google's `sub`, which My Apps reads on the phone from its own idToken when the person signs in, never the email or anything else the server says. The list stays after signing out, so a server can't start a new one by changing the email or by signing everybody out.
+   Somebody who signed in before My Apps kept the `sub` has one list without a name, and is asked once more after the next sign-in.
 2. A PC with another id, or the same id with another key, is not used until the person accepts it once: `needs-allow` with `where: "phone"`. My Apps on the phone then says "Answer from a new PC?" with its code. So picking another answering PC asks once on each phone. PCs that were accepted stay accepted.
 3. Both My Apps show the code of the PC's key on their AI page: six groups of four digits. Same digits = nobody in between. Comparing is optional.
 
@@ -204,7 +209,7 @@ My Apps for Android (minSdk 26), not in the apps, so ClipVault's minSdk 21 doesn
 **It protects** the text of questions and answers against anyone who reads the server's memory, its logs or the connection, against a changed or swapped question or answer, and against a later swap of the PC's key.
 
 **It does not protect against**
-- a server already taken over the *first* time a phone meets the PC, unless the person compares the codes;
+- a server already taken over the *first* time this phone meets a PC (also after My Apps' data was deleted), unless the person compares the codes;
 - a taken-over server that asks questions itself in the name of an allowed app: the PC knows the app only from the server. That costs AI use, up to the day's limit; it reveals nothing of the person's, since the AI gets only the text sent and can't open anything;
 - a taken-over server that holds back, repeats or refuses questions (a repeated id is not asked again while the PC remembers it);
 - somebody with the PC's own key, so with this Windows login: they could also read old boxes if they had recorded them;
@@ -224,6 +229,7 @@ Through `CloudProvider`, as today; new values for `method` in `call`. A My Apps 
 
 - When the app closes the answer's pipe or dies, My Apps cancels the question.
 - A question without internet ends with `offline`, not `off`.
+- My Apps reads the question within 10 seconds, or it ends with `expired`.
 - `state` is `signed-out` when the app has no key: signing in comes first.
 - My Apps does the waiting, the trusted PC, the one retry after `unreadable` (with the state asked again and a new id), and the same id again after `gone`.
 

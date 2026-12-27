@@ -9,29 +9,42 @@ const MB = 1024 * 1024;
 // app: what one app may save for one person. body: one item as JSON, where a letter can take six (\u0001), so every item that is not too big
 // fits. busy: how much text may be worked on at once; each MB of it takes about 12 MB of the pod's 512 (test/load.js measures it).
 // boxes: how much of busy the questions and answers of the AI may have (test/load-ai.js measures both together).
-export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 20 * MB, boxes: 4 * MB, wait: 15000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
+// one, oneBoxes: how much of both one person may have; the rest of theirs waits outside, in nobody's way. Whoever is slower than wait keeps others out,
+// so when somebody has waited for a third of it, what has been coming or leaving for `slow` with less than `speed` a second gives way, and a big box has to be here within `send` in any case.
+export const LIMITS = { app: 100 * MB, item: 4 * MB, body: 25 * MB, small: 64 * 1024, busy: 14 * MB, boxes: 4 * MB, wait: 15000, one: 9 * MB, oneBoxes: 0.75 * MB, slow: 10000, speed: MB, send: 12000, batch: 500, page: 4 * MB, extra: 200, devices: 30, people: 300, listeners: 4 };
 const ITEM = /^[A-Za-z0-9_.:-]{1,100}$/;
 
-/** Lets big questions in one after the other when together they would take too much memory. Small ones never wait. */
-export function openGate(room, wait) {
+/** Lets big questions in one after the other when together they would take too much memory. Small ones never wait. `after` hears the size of what left. */
+export function openGate(room, wait, after = () => {}) {
   let used = 0; const line = [];
   const next = () => { while (line.length && used + line[0].size <= room) { const w = line.shift(); clearTimeout(w.timer); used += w.size; w.enter(); } };
   /** Call what it gives back once, when the work is done. */
-  return async function enter(size) {
+  async function enter(size) {
     if (size <= 64 * 1024) return () => {};
     size = Math.min(size, room);
     if (!line.length && used + size <= room) used += size;
     else await new Promise((enter, no) => {
-      const w = { size, enter }; line.push(w);
+      const w = { size, enter, at: Date.now() }; line.push(w);
       w.timer = setTimeout(() => { line.splice(line.indexOf(w), 1); no(new Refused(503, 'Busy. Try again in a moment.', 'busy')); next(); }, wait);
     });
-    let left = false; return () => { if (!left) { left = true; used -= size; next(); } };
-  };
+    let left = false; return () => { if (!left) { left = true; used -= size; after(size); next(); } };
+  }
+  /** Somebody has waited so long that it isn't only busy: a third of what they wait at most. */
+  enter.stuck = () => line.length > 0 && Date.now() - line[0].at > wait / 3; enter.empty = () => !used && !line.length; return enter;
 }
 
 /** Accounts, devices and sync. The store's own server stays apart and read-only. `apps`: names, or { package, megabytes } for one with its own limit. */
 export function createApp({ db, vault, google, apps, limits = {}, log = console.error }) {
-  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait), enterBox = openGate(L.boxes, L.wait);
+  // What went through leaves many times its size behind, and Node is in no hurry to clean up what lies outside its own heap: with a lot at once that alone was
+  // over 100 MB. With --expose-gc (deploy/cloud.yaml) it is told to, each time that as much went through as there is room for.
+  let gone = 0; const clean = size => { gone += size; if (gone >= L.busy && globalThis.gc) { gone = 0; setImmediate(() => globalThis.gc()); } };
+  const L = { ...LIMITS, ...limits }, spaceOf = new Map(apps.map(a => typeof a === 'string' ? [a, L.app] : [a.package, (a.megabytes ?? L.app / MB) * MB])), enter = openGate(L.busy, L.wait, clean), enterBox = openGate(L.boxes, L.wait);
+  /** Through a person's own gate first, and then through the ones for everybody. */
+  const gates = new Map();
+  async function through(size, name, room, ...others) {
+    if (!gates.has(name)) gates.set(name, openGate(room, L.wait)); const left = [], leave = () => { while (left.length) left.pop()(); };
+    try { for (const g of [gates.get(name), ...others]) left.push(await g(size)); return leave; } catch (e) { leave(); throw e; }
+  }
   const told = { limits: { item: L.item } }; // in every answer about sync, so an app never has to know the number
 
   // ---- not too much at once: `many` in `seconds`, for each address or key
@@ -46,6 +59,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     const now = Date.now();
     for (const [k, b] of buckets) if (now - b.at > b.seconds * 1000) buckets.delete(k);
     for (const [k, t] of nonces) if (t < now) nonces.delete(k);
+    for (const [k, g] of gates) if (g.empty()) gates.delete(k);
   }, 60000); sweep.unref();
 
   // ---- who is listening right now
@@ -164,6 +178,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       const data = c.data === null ? null : Buffer.from(c.data); need(!data || data.length <= L.item, 'An item is too big', 413, 'item-too-big');
       return { id: c.id, at: Math.min(c.at, now + 60000), data, size: L.extra + (data?.length ?? 0) }; // a clock far ahead must not win for ever
     });
+    b.changes = null; // the text isn't needed any more, and saving can take a while
     const out = await db.together(async q => {
       const [u] = await q('SELECT id, data_key FROM account_users WHERE id = ? FOR UPDATE', [me.user]); need(u, 'Sign in again', 401, 'signed-out');
       await q('INSERT IGNORE INTO sync_spaces (user_id, package_name, epoch) VALUES (?,?,?)', [me.user, me.package, randomBytes(8).toString('hex')]);
@@ -198,7 +213,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     const sizes = await db.q('SELECT seq, size FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? ORDER BY seq LIMIT ?', [me.user, me.package, after, L.batch + 1]);
     let n = 0, total = 0; while (n < Math.min(sizes.length, L.batch) && (n === 0 || total + sizes[n].size <= L.page)) total += sizes[n++].size;
     if (!n) return { epoch: s.epoch, last: after, changes: [], more: false, ...told };
-    until(res, await enter(total));
+    until(res, await through(total, `sync ${me.user}`, L.one, enter));
     const to = Number(sizes[n - 1].seq), key = vault.unlock(me.user, s.data_key);
     // Sorted here: the database can refuse to sort rows with 4 MB in them.
     const rows = (await db.q('SELECT item_id, seq, changed_at, device_id, data FROM sync_items WHERE user_id = ? AND package_name = ? AND seq > ? AND seq <= ?', [me.user, me.package, after, to])).sort((a, b) => Number(a.seq) - Number(b.seq));
@@ -215,25 +230,35 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
   }
 
   // ---- the door
+  const inTheWay = (ms, n) => ms > L.slow && n / ms * 1000 < L.speed && enter.stuck();
   /** Its place is free again when the answer has left. An app that stops reading loses it after a minute. */
-  function until(res, leave) { if (res.destroyed) return leave(); res.on('close', leave); res.setTimeout(60000, () => res.destroy()); }
-  async function read(req, max = L.small) {
+  function until(res, leave) {
+    if (res.destroyed) return leave(); let since = 0, was = 0; const left = () => (res.socket?.bytesWritten ?? 0) - res.writableLength;
+    const t = setInterval(() => { if (!res.writableEnded) return; if (!since) { since = Date.now(); was = left(); } if (inTheWay(Date.now() - since, left() - was)) res.destroy(); }, 500); t.unref();
+    res.on('close', () => { clearInterval(t); leave(); }); res.setTimeout(60000, () => res.destroy());
+  }
+  /** All that is sent, at most `max`. `late` says if so many bytes in so many milliseconds are too slow; the rest is then thrown away as it comes. */
+  const all = (req, max, late) => new Promise((ok, no) => {
+    const from = Date.now(); let parts = [], n = 0; const done = (f, v) => { clearInterval(t); req.off('data', more); parts = null; req.resume(); f(v); };
+    const more = p => { n += p.length; if (n > max) done(no, new Refused(413, 'Too much at once', 'too-much')); else parts.push(p); };
+    const t = setInterval(() => { if (late?.(Date.now() - from, n)) done(no, new Refused(503, 'It came in too slowly', 'busy')); }, 250); t.unref();
+    req.on('data', more); req.on('end', () => { if (parts) done(ok, Buffer.concat(parts)); }); req.on('error', e => { if (parts) done(no, e); }); req.on('close', () => { if (parts) done(no, new Refused(400, 'It was cut off')); });
+  });
+  async function read(req, max = L.small, late) {
     need(/^application\/json\b/.test(req.headers['content-type'] ?? ''), 'Send JSON', 415);
     need(!(Number(req.headers['content-length']) > max), 'Too much at once', 413, 'too-much');
-    const parts = []; let n = 0; for await (const p of req) { n += p.length; need(n <= max, 'Too much at once', 413, 'too-much'); parts.push(p); }
-    let b; try { b = JSON.parse(Buffer.concat(parts)); } catch { throw new Refused(400, 'That is not JSON'); }
+    const sent = await all(req, max, late); let b; try { b = JSON.parse(sent); } catch { throw new Refused(400, 'That is not JSON'); }
     need(b && typeof b === 'object' && !Array.isArray(b), 'Send a JSON object'); return b;
   }
   /** Asks for a place before the first byte is taken in, so what waits stays with whoever sends it. */
-  async function readBig(req, res) {
-    until(res, await enter(Math.min(L.body, Number(req.headers['content-length'] ?? L.body)))); return read(req, L.body);
+  async function readBig(me, req, res) {
+    const size = Math.min(L.body, Number(req.headers['content-length'] ?? L.body)); until(res, await through(size, `sync ${me.user}`, L.one, enter));
+    return read(req, L.body, (ms, n) => size > L.small && inTheWay(ms, n));
   }
   /** Boxes for the AI: a place while they come in, and not while their answer is waited for. */
-  async function readBox(req, max) {
-    const size = Math.min(max, Number(req.headers['content-length'] ?? max)); ai.room(size); const leave = await enterBox(size); let slow, out;
-    try {
-      out = await enter(size); ai.room(size); slow = setTimeout(() => req.destroy(), 60000); return await read(req, max);
-    } finally { clearTimeout(slow); out?.(); leave(); }
+  async function readBox(me, req, max) {
+    const size = Math.min(max, Number(req.headers['content-length'] ?? max)); await ai.room(me, size, true); const leave = await through(size, `ai ${me.user}`, L.oneBoxes, enterBox, enter);
+    try { await ai.room(me, size); return await read(req, max, ms => ms > (size > L.small ? L.send : 60000)); } finally { leave(); }
   }
   async function keyFrom(req) {
     const t = /^Bearer (ma_[A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1]; need(t, 'Sign in first', 401, 'signed-out');
@@ -251,11 +276,11 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
     if (at === 'POST apps') { ai.answerer(me); return ai.setApps(me, await read(req)); }
     if (at === 'POST answering') { ai.answerer(me); return ai.pick(me, await read(req)); }
     if (at === 'POST allow') return ai.wants(me);
-    if (at === 'POST questions') { ai.asker(me); return ai.ask(me, await readBox(req, ai.most.question), res); }
+    if (at === 'POST questions') { ai.asks(me); const b = await readBox(me, req, ai.most.question); return ai.ask(await keyFrom(req), b, res); } // the same
     if (id && !what && req.method === 'GET') return ai.get(me, id, res);
     if (id && !what && req.method === 'DELETE') return ai.cancel(me, id);
     if (what === 'take' && req.method === 'POST') return ai.take(me, id);
-    if (what === 'answer' && req.method === 'POST') { ai.expects(me, id); return ai.answer(me, id, await readBox(req, ai.most.answer)); }
+    if (what === 'answer' && req.method === 'POST') { ai.expects(me, id); return ai.answer(me, id, await readBox(me, req, ai.most.answer)); }
     throw new Refused(404, 'Not found');
   }
   /** Where it went wrong, without the message: that could have a piece of what somebody asked. */
@@ -275,7 +300,7 @@ export function createApp({ db, vault, google, apps, limits = {}, log = console.
       if (is('GET', '/v1/account')) return json(200, await account(me));
       if (is('GET', '/v1/listen')) return listen(me, url.searchParams, res);
       if (is('GET', '/v1/sync')) return json(200, await pull(me, url.searchParams, res));
-      if (is('POST', '/v1/sync')) return json(200, await push(me, await readBig(req, res)));
+      if (is('POST', '/v1/sync')) return json(200, await push(me, await readBig(me, req, res)));
       if (is('POST', '/v1/sign-out')) return json(200, await signOut(me));
       if (is('POST', '/v1/sign-out-all')) { store(); return json(200, await signOutAll(me)); }
       if (is('POST', '/v1/apps')) { store(); return json(200, await allowApp(me, await read(req))); }

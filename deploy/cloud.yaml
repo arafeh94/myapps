@@ -17,7 +17,8 @@ spec:
         - name: server
           image: node:24-alpine
           workingDir: /app
-          command: ["node", "server.js"]
+          # Both keep the memory down when much is sent at once (cloud/test/load-ai.js): the young part of the heap stays small, and app.js may clean up itself.
+          command: ["node", "--max-semi-space-size=4", "--expose-gc", "server.js"]
           envFrom: [{secretRef: {name: cloud}}]
           env:
             - {name: GOOGLE_WEB, value: "106179346401-5dc9vgmi5v00scoo15ivrbsrtsao4s2a.apps.googleusercontent.com"}
