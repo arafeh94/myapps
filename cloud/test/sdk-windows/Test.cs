@@ -113,6 +113,8 @@ static class T
     }
     static void Run()
     {
+        // The server's epoch of an account that has nothing for this app is null. Kept as anything else, the next start would begin all over.
+        using (var e = new Pc("empty", "quin")) { e.SignIn(); Until("in an empty account", () => e.Settled && !e.Cloud.FirstTime); e.Cloud.Dispose(); e.Open(); Until("again after a restart", () => e.Settled); Thread.Sleep(500); Check("which starts nothing over", e.SentAll == 1 && e.Problems.Count == 0 && e.Settled); }
         var a = new Pc("pc", "ann"); var b = new Pc("laptop", "ann");
         a.Put("early", "made before signing in"); Check("without an account nothing waits to be sent", a.Cloud.NotSent == 0 && !a.Cloud.IsSignedIn);
         var alone = new List<Exception>(); using (var quiet = new Cloud(new CloudOptions { Package = "com.arafeh.clipvault", Folder = Path.Combine(Root, "alone"), Server = "http://127.0.0.1:1", MyApps = Path.Combine(Root, "MyApps.exe"), MyAppsPipe = a.Store.Pipe, Log = e => alone.Add(e) })) { quiet.Start(); quiet.Save("x", "y"); Thread.Sleep(1500); Check("an app nobody signed in to never looks for My Apps or its server", alone.Count == 0 && a.Store.Asked.Count == 0 && quiet.Status == CloudStatus.SignedOut && !quiet.HasMyApps); }
