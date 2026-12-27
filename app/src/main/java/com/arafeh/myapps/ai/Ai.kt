@@ -69,6 +69,11 @@ class Ai(val pcs: AiPcs, private val ended: (String, String) -> Unit, private va
     private val seen = ConcurrentHashMap<String, Seen>()
     private val open = HashMap<String, Question>()
 
+    /** Which apps hear about it when something changes here. */
+    val lines = AiLines()
+    /** The person said yes to this PC. */
+    fun accept(pc: AiPc) { pcs.accept(pc); lines.tell() }
+
     // ---------------- the state
 
     /** Asks the server. Never throws: whatever goes wrong is "off", or "signed-out". */

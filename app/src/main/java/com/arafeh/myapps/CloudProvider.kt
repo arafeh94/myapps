@@ -12,6 +12,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import com.arafeh.myapps.ai.Ai
+import com.arafeh.myapps.ai.AiLines
 import com.arafeh.myapps.ai.AiLook
 import com.arafeh.myapps.ai.AiProblem
 import com.arafeh.myapps.ai.readQuestion
@@ -66,7 +67,7 @@ class CloudProvider : ContentProvider() {
             val status = c.responseCode
             if (status == 401 || (path == "/v1/sign-out" && status == 200)) accounts.ended(pkg, key)
             accounts.lookNowAndThen()
-            answer(status, (if (status < 400) c.inputStream else c.errorStream) ?: "{}".byteInputStream(), c.date) { c.disconnect() }
+            answer(status, (if (status < 400) c.inputStream else c.errorStream) ?: "{}".byteInputStream(), c.date, if (status == 200 && path == "/v1/listen?ai=1") accounts.ai.lines else null) { c.disconnect() }
         } catch (_: IOException) { Bundle().apply { putInt("status", 0) } }
     }
 
@@ -102,17 +103,17 @@ class CloudProvider : ContentProvider() {
         } catch (_: ErrnoException) { } catch (_: IllegalStateException) { /* closed here: it has been answered */ }
     }
 
-    private fun answer(status: Int, from: InputStream, date: Long = 0, done: () -> Unit = {}): Bundle {
+    private fun answer(status: Int, from: InputStream, date: Long = 0, news: AiLines? = null, done: () -> Unit = {}): Bundle {
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
         thread(name = "My Apps answer") {
-            val out = ParcelFileDescriptor.AutoCloseOutputStream(write)
+            val pipe = ParcelFileDescriptor.AutoCloseOutputStream(write); val out = news?.open(pipe) ?: pipe
             try {
                 val buffer = ByteArray(32 * 1024)
                 while (true) { val n = from.read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
                 out.close()
             } catch (e: IOException) { // the app stopped listening, or the server went away: the app must not take half an answer for a whole one
                 try { write.closeWithError(e.message ?: "stopped") } catch (_: IOException) { }
-            } finally { done() }
+            } finally { try { out.close() } catch (_: IOException) { }; done() }
         }
         return Bundle().apply { putInt("status", status); putLong("date", date); putInt("most", MOST); putParcelable("body", read) }
     }

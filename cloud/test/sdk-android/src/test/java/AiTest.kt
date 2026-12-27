@@ -49,7 +49,12 @@ private class Store(who: String, private val old: Boolean = false) : Cloud.Door 
     override fun ask(what: String, body: String?): Cloud.Answer {
         asked += what.substringBefore("?after"); if (old && "ai" in what) throw IllegalArgumentException("Not allowed: $what")
         val k = key ?: return Cloud.Answer(401, 0, ByteArrayInputStream("""{"error":"Sign in first","code":"signed-out"}""".toByteArray())); val (m, p) = what.split(' ')
-        return try { val c = request(m, p, k, body?.toByteArray()); if (p.startsWith("/v1/listen")) c.readTimeout = 70_000; val s = c.responseCode; Cloud.Answer(s, c.date, if (s < 400) c.inputStream else c.errorStream, 25 * 1024 * 1024) } catch (_: IOException) { Cloud.Answer(0, 0, ByteArrayInputStream(ByteArray(0))) }
+        return try { val c = request(m, p, k, body?.toByteArray()); if (p.startsWith("/v1/listen")) c.readTimeout = 70_000; val s = c.responseCode; Cloud.Answer(s, c.date, if (s < 400) (if ("ai=1" in what) through(c) else c.inputStream) else c.errorStream, 25 * 1024 * 1024) } catch (_: IOException) { Cloud.Answer(0, 0, ByteArrayInputStream(ByteArray(0))) }
+    }
+    /** As CloudProvider.answer: a pipe, which closes at once when either end does. */
+    private fun through(c: HttpURLConnection): InputStream {
+        val out = java.io.PipedOutputStream(); val pipe = object : java.io.PipedInputStream(out, 64 * 1024) { override fun close() { c.disconnect(); super.close() } }; val line = ai.lines.open(out)
+        thread { try { val b = ByteArray(1024); while (true) { val n = c.inputStream.read(b); if (n < 0) break; line.write(b, 0, n); line.flush() } } catch (_: IOException) { } finally { line.close() } }; return pipe
     }
     override fun ai(method: String, id: String?, body: String?): Cloud.AiAnswer {
         asked += method; if (old) return super.ai(method, id, body); check(Looper.myLooper() != Looper.getMainLooper()) { "On the main thread" }
@@ -196,6 +201,14 @@ class AiTest {
         val (k, s) = with("noa"); k.cloud.start(); k.cloud.ai; until("ready") { k.told.lastOrNull()?.state == AiState.Ready }; assertEquals("|a", k.says("a")); k.cloud.live = true; pc("noa", "&name=laptop"); Thread.sleep(1500); s.asked.clear()
         pc("noa", "&name=laptop&do=pick"); val from = System.nanoTime(); until("told") { k.told.last() == CloudAi(AiState.NeedsAllow, onPhone = true) }; assertTrue("at once", System.nanoTime() - from < 5_000_000_000); assertTrue("${s.asked}", s.asked.count { it == "ai-state" } in 1..2)
         s.ai.pcs.accept(s.ai.state(APP, s.key).pc!!); pc("noa", "&do=pick"); until("the first one again") { k.told.last().state == AiState.Ready }; assertEquals("|b", k.says("b"))
+    }
+
+    /** The server knows nothing of it: only this phone does. */
+    @Test fun allowingANewPcIsToldAtOnce() {
+        val (k, s) = with("uma"); val quiet = keyboard(s); quiet.cloud.start(); quiet.cloud.signedIn(null); val other = keyboard(s); other.cloud.signedIn(null)
+        for (x in listOf(k, other)) { x.cloud.start(); x.cloud.ai; until("ready") { x.told.lastOrNull()?.state == AiState.Ready } }; assertEquals("|a", k.says("a")); for (x in listOf(k, other)) x.cloud.live = true
+        pc("uma", "&name=laptop"); until("they listen") { s.asked.count { it == "GET /v1/listen?ai=1" } == 2 }; Thread.sleep(1500); pc("uma", "&name=laptop&do=pick"); until("a new PC") { listOf(k, other).all { it.told.last() == CloudAi(AiState.NeedsAllow, onPhone = true) } }; Thread.sleep(500)
+        s.ai.accept(s.ai.state(APP, s.key).pc!!); until("both hear it, without looking", 5) { listOf(k, other).all { it.told.last().state == AiState.Ready } }; assertEquals("|b", other.says("b")); assertEquals(0, quiet.told.size)
     }
 
     @Test fun theFakeForAnAppsOwnTests() {
