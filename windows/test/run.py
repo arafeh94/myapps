@@ -27,7 +27,7 @@ GROUPS = {
     "menu": ("the menu next to Start", ["rules", "menu", "move"], ["menu"]),
     "taskbar": ("the button on the taskbar", ["rules", "bar"], []),
     "launcher": ("the window with every app: pins, search, order, hiding", ["rules", "launcher", "move"], ["launcher"]),
-    "store": ("the list, signatures, quiet updates, apps in a Windows package", ["unit", "copy", "quiet", "package"], ["store"]),
+    "store": ("the list, signatures, quiet updates, apps in a Windows package", ["unit", "copy", "quiet", "package", "msix"], ["store"]),
     "install": ("every way an app is installed, updated and removed", ["copy", "close", "quiet", "folder", "zips", "setup", "uninstall"], ["ring"]),
     "account": ("the account screens, and apps that sign in through My Apps", ["account", "signin"], []),
     "links": ("other apps that open a page of My Apps", ["links"], []),
@@ -36,7 +36,7 @@ GROUPS = {
     "look": ("colours, and with --shots every screen", ["rules"], ["launcher", "store", "settings", "menu", "ring"]),
 }
 # Longest first, so that nothing long is left for the end.
-PARTS = ["links", "account", "signin", "folder", "menu", "close", "setup", "zips", "copy", "itself", "quiet", "launcher", "package", "uninstall", "bar", "move", "unit", "rules"]
+PARTS = ["links", "account", "signin", "folder", "menu", "close", "setup", "zips", "copy", "itself", "quiet", "launcher", "msix", "package", "uninstall", "bar", "move", "unit", "rules"]
 SCREENS = ["launcher", "store", "ring", "settings", "menu"]
 
 # --changed: which groups a file belongs to. A file that is not here means everything.
@@ -52,7 +52,7 @@ FILES = [
     (r"windows/src/(MainWindow|Pages)\.cs", "launcher menu store settings links look"),
     (r"windows/src/(Theme|Glass|Ui|Motion)\.cs", "look menu taskbar launcher account"),
     (r"windows/src/(Ring|Toast)\.cs", "store install account"),
-    (r"windows/src/(Model|Trust|Store|PackageApp)\.cs", "launcher menu store install account links itself"),
+    (r"windows/src/(Model|Trust|Store|PackageApp|WindowsPart)\.cs", "launcher menu store install account links itself"),
     (r"windows/src/(Installer|Installing|FolderApp|SetupApp)\.cs|windows/test/Sample\.cs", "install itself links"),
     (r"windows/src/(Account|AccountPage|AskWindow)\.cs|windows/test/Client\.cs|cloud/.*", "account links"),
     (r"windows/src/Broker\.cs", "account links"),
@@ -419,6 +419,47 @@ def package():
     t = do("list", K); check("a package that is not here", "NotInstalled" in t, t); t = do("install", K); check("the store never installs one", "NotInstalled" in t and "said" not in t and not shown(), t); do("get", K); check("Get opens its signed page", shown()[-2:] == ["https://github.com/me/packed#get", ""], shown())
     packed_here(make_client())
     t = do("list", K); check("installed from its own page, an older version: known, and never an update", "UpToDate 1000005" in t, t); do("open", K); check("Open starts it by its family", shown()[-2] == rf"shell:AppsFolder\{family}!App", shown()); t = do("uninstall", K); check("and the store never removes one", "UpToDate 1000005" in t, t)
+
+def make_msix(version, name="Packed", subject="CN=Tester"):
+    """A real package, signed by a throwaway certificate. Nothing here installs it for real: the test build only notes what it would do."""
+    d = work / f"msix-{version}-{name}"; d.mkdir(); shutil.copy(make_client(), d / "ClipVault.exe"); shutil.copy(REPO / "server/web/icon.png", d / "logo.png")
+    (d / "AppxManifest.xml").write_text(f'''<?xml version="1.0" encoding="utf-8"?><Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"><Identity Name="{name}" Publisher="{subject}" Version="{version}" ProcessorArchitecture="x64"/><Properties><DisplayName>Packed</DisplayName><PublisherDisplayName>Tester</PublisherDisplayName><Logo>logo.png</Logo></Properties><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0"/></Dependencies><Resources><Resource Language="en-us"/></Resources><Applications><Application Id="App" Executable="ClipVault.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Packed" Description="A sample" BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png"/></Application></Applications><Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities></Package>''', encoding="utf-8")
+    out = work / f"{d.name}.msix"; run([sdk_tool("makeappx"), "pack", "/o", "/d", d, "/p", out]); run([sdk_tool("signtool"), "sign", "/fd", "SHA256", "/f", work / "msix.pfx", "/p", "x", out]); return out
+def sdk_tool(name): return sorted((Path.home() / ".nuget/packages/microsoft.windows.sdk.buildtools").glob(f"*/bin/*/x64/{name}.exe"))[-1]
+
+def msix():
+    """An app in a Windows package that the store installs and updates."""
+    if not (work / "msix.pfx").exists():
+        run(["powershell", "-NoProfile", "-Command", f"$k=[Security.Cryptography.RSA]::Create(2048); $r=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Tester',$k,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1); $e=New-Object Security.Cryptography.OidCollection; [void]$e.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.3')); $r.CertificateExtensions.Add([Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($e,$false)); $c=$r.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1),[DateTimeOffset]::Now.AddDays(9)); [IO.File]::WriteAllBytes('{work / 'msix.pfx'}',$c.Export('Pfx','x')); [IO.File]::WriteAllBytes('{work / 'app.cer'}',$c.Export('Cert'))"])
+    sys.path.insert(0, str(REPO / "tools")); import publish as tool; own = f"Packed_{tool.publisher_id('CN=Tester')}"; check("the family is made as Windows makes it", tool.publisher_id("CN=Crew") == "mapw9x6gtp3hc", tool.publisher_id("CN=Crew"))
+    p = work / "project-msix"; (p / "store").mkdir(parents=True); pictures(p / "store", None, "#2B2F47"); needs = ["dotnet-desktop-8", "windows-app-runtime-1.8"]
+    about = dict(name="Packed", tagline="A sample", description="Packed is a sample.", category="Tools", color="#2B2F47", package=K, windows=dict(install="package", exe="app.msix", cert="app.cer", path="ClipVault.exe", app="App", needs=needs, minOs=18362)); shutil.copy(work / "app.cer", p)
+    def send(file, keep=None, **w):
+        shutil.copy(file, p / "app.msix"); (p / "store/store.json").write_text(json.dumps({**about, "windows": {**about["windows"], **w}}), encoding="utf-8")
+        return subprocess.run([sys.executable, REPO / "tools/publish.py", p, "--notes", "News.", "--check", *(["--keep", keep] if keep else [])], capture_output=True, text=True, env=env)
+    v1, v2, v3 = make_msix("1.2.361.100"), make_msix("1.2.361.101"), make_msix("1.2.362.1")
+    for k, bad in (("needs", ["java"]), ("app", "Other"), ("path", "Other.exe"), ("cert", "none.cer")): r = send(v1, **{k: bad}); check(f"a wrong {k} stops the publish", r.returncode and (f"windows.{k}" in r.stderr or "none.cer is missing" in r.stderr), r.stderr)
+    (p / "other.cer").write_bytes((REPO / "windows/art/release.pem").read_bytes()); r = send(v1, cert="other.cer"); check("a certificate that did not sign it stops the publish", r.returncode and "not signed with" in r.stderr, r.stderr)
+    def out(file): keep = work / f"sent-{file.stem}"; r = send(file, keep); assert not r.returncode, r.stderr; tell("publish", **{"from": keep, "day": 0})
+    packed_app(); out(v1); (root / "says-no").write_text(""); (root / "shown.txt").unlink(missing_ok=True)
+    t = do("install", K); check("without what it needs it is not installed, and says why", "NotInstalled" in t and "It needs .NET 8 from Microsoft" in t and "left 0" in t, t); [(root / n).write_text("") for n in ("Microsoft.DotNet.DesktopRuntime.8", "Microsoft.WindowsAppRuntime.1.8")]
+    t = do("install", K); check("nor without permission", "NotInstalled" in t and "Windows asks for permission" in t and not any(l.startswith("put") for l in shown()), t); (root / "says-no").unlink(); (root / "Microsoft.DotNet.DesktopRuntime.8").unlink()
+    code = lambda c, d: c * 65536 + d; (root / "shown.txt").unlink(); t = do("install", K); check("installed: the missing part, the certificate, the package", f"UpToDate {code(361, 100)}" in t and "left 0" in t and [l.split(" ")[0] + " " + l.split(" ")[1] for l in shown() if l] == ["run winget.exe", "run certutil.exe", "put 1.2.361.100"], (t, shown()))
+    folder = work / f"WindowsApps/{own}"; folder.mkdir(parents=True); app = folder / "ClipVault.exe"; shutil.copy(sample("Packed", "1.0.0"), app); here = lambda v: (root / "packaged.txt").write_text(f"{app}|{own}|{folder}|{v}".replace("/", "\\")); here("1.2.361.100")
+    out(v2); (root / "shown.txt").unlink(); t = do("install", K); check("an update that differs only in the last number, without a question", f"UpToDate {code(361, 101)}" in t and shown()[0] == "put 1.2.361.101" and len(shown()) == 2, (t, shown()))
+    here("1.2.361.90"); t = do("list", K); check("a copy from somewhere else is left to that place", f"UpToDate {code(361, 101) - 1}" in t, t); here("1.2.361.101")
+    out(v3); subprocess.Popen([str(app)], env=env); wait("it runs", lambda: started(app)); do("list", K); t = store("tick"); check("one that runs is not updated by itself", K in t.split("idle ")[1], t)
+    my_apps_runs(); (root / "shown.txt").unlink(missing_ok=True)
+    held = subprocess.Popen(["powershell", "-NoProfile", "-Command", f"$e=New-Object Threading.EventWaitHandle $false,'ManualReset','Local\\MyApps.Busy.{K}'; 'ready'; Start-Sleep 60"], stdout=subprocess.PIPE, text=True); held.stdout.readline()
+    t = say({"v": 1, "want": "update", "app": K}); check("while it is working it is not closed", t.get("error") == "failed" and "still working" in t["message"] and started(app), t); held.kill(); held.wait()
+    t = say({"v": 1, "want": "update", "app": K}); check("an app asks for its update", t.get("ok") and t["version"] == "1.2.362.1" and not started(app) and "put 1.2.362.1" in shown() and any("shell:AppsFolder" in l for l in shown()), (t, shown()))
+    t = say({"v": 1, "want": "update", "app": K}); check("again: nothing to do", t.get("ok"), t); t = say({"v": 1, "want": "update", "app": "com.no.such"}); check("an app that is not here", t.get("error") == "unknown-app", t)
+def say(what):
+    """One line to the running My Apps, as another program says it."""
+    with open(rf"\\.\pipe\{env['MYAPPS_TEST_PIPE']}", "r+b", buffering=0) as f:
+        f.write((json.dumps(what) + "\n").encode()); got = b""
+        while not got.endswith(b"\n"): got += f.read(65536)
+    return json.loads(got)
 
 def signin():
     # Another app signs in through the running My Apps

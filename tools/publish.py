@@ -19,11 +19,14 @@ A Windows app's store.json also has "package" and "windows": {"build": "command,
   "install": "msi",    "exe": "out/App.msi",      "path": "ProgramFiles/App/App.exe"
   "install": "package", "path": "App.exe", "family": "App_mapw9x6gtp3hc", "app": "App", "get": "https://github.com/me/app/releases", "version": "1.2.3"
       an MSIX that people get from that page and that updates itself. Nothing is uploaded: the store lists it, opens it, and lets it sign in
+  "install": "package", "exe": "out/App.msix", "cert": "out/app.cer", "path": "App.exe", "app": "App", "needs": ["dotnet-desktop-8", "windows-app-runtime-1.8"]
+      an MSIX that the store installs and updates. cert: the certificate it is signed with, which Windows then trusts on that PC. Version and family come from the file
       however it was installed. path is the program inside the package, app the Application Id in its manifest. No need to publish every version.
 path: the program Open starts, inside %LOCALAPPDATA%\\Programs. For setup and msi it begins with Programs, LocalAppData, ProgramFiles or ProgramFiles32.
 version: only when the .exe has no file version (folder), and always for setup. With both platforms in one project, add --platform.
 """
-import argparse, ctypes, hashlib, json, os, re, secrets, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import argparse, base64, ctypes, hashlib, json, os, re, secrets, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import xml.etree.ElementTree as xml
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8"); sys.stderr.reconfigure(encoding="utf-8")
@@ -149,7 +152,7 @@ def windows_app(project, info, work):
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+", info.get("package") or ""): fail('store.json needs "package"')
     how = w.get("install"); setup = how in ("setup", "msi"); more = ""; ext = {"folder": "zip", "msi": "msi"}.get(how, "exe")
     if how not in ("self", "copy", "folder", "setup", "msi", "package"): fail('windows.install must be "copy", "self", "folder", "setup", "msi" or "package"')
-    if how == "package": return package_app(info, w, work)
+    if how == "package": return msix_app(project, info, w, work) if "exe" in w else package_app(info, w, work)
     if setup:
         if not re.fullmatch(r"(Programs|LocalAppData|ProgramFiles|ProgramFiles32)(/[\w-]([\w .+()-]*[\w)+-])?){1,6}\.exe", w.get("path") or "", re.A): fail('windows.path must look like "ProgramFiles/App/App.exe"')
         for k in ("arguments", "uninstall"):
@@ -172,6 +175,36 @@ def windows_app(project, info, work):
         if how == "setup" and not w.get("arguments"): print('No "arguments": the installer shows its own window, and updates wait until the person starts them')
     else: body = exe; code, name = read_exe(exe)
     return sign_windows(info, w, work, body, ext, code, name, 2 if setup else 1, more)
+
+PARTS = ("dotnet-desktop-8", "windows-app-runtime-1.8")  # windows/src/WindowsPart.cs knows where these come from
+
+def msix_app(project, info, w, work):
+    """A package that the store installs. What Windows will check is checked here too: who signed it, and that its family belongs to that name."""
+    if not isinstance(w.get("minOs"), int): fail("windows.minOs must be a Windows build number, such as 22000")
+    needs = w.get("needs", [])
+    if not isinstance(needs, list) or any(n not in PARTS for n in needs): fail(f"windows.needs can only have {json.dumps(list(PARTS))}")
+    if w.get("build"): print("Building the release"); run(["cmd", "/d", "/c", w["build"]], cwd=project)
+    msix, cer = (project / (w.get(k) or fail(f"windows.{k} is missing")) for k in ("exe", "cert"))
+    for f in (msix, cer):
+        if not f.is_file(): fail(f"{f} is missing")
+    try:
+        with zipfile.ZipFile(msix) as z: about = xml.fromstring(z.read("AppxManifest.xml")); inside = {n.lower() for n in z.namelist()}
+    except (zipfile.BadZipFile, KeyError): fail(f"{msix} is not a Windows package")
+    who = next(e for e in about.iter() if e.tag.endswith("}Identity")); apps = {e.get("Id"): e.get("Executable") for e in about.iter() if e.tag.endswith("}Application")}
+    if (apps.get(w.get("app")) or "").replace("\\", "/") != w.get("path") or w["path"].lower() not in inside: fail(f"windows.app and windows.path must name an app of the package: {apps}")
+    v = [int(x) for x in who.get("Version").split(".")]
+    if v[2] > 32767: fail("the third number of the version is too high for the store")
+    family = f"{who.get('Name')}_{publisher_id(who.get('Publisher'))}"
+    q = lambda f: "'" + str(f).replace("'", "''") + "'"
+    signer = run(["powershell", "-NoProfile", "-Command", f"(Get-AuthenticodeSignature -LiteralPath {q(msix)}).SignerCertificate.Thumbprint; (New-Object Security.Cryptography.X509Certificates.X509Certificate2 {q(cer)}).Thumbprint"]).split()
+    if len(signer) != 2 or signer[0] != signer[1]: fail(f"{msix.name} is not signed with {cer.name}")
+    version = ".".join(map(str, v)); code = v[2] * 65536 + v[3]  # it has four numbers and can differ only in the last. The first two are not in it: the server refuses a lower code
+    return sign_windows(info, w, work, msix, "msix", code, version, 4, f"family={family}\napp={w['app']}\nversion={version}\nneeds={','.join(needs)}\ncert={base64.b64encode(cer.read_bytes()).decode()}\n")
+
+def publisher_id(name):
+    """The end of a package's family: Windows makes it from the publisher's name."""
+    bits = "".join(f"{b:08b}" for b in hashlib.sha256(name.encode("utf-16-le")).digest()[:8]) + "0"
+    return "".join("0123456789abcdefghjkmnpqrstvwxyz"[int(bits[i:i + 5], 2)] for i in range(0, 65, 5))
 
 def package_app(info, w, work):
     """Only what the store on the PC needs to know the app: the same checks are in windows/src/Trust.cs."""

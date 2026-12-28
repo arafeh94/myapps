@@ -46,7 +46,7 @@ async function load() {
     await Promise.all(Object.keys(PLATFORMS).map(async p => {
       const r = await fetch(`/api/apps?platform=${p}`); if (!r.ok) throw new Error(r.status);
       for (const a of (await r.json()).apps) {
-        for (const r of a.releases) r.page = /^get=(https:\/\/\S+)$/m.exec(r.signed?.includes('\ninstall=package\n') ? r.signed : '')?.[1]; // it comes from its own page
+        for (const r of a.releases) r.page = /^get=(https:\/\/\S+)$/m.exec(r.signed?.includes('\ninstall=package\n') ? r.signed : '')?.[1] ?? (r.signed?.includes('\ninstall=package\n') ? '/get' : undefined); // it comes from its own page, or only My Apps can install it
         const old = all.get(a.package) || { ...a, on: {}, shots: {} }; old.on[p] = a.releases; old.shots[p] = a.screenshots; all.set(a.package, old);
       }
     }));

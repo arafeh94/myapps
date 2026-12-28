@@ -74,7 +74,7 @@ Everything is for one user, in `%LOCALAPPDATA%\Programs`, without admin rights. 
 (`windows/art/release.pem`). It hides releases whose signature is wrong and checks the file before running or copying it, so a
 break-in on the server can't put a program on a PC. The installed version is read from the .exe itself.
 
-A Windows app can be sent in three shapes, and the person sees no difference (for a fourth, see below):
+A Windows app can be sent in three shapes, and the person sees no difference (for packages, see below):
 
 - **One .exe.** The store puts it in place (`copy`), or it installs itself (`self`).
 - **A folder** (`folder`), packed as one zip. The store unpacks the new version beside the old one, closes the app, and swaps the two folders in
@@ -83,7 +83,14 @@ A Windows app can be sent in three shapes, and the person sees no difference (fo
 - **An installer** (`setup` or `msi`), for apps that need one. The store starts it, checks that the app is there, and later starts the app's
   own uninstaller. It can't undo what an installer did, so prefer a folder.
 
-**An app in a Windows package** (`package`) isn't sent at all. The release is signed like the others, but only says how to know the app: its package
+**An app in a Windows package** (`package` with `exe`, an MSIX). Windows installs it only when it trusts the certificate that signed it, for the whole PC. The first
+time, the store therefore starts Windows' own `certutil` as administrator, and Windows asks the person. The certificate and the names of what the app needs
+from Microsoft (.NET 8, Windows App Runtime) are in the signed text; what is missing comes from winget. The store notes which copies it installed
+(`packages.txt`) and updates only those: a copy from somewhere else is updated from there. A package that runs is never updated by itself, only when the
+person or the app asks (`update`, in `docs/sdk.md`), and an app that would lose work holds the event `Local\MyApps.Busy.<package>` meanwhile. My Apps before
+1.10 doesn't show such a release, and goes on with an older one. Removing it is left to Windows, which also deletes the app's data.
+
+**A package from its own page** (`package` with `get`) isn't sent at all. The release is signed like the others, but only says how to know the app: its package
 family, the program inside it and the page it comes from. The store lists it, offers that page (Get), sees which version is there, opens it, and lets it
 sign in, however it was installed. It never installs, updates or removes it: the app updates itself, and Windows removes it. My Apps before 1.4 doesn't show
 these apps.

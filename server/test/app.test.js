@@ -52,7 +52,7 @@ test('old versions, other keys, damaged uploads and bad names are refused and le
   assert.deepEqual((await readdir(path.join(dir, P))).sort(), ['android-1.apk', 'android-2.apk', 'android-shot-0.png', 'android-shot-1.png', 'icon.png']);
 });
 test('each platform has its own versions, and only sees its own', async () => {
-  await assert.rejects(send(1, 'x', { platform: 'windows' }), /windows apps are exe, zip, msi, url files/);
+  await assert.rejects(send(1, 'x', { platform: 'windows' }), /windows apps are exe, zip, msi, msix, url files/);
   await assert.rejects(send(1, 'x', { platform: 'toaster' }), /platform/);
   await assert.rejects(send(9, 'x', { cert: '' }), /cert/);
   const of = async p => (await (await fetch(`${base}/api/apps?platform=${p}`)).json()).apps.find(x => x.package === P);
@@ -68,7 +68,7 @@ test('each platform has its own versions, and only sees its own', async () => {
   assert.deepEqual([a.releases.length, a.screenshots.length, 'signed' in a.releases[0]], [2, 2, false]);
   assert.equal(await (await fetch(base + w.releases[0].file)).text(), 'windows one');
   assert.equal((await fetch(`${base}/api/apps`)).status, 400);
-  for (const [code, ext] of [[2, 'zip'], [3, 'msi'], [4, 'url']]) {
+  for (const [code, ext] of [[2, 'zip'], [3, 'msi'], [4, 'url'], [5, 'msix']]) {
     const body = `windows ${ext}`, sum = createHash('sha256').update(body).digest('hex');
     await send(code, body, { ...win, ext, signature, signed: signed.replace('versionCode=1', `versionCode=${code}`).replace(sha256, sum) });
     const r = (await of('windows')).releases[0]; assert.equal(r.file, `/files/${P}/windows-${code}.${ext}`); assert.equal(await (await fetch(base + r.file)).text(), body);

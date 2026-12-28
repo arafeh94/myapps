@@ -10,11 +10,11 @@ using System.Text.RegularExpressions;
 
 namespace MyApps;
 
-/// <summary>Self: the download installs itself. Copy: one file, put in place. Folder: a zip, unpacked in place. Setup and Msi: the app's own installer. Package: an MSIX that comes from its own page and updates itself.</summary>
+/// <summary>Self: the download installs itself. Copy: one file, put in place. Folder: a zip, unpacked in place. Setup and Msi: the app's own installer. Package: an MSIX, which the store installs, or which comes from its own page and updates itself.</summary>
 enum InstallMode { Self, Copy, Folder, Setup, Msi, Package }
 
 /// <summary>What tools/publish.py signed: which file this is, and where and how it may be installed.</summary>
-sealed class SignedRelease(InstallMode mode, string path, string arguments = "", string uninstall = "", bool perUser = true, string family = "", string app = "", string get = "")
+sealed class SignedRelease(InstallMode mode, string path, string arguments = "", string uninstall = "", bool perUser = true, string family = "", string app = "", string get = "", Version? version = null, string[]? needs = null, byte[]? cert = null)
 {
     public readonly InstallMode Mode = mode;
     /// <summary>The program that Open starts. For a package: which program inside it is the app.</summary>
@@ -23,6 +23,10 @@ sealed class SignedRelease(InstallMode mode, string path, string arguments = "",
     public readonly string Arguments = arguments, Uninstall = uninstall;
     /// <summary>Only for a package: its family, the name of the app in its manifest, and the page to get it from.</summary>
     public readonly string Family = family, App = app, Get = get;
+    /// <summary>Only for a package that the store installs: its full version, the parts of Windows it needs, and the certificate Windows has to trust for it.</summary>
+    public readonly Version? Version = version; public readonly string[] Needs = needs ?? []; public readonly byte[]? Cert = cert;
+    /// <summary>The store has nothing to install: only the page to get it from.</summary>
+    public bool OwnPage => Mode == InstallMode.Package && Version == null;
     public bool HasInstaller => Mode is InstallMode.Setup or InstallMode.Msi;
     /// <summary>An installer that could open a window or ask for admin rights waits for the person.</summary>
     public bool MayRunAlone => !HasInstaller || perUser && (Mode == InstallMode.Msi || Arguments != "");
@@ -80,16 +84,23 @@ sealed class Trust(X509Certificate2 key)
     {
         if (r.Signed == null || r.Signature == null) throw new Problem("not signed"); if (!Signed(r.Signed, r.Signature)) throw new Problem("the signature is wrong");
         var lines = r.Signed.Split('\n');
-        bool second = lines[0] == "myapps-release 2", third = lines[0] == "myapps-release 3"; // with an installer, and a package
-        if (lines[0] != "myapps-release 1" && !second && !third || lines.Length != (second ? 10 : third ? 11 : 8) || lines[lines.Length - 1] != "") throw new Problem("unknown kind of signature");
+        bool second = lines[0] == "myapps-release 2", third = lines[0] == "myapps-release 3", fourth = lines[0] == "myapps-release 4"; // with an installer, a package from its own page, and a package
+        if (lines[0] != "myapps-release 1" && !second && !third && !fourth || lines.Length != (second ? 10 : third ? 11 : fourth ? 13 : 8) || lines[lines.Length - 1] != "") throw new Problem("unknown kind of signature");
         string Value(int i, string name) => lines[i].StartsWith(name + "=", StringComparison.Ordinal) ? lines[i].Substring(name.Length + 1) : throw new Problem($"{name} is not signed");
         if (Value(1, "package") != a.Id || Value(2, "platform") != "windows" || Value(3, "versionCode") != r.Code.ToString() || Value(4, "sha256") != r.Sha256)
             throw new Problem("signed for something else");
         var mode = Value(5, "install") switch { "self" => InstallMode.Self, "copy" => InstallMode.Copy, "folder" => InstallMode.Folder, "setup" => InstallMode.Setup, "msi" => InstallMode.Msi, "package" => InstallMode.Package, _ => throw new Problem("unknown way to install") };
         if (second != mode is InstallMode.Setup or InstallMode.Msi) throw new Problem("unknown way to install");
-        if (third != (mode == InstallMode.Package)) throw new Problem("unknown way to install");
-        if (third) return new SignedRelease(mode, Like(Value(6, "path"), @"([A-Za-z0-9_-]([A-Za-z0-9_ .+-]*[A-Za-z0-9_+-])?/){0,5}[A-Za-z0-9_-]([A-Za-z0-9_ .+-]*[A-Za-z0-9_+-])?\.exe").Replace('/', '\\'),
-            family: Like(Value(7, "family"), "[A-Za-z0-9][A-Za-z0-9.-]{2,49}_[a-hjkmnp-tv-z0-9]{13}"), app: Like(Value(8, "app"), "[A-Za-z][A-Za-z0-9.]{0,63}"), get: Like(Value(9, "get"), "https://[a-z0-9-]+(\\.[a-z0-9-]+)+(/[A-Za-z0-9._~#/-]*)?"));
+        if ((third || fourth) != (mode == InstallMode.Package)) throw new Problem("unknown way to install");
+        if (third || fourth)
+        {
+            var program = Like(Value(6, "path"), @"([A-Za-z0-9_-]([A-Za-z0-9_ .+-]*[A-Za-z0-9_+-])?/){0,5}[A-Za-z0-9_-]([A-Za-z0-9_ .+-]*[A-Za-z0-9_+-])?\.exe").Replace('/', '\\');
+            string family = Like(Value(7, "family"), "[A-Za-z0-9][A-Za-z0-9.-]{2,49}_[a-hjkmnp-tv-z0-9]{13}"), id = Like(Value(8, "app"), "[A-Za-z][A-Za-z0-9.]{0,63}");
+            if (third) return new SignedRelease(mode, program, family: family, app: id, get: Like(Value(9, "get"), "https://[a-z0-9-]+(\\.[a-z0-9-]+)+(/[A-Za-z0-9._~#/-]*)?"));
+            var needs = Like(Value(10, "needs"), "([a-z0-9.-]+(,[a-z0-9.-]+)*)?").Split([','], StringSplitOptions.RemoveEmptyEntries); if (needs.FirstOrDefault(n => !WindowsPart.All.ContainsKey(n)) is { } odd) throw new Problem($"it needs {odd}, which this My Apps does not know");
+            var cert = Convert.FromBase64String(Value(11, "cert")); if (cert.Length == 0) throw new Problem("no certificate"); using (new X509Certificate2(cert)) { } // a broken one throws
+            return new SignedRelease(mode, program, family: family, app: id, version: new Version(Like(Value(9, "version"), @"\d{1,5}(\.\d{1,5}){3}")), needs: needs, cert: cert);
+        }
         if (!second) return new SignedRelease(mode, FullPath(Value(6, "path")));
         var path = SetupPath(Value(6, "path"), out var perUser); return new SignedRelease(mode, path, Value(7, "arguments"), Value(8, "uninstall"), perUser);
     }

@@ -18,7 +18,7 @@ sealed partial class MainWindow
     string Say(StoreApp a) => store.WorkOf(a) is { } w ? Doing(a, w) : store.StatusOf(a) switch
     {
         Status.UpdateReady => $"{a.Latest.Name} is ready", Status.UpToDate => a.IsStore ? "This store, up to date" : "Installed",
-        Status.NeedsNewerWindows => $"Needs Windows {Model.WindowsName(a.Latest.MinOs).TrimEnd('+')}", _ => a.IsPackage ? One(a.Category) : $"{One(a.Category)}, {Model.Size(a.Latest.Size)}",
+        Status.NeedsNewerWindows => $"Needs Windows {Model.WindowsName(a.Latest.MinOs).TrimEnd('+')}", _ => a.OwnPage ? One(a.Category) : $"{One(a.Category)}, {Model.Size(a.Latest.Size)}",
     };
     string Doing(StoreApp a, Work w) => w.Stage == Stage.Waiting ? "Waiting" : store.InstalledOf(a) == null || w.Stage == Stage.Installing ? "Installing" : "Updating";
     static string One(string category) => category.EndsWith("s", StringComparison.Ordinal) ? category.Substring(0, category.Length - 1) : category;
@@ -41,7 +41,7 @@ sealed partial class MainWindow
         }
         var (text, style, click) = status switch
         {
-            Status.UpdateReady => ("Update", update, () => _ = store.Install(a)), Status.NotInstalled when a.IsPackage => ("Get", other, () => store.Get(a)), Status.NotInstalled => ("Install", other, () => _ = store.Install(a)),
+            Status.UpdateReady => ("Update", update, () => _ = store.Install(a)), Status.NotInstalled when a.OwnPage => ("Get", other, () => store.Get(a)), Status.NotInstalled => ("Install", other, () => _ = store.Install(a)),
             Status.UpToDate when !a.IsStore => ("Open", other, () => store.Open(a)), _ => ("", "", (Action?)null),
         };
         if (click == null) return null;

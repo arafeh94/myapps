@@ -35,9 +35,10 @@ static class Installing
     public static bool Any(List<Process> l) { l.ForEach(p => p.Dispose()); return l.Count > 0; }
     static List<Process> RunningOf(SignedRelease p) => p.Mode == InstallMode.Folder ? RunningIn(Path.GetDirectoryName(p.Path)!) : Running(p.Path);
 
-    public static Installed? Read(StoreApp a) => a.Latest.Proof! switch { { Mode: InstallMode.Folder } p => FolderApp.Read(p.Path), { HasInstaller: true } => SetupApp.Read(a), { Mode: InstallMode.Package } p => PackageApp.Read(p.Family), var p => Read(p.Path) };
+    public static Installed? Read(StoreApp a) => a.Latest.Proof! switch { { Mode: InstallMode.Folder } p => FolderApp.Read(p.Path), { HasInstaller: true } => SetupApp.Read(a), { Mode: InstallMode.Package } => PackageApp.Read(a), var p => Read(p.Path) };
 
-    public static bool HasWindow(SignedRelease a) { var l = RunningOf(a); try { return l.Any(p => p.MainWindowHandle != IntPtr.Zero); } finally { l.ForEach(p => p.Dispose()); } }
+    /// <summary>A package counts as soon as it runs: Windows ends all of it to update it, and it may be at work without a window.</summary>
+    public static bool InUse(SignedRelease a) { if (a.Mode == InstallMode.Package) return Any(PackageApp.Running(a)); var l = RunningOf(a); try { return l.Any(p => p.MainWindowHandle != IntPtr.Zero); } finally { l.ForEach(p => p.Dispose()); } }
 
     /// <summary>Asks the app to close. One that keeps its window open may be asking to save something, so it is left alone.</summary>
     public static bool Close(StoreApp a, List<Process> all)
@@ -69,6 +70,7 @@ static class Installing
             case InstallMode.Self: RunItself(a, download, proof.Path, arguments); break;
             case InstallMode.Copy: CopyInPlace(a, download, proof.Path); break;
             case InstallMode.Folder: FolderApp.Install(a, download, proof.Path); break;
+            case InstallMode.Package: PackageApp.Install(a, download); break;
             default: SetupApp.Install(a, download); break;
         }
         var now = Read(a)?.Code; if (proof.HasInstaller ? !(now >= a.Latest.Code) : now != a.Latest.Code) throw new Problem($"{a.Name} was not installed.");

@@ -147,12 +147,32 @@ sealed class StoreProgram : Application
     async Task<Dictionary<string, object>> Answer(string want, string package, Dictionary<string, object> ask, Caller who, CancellationToken left)
     {
         if (want == "open") { Show(); if (package != "") window!.GoApp(package); else if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
+        if (want == "update") return await Update(package);
         var forAi = want is "ai-state" or "ai-allow" or "ai-ask"; if (want != "key" && !forAi) throw new Refusal("not-understood", "My Apps does not know that yet. Update it, then try again.");
         if (store.Apps?.Any(a => a.Id == package) != true && !await store.Refresh()) throw new Refusal("offline", "Can't reach My Apps. Check your connection, then try again.");
         var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.IsStore || !who.Is(app.Latest.Proof!)) { Log.Write($"{who.Program} {who.Family} says it is {package}"); throw new Refusal("unknown-app", app?.Latest.Proof!.Mode == InstallMode.Package ? $"My Apps does not know this copy of {app.Name}." : "My Apps does not know this app. Install it from My Apps."); }
         if (forAi) return await AnswerAi(want, app, ask, left);
         answering++;
         try { if (!await Asked(app, left)) throw new Refusal("cancelled", "You did not sign in."); left.ThrowIfCancellationRequested(); return new() { ["key"] = await account.KeyFor(package), ["name"] = account.Name, ["email"] = account.Email }; }
+        finally { answering--; }
+    }
+
+    /// <summary>
+    /// An app that the store installed asks to be updated now. Any program of this person may ask: it only ever gets the newest signed version of an app
+    /// that is already here, as the store does by itself. When the app itself asked, it is closed on the way and never hears the answer.
+    /// </summary>
+    async Task<Dictionary<string, object>> Update(string package)
+    {
+        answering++;
+        try
+        {
+            if (!await store.Refresh()) throw new Refusal("offline", "Can't reach My Apps. Check your connection, then try again.");
+            var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.OwnPage || app.IsStore || store.InstalledOf(app) is not { } here) throw new Refusal("unknown-app", "My Apps does not have this app. Install it from My Apps.");
+            if (store.WorkOf(app) != null) throw new Refusal("busy", $"My Apps is already updating {app.Name}.");
+            if (here.Code < app.Latest.Code && app.Latest.MinOs > Store.WindowsBuild) throw new Refusal("failed", $"The new {app.Name} needs a newer Windows.");
+            if (here.Code < app.Latest.Code && await store.Install(app) is { } problem) throw new Refusal("failed", problem);
+            return new() { ["ok"] = true, ["version"] = store.InstalledOf(app)?.Name ?? "" };
+        }
         finally { answering--; }
     }
 
