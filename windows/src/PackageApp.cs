@@ -112,7 +112,7 @@ static class PackageApp
         foreach (var n in r.Needs) if (!WindowsPart.IsHere(n)) WindowsPart.Add(a, n);
         if (!Trusted(r)) Trust(a, r, Path.Combine(Path.GetDirectoryName(download)!, "app.cer"));
         if (EventWaitHandle.TryOpenExisting(Busy(a), out var busy)) { busy.Dispose(); throw new Problem($"{a.Name} is still working. Update it when that is done."); }
-        var ran = Installing.Any(Running(r)); Put(r, download); var now = Newest(r.Family); if (now < r.Version) throw new Problem($"{a.Name} was not installed. Try again.");
+        var ran = Installing.Close(a, Running(r)); Put(r, download); var now = Newest(r.Family); if (now < r.Version) throw new Problem($"{a.Name} was not installed. Try again.");
         Note(r.Family, now); if (ran) Open(r);
     }
     /// <summary>An app that would lose work when it is closed keeps this event for that long.</summary>
@@ -135,7 +135,7 @@ static class PackageApp
         catch (Win32Exception e) { Log.Write(e); throw new Problem($"{a.Name} was not installed. Windows asks for permission the first time."); } // "No" to Windows' question
         if (!Trusted(r)) throw new Problem($"{a.Name} was not installed. Windows does not trust it yet.");
     }
-    /// <summary>Windows closes the app, puts the new version in place and keeps the person's data.</summary>
+    /// <summary>Windows closes what is left of the app (by itself it would wait half a minute for it), puts the new version in place and keeps the person's data.</summary>
     static void Put(SignedRelease r, string file)
     {
 #if TEST
