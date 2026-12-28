@@ -50,6 +50,7 @@ static partial class Hooks
                 case "tick": Drive(async (_, s) => await Ticks(s, text)); break;
                 case "account": Drive(async (a, s) => await AccountPages(a, s, args[3], text)); break;
                 case "shots": Drive(async (a, s) => await Shots(a, s, args[3], text)); break;
+                case "taskbar": Drive(async (_, _) => await OnTaskbar(args[3], text)); break;
                 case "ai-unit": AiUnit(args[3], text); break;
                 case "ai": Drive(async (a, s) => await Ai(a, s, args[3], text)); break;
                 case "ai-relay": Drive(async (_, _) => await AiRelay(text)); break;
@@ -239,6 +240,14 @@ static partial class Hooks
 
         var again = me.SignIn(default); await again; await Press(w, "Account"); await Until("in again", () => me.Devices != null); await Press(w, "Sign out all"); await Press(w, "Sign out all"); await Until("out everywhere", () => !me.SignedIn);
         await me.SignIn(default); await At("phone", null, "ann"); await me.Refresh(); await At("sign-out-others", null, "ann"); await Until("signed out from the phone", () => !me.SignedIn); await me.SignIn(default); w.GoAccount(); await me.SignOut(); Is(me.SignedIn, false, "out"); text.AppendLine("ok signing out"); w.Close(); s.Settings.Save();
+    }
+    /// <summary>The one thing that shows on the screen: the button on the real taskbar for a few seconds, and pictures of it.</summary>
+    static async Task OnTaskbar(string folder, StringBuilder text)
+    {
+        var pressed = 0; using var b = new TaskButton(() => pressed++); void Picture(string name, Rect r) { using var p = new System.Drawing.Bitmap((int)r.Width, (int)r.Height); using (var g = System.Drawing.Graphics.FromImage(p)) g.CopyFromScreen((int)r.Left, (int)r.Top, 0, 0, p.Size); p.Save(Path.Combine(folder, name + ".png")); }
+        await Until("a place", () => b.Where != null); await Task.Delay(400); var at = b.Where!.Value; text.AppendLine($"at {at}, start and top {b.Anchor}"); Picture("taskbar", new Rect(at.Left - 200, at.Top, 1100, at.Height));
+        b.Open = true; await Task.Delay(200); Picture("taskbar-open", new Rect(at.Left - 200, at.Top, 1100, at.Height));
+        using var me = System.Diagnostics.Process.GetCurrentProcess(); var cpu = me.TotalProcessorTime; await Task.Delay(5000); me.Refresh(); text.AppendLine($"processor {(me.TotalProcessorTime - cpu).TotalMilliseconds / 50:0.00}% of one core"); text.AppendLine($"still at {b.Where}");
     }
     static Task Slow(bool on) => Control(on ? "slow" : "fast");
     static async Task Control(string what) { using var c = new System.Net.Http.HttpClient(); (await c.PostAsync(Environment.GetEnvironmentVariable("MYAPPS_TEST_CONTROL") + "/" + what, null)).EnsureSuccessStatusCode(); }
