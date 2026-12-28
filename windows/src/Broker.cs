@@ -37,6 +37,21 @@ sealed class Broker(Broker.Handler answer)
         using var who = OpenProcess(0x1000, false, id); if (who.IsInvalid || !QueryFullProcessImageName(who, 0, name, ref size)) throw new IOException("Who is asking?"); return Caller.Of(who, name.ToString());
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint process);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint process);
+    /// <summary>In a second My Apps: the running one shows the page of this app, or Home when the store doesn't have it. False when it did not answer.</summary>
+    public static bool OpenPage(string app)
+    {
+        try
+        {
+            using var p = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous); p.Connect(10000); // the running one may just be starting
+            if (GetNamedPipeServerProcessId(p.SafePipeHandle.DangerousGetHandle(), out var id)) AllowSetForegroundWindow(id); // Windows lets only the program that was just started come to the front
+            var b = Encoding.UTF8.GetBytes(Account.Text(new() { ["v"] = 1, ["want"] = "open", ["app"] = app, ["else"] = "home" }) + "\n"); p.Write(b, 0, b.Length);
+            var said = p.ReadAsync(new byte[1], 0, 1); return said.Wait(10000) && said.Result > 0; // it looks up who asks, so this one stays until then
+        }
+        catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException or AggregateException) { Log.Write(e); return false; }
+    }
+
     public static string PipeName { get { using var me = WindowsIdentity.GetCurrent(); return "MyApps." + me.User + Places.PipeEnd; } }
 
     static NamedPipeServerStream Open()
