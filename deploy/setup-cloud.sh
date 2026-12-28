@@ -4,7 +4,7 @@
 # and asks again who may use Files (Enter leaves that as it is). Those addresses are only in the cluster's secret "cloud".
 set -euo pipefail
 cd "$(dirname "$0")"
-K="sudo k3s kubectl -n myapps"; PUBLIC=https://ocivm0.tail663633.ts.net:10000
+K="sudo k3s kubectl -n myapps"; PUBLIC=https://apps.ngrol.de
 [ -t 0 ] || { echo "Run this in a terminal."; exit 1; }
 [ -f /srv/myapps/cloud/server.js ] || { echo "The server's files are missing: run deploy/cloud.sh on the PC first."; exit 1; }
 DB_HOST=$($K get secret db -o jsonpath='{.data.DB_HOST}' | base64 -d); DB_NAME=$($K get secret db -o jsonpath='{.data.DB_NAME}' | base64 -d)
@@ -46,6 +46,7 @@ $K apply -f cloud.yaml >/dev/null
 $K rollout restart deploy/cloud >/dev/null
 $K rollout status deploy/cloud --timeout=120s >/dev/null || { $K logs deploy/cloud --tail=15; exit 1; }
 $K rollout restart deploy/myapps >/dev/null; $K rollout status deploy/myapps --timeout=120s >/dev/null
+# the older address, for apps that still use it
 sudo tailscale funnel --bg --https=10000 --set-path=/v1 http://127.0.0.1:8084/v1 >/dev/null
 for i in 1 2 3 4 5 6; do
   a=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC/v1/account" || true); b=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC/api/apps?platform=windows" || true)

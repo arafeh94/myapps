@@ -18,7 +18,7 @@ The SDK that other apps include is its own project: https://github.com/arafeh94/
 `python cloud/test/sdk-android/run.py` (on this PC, no phone).
 
 Address: https://apps.ngrol.de. Anyone can open it and download; only publishing is private, over SSH.
-The older one, https://ocivm0.tail663633.ts.net:10000 (Tailscale Funnel), must stay: Android, accounts and sync, the SDK and My Apps before 1.10 use it, and newer ones when the first can't be reached. So does the short link https://is.gd/appstor.
+The older one, https://ocivm0.tail663633.ts.net:10000 (Tailscale Funnel), must stay: apps from before 2026-12-29 use it (Android My Apps 1.6, the SDK, and My Apps for Windows 1.10 for accounts and sync), and newer ones for Windows when the first can't be reached. So does the short link https://is.gd/appstor.
 My Apps 1.0 still uses the old Tailscale-only port 8445, so keep both.
 A new device opens `/get/android` or `/get/windows` once. After that, My Apps updates itself.
 

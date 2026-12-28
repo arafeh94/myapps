@@ -20,7 +20,7 @@ static class Places
     public static readonly string StartMenu = Path.Combine(Root, "StartMenu");
 #else
     public const string Server = "https://apps.ngrol.de", SecondServer = "https://ocivm0.tail663633.ts.net:10000";
-    public const string Cloud = SecondServer; // accounts and sync, under /v1; the SDK uses this address too
+    public const string Cloud = Server; // accounts and sync, under /v1; the SDK uses this address too
     public const string Relay = "http://127.0.0.1:4791"; // on this PC only
     public const string PipeEnd = "";
     public const string RegistryRoot = @"Software\Microsoft\Windows\CurrentVersion";
