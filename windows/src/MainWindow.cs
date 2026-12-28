@@ -24,7 +24,7 @@ sealed partial class MainWindow : Window
     readonly Border message; readonly TextBlock messageText; readonly Button undo; Action? undone; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
     internal Launcher Apps => apps;
-    Place place; string group = Launcher.Everything; string? openApp; ScrollViewer? scroll; IInputElement? before; string? wanted; bool clearing; string? shownPage; bool quiet; double left; (Rect At, StoreApp App)? from; const double Side = 116;
+    Place place; string group = Launcher.Everything; string? openApp; ScrollViewer? scroll; IInputElement? before; string? wanted; bool elseHome, clearing; string? shownPage; bool quiet; double left; (Rect At, StoreApp App)? from; const double Side = 116;
 
     public MainWindow(Store store, Account account, AiForApps ai, Launcher? apps = null)
     {
@@ -127,13 +127,13 @@ sealed partial class MainWindow : Window
     internal void OpenApp(StoreApp a) => OpenApp(a, null);
     void OpenApp(StoreApp a, FrameworkElement? picture) { wanted = null; if (place is Place.Settings or Place.Account) { place = Place.Store; CloseAi(); } from = picture is { IsVisible: true } p && work.IsAncestorOf(p) ? (p.TransformToAncestor(work).TransformBounds(new Rect(p.RenderSize)), a) : null; Show((a.IsPhone ? "phone " : "store ") + a.Id); }
     /// <summary>The page of an app, in place of the list. The list is where it was when the person comes back.</summary>
-    void Show(string app) { if (openApp == null) left = scroll?.VerticalOffset ?? 0; openApp = app; Draw(); FocusDetails(); }
-    /// <summary>For another program: the page of this app. When the list is not here yet, or older than the app, the page opens as soon as the list comes. An app that the store doesn't have shows the store.</summary>
-    internal void GoApp(string id) { Dismiss(); Go(Place.Store); wanted = id; _ = store.Refresh(); Arrive(); }
+    void Show(string app) { wanted = null; if (openApp == null) left = scroll?.VerticalOffset ?? 0; openApp = app; Draw(); FocusDetails(); }
+    /// <summary>For another program: the page of this app. When the list is not here yet, or older than the app, the page opens as soon as the list comes. An app that the store doesn't have shows the store, or Home with `home`, and then nothing waits for a connection either.</summary>
+    internal void GoApp(string id, bool home = false) { Dismiss(); if (home) GoGroup(Launcher.Everything); else Go(Place.Store); wanted = id; elseHome = home; _ = store.Refresh(); Arrive(); }
     void Arrive()
     {
         if (wanted == null) return; var a = store.Apps?.Find(x => x.Id == wanted) ?? store.PhoneApps.Find(x => x.Id == wanted);
-        if (a != null) OpenApp(a); else if (!store.Loading && !store.Offline) wanted = null;
+        if (a != null) OpenApp(a); else if (!store.Loading && (elseHome || !store.Offline)) wanted = null;
     }
     internal void GoShows() { Go(Place.Settings); choosing = true; Draw(true); }
     void OpenDetails(Entry e) => Show(e.Key);

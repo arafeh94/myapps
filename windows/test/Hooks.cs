@@ -171,7 +171,7 @@ static partial class Hooks
         } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { } // not ours to open, or gone
         Is(PackageApp.Has("Nothing.Here_mapw9x6gtp3hc"), false, "not installed"); text.AppendLine($"ok packages ({inside} programs of packages here, {outside} others with the identity of one)");
 
-        foreach (var (s, i) in new[] { Places.ShareLink, "https://ocivm0.tail663633.ts.net:10000/app/com.arafeh.stackfall", "a", new string('m', 60), new string('n', 100), new string('o', 121), new string('p', 150), new string('q', 180), new string('r', 213), "Café ✓" }.Select((s, i) => (s, i)))
+        foreach (var (s, i) in new[] { Places.ShareLink, "https://apps.ngrol.de/app/com.arafeh.stackfall", "a", new string('m', 60), new string('n', 100), new string('o', 121), new string('p', 150), new string('q', 180), new string('r', 213), "Café ✓" }.Select((s, i) => (s, i)))
         {
             var m = Qr.Encode(s); var n = m.GetLength(0); File.WriteAllText(Path.Combine(folder, $"qr-{i}.txt"), s + "\n" + string.Join("\n", Enumerable.Range(0, n).Select(y => string.Concat(Enumerable.Range(0, n).Select(x => m[y, x] ? '1' : '0')))));
         }

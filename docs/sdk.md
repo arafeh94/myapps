@@ -82,6 +82,9 @@ the request to a service. Services are separate and can be added or restarted on
 - `{ "v": 1, "want": "open" }` opens My Apps on the account. With `"app": "com.arafeh.retouch"` (after My Apps 1.5) it opens that app's page. The app doesn't have to
   be installed, and any program of this person may ask. An app the store doesn't have shows the store; without a connection the page comes once there is one.
   My Apps up to 1.5 ignores `app` and opens on the account, or on the store when nobody is signed in.
+- `MyApps.exe --app com.arafeh.retouch` (after My Apps 1.9.0, which ignores it) does the same without the SDK, also when My Apps has to start or install itself first. It only opens the page. An app the
+  store doesn't have, no connection and no list from the last time, or a name with anything but letters, digits, dots and underscores (at most 100) shows Home. A My Apps that already runs gets
+  the name through the pipe, with `"else": "home"`.
 - Without My Apps on the PC, the SDK opens the website: `/`, or `/app/<package>`. For an app it doesn't have, that page says so and links to all apps.
 - My Apps looks up which program is asking. It must be the installed copy of that store app, at the path in the signed release. A change of
   `path` in a release therefore changes who may ask.
@@ -89,7 +92,7 @@ the request to a service. Services are separate and can be added or restarted on
   about the process: the family must be that one, and the program must be the one the release names, in that package's own folder. The family
   alone is not enough, because Windows also gives it to other programs that the app starts, such as WebView2.
 - It doesn't matter how a packaged app was installed: the copy of this person can sign in.
-- `{ "v": 1, "want": "update", "app": "com.arafeh.crew" }` (from My Apps 1.10) updates an app that is on this PC to the newest version in the store. Any program of this
+- `{ "v": 1, "want": "update", "app": "com.arafeh.crew" }` (from My Apps 1.11) updates an app that is on this PC to the newest version in the store. Any program of this
   person may ask. The answer comes when it is done: `ok` and `version`, or `error` and `message`. An app that updates itself is closed on the way, and started again.
 - An app that would lose work when it is closed creates the event `Local\MyApps.Busy.<package>` and keeps it for that long: a packaged app is then not closed.
 - The SDK does nothing with My Apps until the app calls `SignIn` or `OpenMyApps`, or asks `HasMyApps`.

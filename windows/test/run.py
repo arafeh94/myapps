@@ -30,13 +30,13 @@ GROUPS = {
     "store": ("the list, signatures, quiet updates, apps in a Windows package", ["unit", "copy", "quiet", "package", "msix"], ["store"]),
     "install": ("every way an app is installed, updated and removed", ["copy", "close", "quiet", "folder", "zips", "setup", "uninstall"], ["ring"]),
     "account": ("the account screens, and apps that sign in through My Apps", ["account", "signin"], []),
-    "links": ("other apps that open a page of My Apps", ["links"], []),
+    "links": ("other apps that open a page of My Apps", ["links", "openpage"], []),
     "itself": ("My Apps installs, updates and removes itself", ["itself"], []),
     "settings": ("settings, versions, signed texts, scan codes", ["unit"], ["settings"]),
     "look": ("colours, and with --shots every screen", ["rules"], ["launcher", "store", "settings", "menu", "ring"]),
 }
 # Longest first, so that nothing long is left for the end.
-PARTS = ["links", "account", "signin", "folder", "menu", "close", "setup", "zips", "copy", "itself", "quiet", "launcher", "msix", "package", "uninstall", "bar", "move", "unit", "rules"]
+PARTS = ["links", "account", "signin", "folder", "menu", "close", "setup", "zips", "copy", "itself", "quiet", "launcher", "msix", "package", "uninstall", "bar", "move", "openpage", "unit", "rules"]
 SCREENS = ["launcher", "store", "ring", "settings", "menu"]
 
 # --changed: which groups a file belongs to. A file that is not here means everything.
@@ -490,6 +490,31 @@ def links():
     R = "com.arafeh.retouch"; d = work / "retouch"; d.mkdir(); shutil.copy(sample("Retouch", "1.0.0"), d); (d / "lib").mkdir(); (d / "lib/a.dll").write_text("x"); publish(R, "Retouch", d, "folder", "Retouch/Retouch.exe"); signal("Quit"); wait("closed before the link to Retouch", lambda: not started(me)); here.unlink(missing_ok=True)
     ask(clip, f"page {R}"); wait("the link to Retouch opens its page while My Apps is closed", lambda: on() == f"store {R}"); signal("Quit"); wait("closed again", lambda: not started(me)); here.unlink(); subprocess.Popen([str(me)], env=env); wait("the launcher shows", lambda: on() == "Home"); ask(clip, f"page {R}"); wait("the link opens its page from the launcher", lambda: on() == f"store {R}")
     ask(clip, f"page {S}"); wait("another page", lambda: on() == f"store {S}"); ask(clip, f"page {R}"); wait("and from another page", lambda: on() == f"store {R}"); tell("drop", p=R)
+
+def openpage():
+    # MyApps.exe --app <package>, from any program
+    here = root / "page.txt"; on = lambda: here.read_text() if here.exists() else ""; is_ = lambda page: lambda: on() == page
+    def closed(): signal("Quit"); until("My Apps is closed", lambda: not started(me)); here.unlink(missing_ok=True)
+    def stays(page): until(page, is_(page)); time.sleep(1.5); return on() == page
+    publish(A, "Alpha", sample("Alpha", "1.0.0"), "copy", "Alpha/Alpha.exe"); publish(B, "Beta", sample("Beta", "1.0.0"), "copy", "Beta/Beta.exe")
+    start(tests, "--app", A); wait("a download that installs itself first still opens the page", is_(f"store {A}")); closed()
+    start_only = lambda *a: subprocess.Popen([str(me), *a], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]; start_only("--app", A); wait("not running: it starts on the page once the list is there", is_(f"store {A}")); first = started(me)
+    start(me, "--app", B); wait("running: the same copy shows the other page", is_(f"store {B}")); check("and the second one ended", started(me) == first, (first, started(me)))
+    start(me, "--app", "com.arafeh.nobody"); check("running: an app the store doesn't have shows Home", stays("Home"))
+    start(me, "--app", A); until("back on a page", is_(f"store {A}")); bad = ["com.test.beta;x", "../Beta", "com.test.beta\n", "a" * 101, "", "bêta"]
+    for name in bad: start(me, "--app", name)
+    start(me, "--app"); time.sleep(1); check("running: a wrong name changes nothing", on() == f"store {A}" and started(me) == first, on()); closed()
+    start_only("--app", "com.arafeh.nobody"); check("not running: an app the store doesn't have shows Home", stays("Home")); closed()
+    start_only("--app", "../Beta"); check("not running: a wrong name shows Home", stays("Home")); closed()
+    start_only("--background", "--app", A); time.sleep(3); check("in the background it stays without a window", started(me) and not has_window(me) and not on()); first = started(me)
+    start(me, "--app", A); wait("hidden: the running copy opens its window on the page", lambda: on() == f"store {A}" and has_window(me)); check("still the same copy", started(me) == first); closed()
+    tell("offline"); [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]; start_only("--app", A); check("without a connection it opens as usual", stays("no list") and has_window(me))
+    tell("online"); start(me, "--app", A); wait("and on the page when the store is back", is_(f"store {A}")); closed()
+    # The first address is gone: everything comes from the second.
+    [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]; subprocess.Popen([str(me), "--app", A], env={**env, "MYAPPS_TEST_SERVER": "http://127.0.0.1:9", "MYAPPS_TEST_SECOND": env["MYAPPS_TEST_SERVER"]}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wait("with the first address gone the second is used", is_(f"store {A}")); closed()
+    check("nothing was installed or started", not alpha.exists() and not beta.exists())
 
 def itself():
     # My Apps installs, updates and removes itself

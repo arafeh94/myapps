@@ -13,8 +13,8 @@ namespace MyApps;
 /// <summary>The lists, what is installed, and the work in progress. Used from the window's thread only.</summary>
 sealed class Store
 {
-    static readonly HttpClient web = new() { BaseAddress = new Uri(Places.Server), Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 20 * 1024 * 1024 };
-    static readonly HttpClient files = new() { BaseAddress = new Uri(Places.Server), Timeout = Timeout.InfiniteTimeSpan };
+    static readonly HttpClient web = new(new Address()) { BaseAddress = new Uri(Places.Server), Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 20 * 1024 * 1024 };
+    static readonly HttpClient files = new(new Address()) { BaseAddress = new Uri(Places.Server), Timeout = Timeout.InfiniteTimeSpan };
     readonly Trust trust; readonly SemaphoreSlim oneAtATime = new(1);
     readonly Dictionary<string, CancellationTokenSource> jobs = []; readonly Dictionary<string, Work> work = []; Dictionary<string, Installed> installed = [];
 
