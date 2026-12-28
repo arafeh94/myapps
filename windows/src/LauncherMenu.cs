@@ -20,13 +20,22 @@ namespace MyApps;
 
 /// <summary>
 /// What the button in the corner opens. Left: the person's own apps and the pinned ones, or one long list of all apps. Right: their folders, and the way to the store and the settings.
-/// It is made once and then only shown and hidden, so it is there at once. What changes meanwhile is drawn while nobody looks, and never while it moves.
+/// It is made once and then only shown and hidden, so it is there at once. What changes meanwhile is drawn while nobody looks, and never while it moves. It comes up from behind the taskbar in one piece, and goes down behind it.
 /// </summary>
 sealed class LauncherMenu : Window
 {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint how);
+    [DllImport("user32.dll")] static extern IntPtr BeginDeferWindowPos(int many);
+    [DllImport("user32.dll")] static extern IntPtr DeferWindowPos(IntPtr all, IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint how);
+    [DllImport("user32.dll")] static extern bool EndDeferWindowPos(IntPtr all);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string? name);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr w, int which);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr w, int which, IntPtr to);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr w, int what, ref int value, int size);
+    /// <summary>As large as the icons on the taskbar, in both views.</summary>
+    internal const double TaskbarIcon = 24;
     const double Wide = 490, Column = 288, Low = 68, Over = 36;
-    readonly Store store; readonly Launcher apps; readonly TextBox search; readonly StackPanel body = new() { Margin = new Thickness(9, 22, 9, 12) }; readonly ContentControl side = new() { IsTabStop = false }; readonly ScrollViewer scroll, letters; readonly LongList rows = new(270) { Margin = new Thickness(9, 12, 0, 6) }; readonly Grid all = new(), left = new(); readonly Border right; readonly PersonWindow face;
+    readonly Store store; readonly Launcher apps; readonly TextBox search; readonly StackPanel body = new() { Margin = new Thickness(9, 22, 9, 12) }; readonly ContentControl side = new() { IsTabStop = false }; readonly ScrollViewer scroll, letters; readonly LongList rows = new(270) { Margin = new Thickness(9, 12, 0, 6) }; readonly Grid all = new(), left = new(); readonly Border right; readonly PersonWindow face; readonly Slide slide; (int X, int Up, int Down, int FaceX, int FaceUp) place; IntPtr self, other;
     bool open, leaving, moving, stale = true, waiting, ended; int turn; string? drawn, ways, listed; TextBlock? hello; List<(string? Letter, Entry? App)> items = []; readonly List<(Button Tile, Entry App, bool Ready)> last = [];
     /// <summary>Set by the program: opens the window at a place.</summary>
     public Action<Action<MainWindow>> OpenWindow = _ => { };
@@ -47,7 +56,7 @@ sealed class LauncherMenu : Window
         ScrollViewer Pane(object? content) { var p = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; p.SetResourceReference(StyleProperty, "Pane"); return p; }
         search = MainWindow.Field("Search apps", out var box, 20, 40); search.TextChanged += (_, _) => Draw(); scroll = Pane(body); letters = Pane(null); letters.Visibility = rows.Visibility = Visibility.Collapsed; rows.SetResourceReference(StyleProperty, "Pane"); rows.Above += () => search.Focus(); foreach (var e in new UIElement[] { scroll, rows, letters }) left.Children.Add(e);
         all.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Column) }); all.ColumnDefinitions.Add(new ColumnDefinition()); all.RowDefinitions.Add(new RowDefinition()); all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Low) });
-        right = new Border { Child = Pane(side) }.Colour(Border.BackgroundProperty, Theme.Side); all.Children.Add(left); all.Children.Add(right.Cell(1)); all.Children.Add(new Border { Child = Foot(box) }.Colour(Border.BackgroundProperty, Theme.Foot).Cell(0, 1, 2)); Content = all; face = new PersonWindow();
+        right = new Border { Child = Pane(side) }.Colour(Border.BackgroundProperty, Theme.Side); all.Children.Add(left); all.Children.Add(right.Cell(1)); all.Children.Add(new Border { Child = Foot(box) }.Colour(Border.BackgroundProperty, Theme.Foot).Cell(0, 1, 2)); Content = all; face = new PersonWindow(); slide = new Slide(Move); SourceInitialized += (_, _) => self = Behind(this); face.SourceInitialized += (_, _) => other = Behind(face);
         SizeChanged += (_, _) => Stand(); Deactivated += (_, _) =>
         {
 #if TEST
@@ -64,27 +73,45 @@ sealed class LauncherMenu : Window
     {
         if (IsLoaded || ended) return; Draw(); Show(); face.Owner = this; face.Show(); UpdateLayout(); Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => { if (!open && !leaving && !ended) Rest(); }));
     }
-    void Rest() { face.Hide(); Hide(); letters.Visibility = Visibility.Collapsed; if (search.Text != "") search.Text = ""; scroll.ScrollToTop(); rows.ScrollToTop(); Cached(true); if (stale) Draw(); }
+    void Rest() { slide.Put(0); face.Hide(); Hide(); letters.Visibility = Visibility.Collapsed; if (search.Text != "") search.Text = ""; scroll.ScrollToTop(); rows.ScrollToTop(); if (stale) Draw(); }
     public void End() { if (ended) return; ended = true; Close(); }
 
     public void Open()
     {
         if (open || ended) return; Warm(); open = true; var mine = ++turn; var back = leaving; leaving = false; moving = true; IsHitTestVisible = true; LostAt = null;
-        if (!back) { if (stale) Draw(); Now(); Fit(); if (Motion.On) { Motion.Put(all, 8, 0); Motion.Put(left, 12, 1); Motion.Put(Face, 14, 0); } }
-        Stand(); Show(); face.Show(); Stand();
+        if (!back) { if (stale) Draw(); Now(); Fit(); Stand(); Unseen(true); slide.Put(Slides ? 0 : 1); Show(); face.Show(); }
 #if !TEST
         Activate();
 #endif
-        search.Focus(); if (back || !Motion.On) Come(); else Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Come)); // everything has its place by then
-        void Come() { if (turn != mine) return; Motion.To(left, 0, 1, Motion.Menu); Motion.To(Face, 0, 1, Motion.Menu); Motion.To(all, 0, 1, Motion.Menu, () => { if (turn != mine) return; moving = false; Cached(false); if (stale) Draw(); apps.Look(); }); }
+        search.Focus(); if (back) Up(); else Drawn(() => { if (turn == mine) { Unseen(false); Up(); } });
+        void Up() { if (Slides) slide.Go(true, Come); else { slide.Put(1); Come(); } }
+        void Come() { moving = false; if (stale) Draw(); apps.Look(); }
     }
     public void Leave()
     {
-        if (!open) return; open = moving = false; leaving = true; var mine = ++turn; IsHitTestVisible = false; Going?.Invoke();
-        Motion.To(Face, 8, 0, Motion.Leaving); Motion.To(all, 8, 0, Motion.Leaving, () => { if (turn != mine) return; leaving = false; Rest(); Hidden?.Invoke(); });
+        if (!open) return; open = moving = false; leaving = true; IsHitTestVisible = false; var mine = ++turn; Going?.Invoke(); void Away() { if (turn != mine) return; leaving = false; Rest(); Hidden?.Invoke(); } if (Slides) slide.Go(false, Away); else Away();
     }
-    /// <summary>While it moves the two sides are pictures, and nothing in them is drawn again.</summary>
-    void Cached(bool on) { foreach (var e in new UIElement[] { left, right }) e.CacheMode = on && Motion.On ? new BitmapCache(PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1) { SnapsToDevicePixels = true } : null; }
+    /// <summary>With another screen under the taskbar it would come up through that one.</summary>
+    bool Slides => Motion.On && (At is not { } a || !Monitors.Shows(place.X, place.Down + 80));
+    /// <summary>When its picture is ready. Until then Windows does not show the window, or it would be empty for a moment.</summary>
+    void Drawn(Action then) { var n = 0; void Frame(object? o, EventArgs e) { if (++n < 2) return; CompositionTarget.Rendering -= Frame; then(); } CompositionTarget.Rendering += Frame; InvalidateVisual(); }
+    /// <summary>Windows draws it, and nobody sees it.</summary>
+    void Unseen(bool on) { var v = on ? 1 : 0; foreach (var w in new[] { self, other }) DwmSetWindowAttribute(w, 13, ref v, 4); }
+    /// <summary>Under the taskbar for good, also when Windows brings the window to the front. Without the effect that Windows shows for new windows, and not in Alt + Tab.</summary>
+    static IntPtr Behind(Window w)
+    {
+        var h = new WindowInteropHelper(w).Handle; var off = 1; DwmSetWindowAttribute(h, 3, ref off, 4); SetLong(h, -20, (IntPtr)((long)GetLong(h, -20) | 0x80));
+        HwndSource.FromHwnd(h).AddHook((IntPtr _, int m, IntPtr _, IntPtr l, ref bool _) =>
+        {
+            if (m == 0x46 && (Marshal.ReadInt32(l, 32) & 4) == 0 && FindWindow("Shell_TrayWnd", null) is var bar && bar != IntPtr.Zero) Marshal.WriteIntPtr(l, 8, bar); return IntPtr.Zero; // WM_WINDOWPOSCHANGING: what it stands behind
+        });
+        return h;
+    }
+    void Move(double up)
+    {
+        var y = (int)Math.Round(place.Down + (place.Up - place.Down) * up); var all = BeginDeferWindowPos(2); void To(IntPtr w, int x, int top) { if (all != IntPtr.Zero && w != IntPtr.Zero) all = DeferWindowPos(all, w, IntPtr.Zero, x, top, 0, 0, 0x215); }
+        To(self, place.X, y); To(other, place.FaceX, y + place.FaceUp); if (all != IntPtr.Zero) EndDeferWindowPos(all); // both in one picture
+    }
     /// <summary>Something changed. Open, it shows at once; hidden, when there is time; while it moves, right after.</summary>
     void Stale()
     {
@@ -92,15 +119,15 @@ sealed class LauncherMenu : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { waiting = false; if (stale && !open && !ended) { Draw(); } }));
     }
 
-    /// <summary>Above the button, and never past the edge of the screen.</summary>
+    /// <summary>Above the button, and never past the edge of the screen. Down, it is as far below that the taskbar covers it with the picture of the person.</summary>
     void Stand()
     {
+        if (PresentationSource.FromVisual(this)?.CompositionTarget is not { } t) return; var scale = t.TransformToDevice.M11; double w = Width * scale, h = Height * scale, gap = 12 * scale, over = (face.Height / 2 - 2) * scale; (int X, int Up, int Down) p = (-20000, 0, (int)(gap + h + over));
 #if TEST
-        if (!Hooks.OnScreen) return;
+        if (Hooks.OnScreen)
 #endif
-        if (At is not { } a || PresentationSource.FromVisual(this)?.CompositionTarget is not { } t) return; var scale = t.TransformToDevice.M11; var area = SystemParameters.WorkArea; double w = Width * scale, h = Height * scale, gap = 12 * scale;
-        int x = (int)Math.Max(area.Left * scale + gap, Math.Min(area.Right * scale - gap - w, a.Left)), y = (int)(a.Top - gap - h); SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, 0x15);
-        if (face.IsLoaded) SetWindowPos(new WindowInteropHelper(face).Handle, IntPtr.Zero, (int)(x + ((Column + Wide) / 2 - face.Width / 2) * scale), (int)(y + (2 - face.Height / 2) * scale), 0, 0, 0x15);
+        if (At is { } a) { var area = SystemParameters.WorkArea; p = ((int)Math.Max(area.Left * scale + gap, Math.Min(area.Right * scale - gap - w, a.Left)), (int)(a.Top - gap - h), (int)(a.Top + over + 2)); }
+        place = (p.X, p.Up, p.Down, (int)(p.X + ((Column + Wide) / 2 - face.Width / 2) * scale), -(int)over); Move(slide.At);
     }
 
     void Keys(object sender, KeyEventArgs e)
@@ -146,7 +173,7 @@ sealed class LauncherMenu : Window
         if (!New(ref drawn, $"{Of(mine)}\n{apps.PinsReady} {v.Pins.Count} {Of(pinned)}\n{Of(recent)}")) return; Back(); last.Clear(); body.Children.Clear();
         if (mine.Count > 0) { Section(Head(Launcher.Mine, w => w.GoGroup(Launcher.Mine))); Section(Board(mine)); Gap(); }
         Section(Head("Pinned", w => w.GoShows()));
-        if (!apps.PinsReady) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; for (var i = 0; i < v.Pins.Count; i++) t.Children.Add(Ui.Waiting(78, 78).At(6, 8, 6, 8)); Section(t); }
+        if (!apps.PinsReady) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; for (var i = 0; i < v.Pins.Count; i++) t.Children.Add(Ui.Waiting(78, 52).At(6, 6, 6, 6)); Section(t); }
         else if (pinned.Count > 0) Section(Board(pinned));
         else
         {
@@ -166,7 +193,7 @@ sealed class LauncherMenu : Window
     }
     Button Row(Entry e)
     {
-        var ready = Ready(e); var name = Ui.Words(e.Name, 14).At(14, 0, 8); name.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Padding = new Thickness(14, 0, 8, 0), Content = Ui.Columns("auto * auto", Ui.Icon(e, 26), name, ready ? new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(4.5), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Accent) : null) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e, null); return b;
+        var ready = Ready(e); var name = Ui.Words(e.Name, 14).At(14, 0, 8); name.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Padding = new Thickness(14, 0, 8, 0), Content = Ui.Columns("auto * auto", Sign(e), name, ready ? new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(4.5), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Accent) : null) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e, null); return b;
     }
     Button LetterRow(string letter)
     {
@@ -203,12 +230,15 @@ sealed class LauncherMenu : Window
     void Back() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (open && !IsKeyboardFocusWithin) search.Focus(); }));
 
     WrapPanel Board(IEnumerable<Entry> l, bool last = false) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; /* whole pixels at 175% make three tiles a little wider than 270 */ foreach (var e in l) t.Children.Add(Tile(e, last)); return t; }
+    FrameworkElement Sign(Entry e) => Ui.Icon(e, TaskbarIcon, VisualTreeHelper.GetDpi(this).DpiScaleX);
+    /// <summary>On a screen with another scale the icons are made again for its pixels.</summary>
+    protected override void OnDpiChanged(DpiScale was, DpiScale now) { base.OnDpiChanged(was, now); drawn = listed = null; Stand(); Stale(); }
     bool Ready(Entry e) => e.Own != null && store.StatusOf(e.Own) == Status.UpdateReady;
-    static Grid Marked(FrameworkElement icon, bool ready, double up, double aside) { var g = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Children = { icon } }; if (ready) g.Children.Add(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(5.5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, up, aside, 0) }.Colour(Border.BackgroundProperty, Theme.Accent)); return g; }
+    static Grid Marked(FrameworkElement icon, bool ready) { var g = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Children = { icon } }; if (ready) g.Children.Add(new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, -4, 0) }.Colour(Border.BackgroundProperty, Theme.Accent)); return g; }
     FrameworkElement Tile(Entry e, bool recent)
     {
-        var ready = Ready(e); var name = Ui.Words(e.Name, 12.5); name.HorizontalAlignment = HorizontalAlignment.Center;
-        var b = new Button { Width = 90, Height = 94, Padding = new Thickness(2, 0, 2, 0), Content = Ui.Stack(Marked(Ui.Icon(e, 48), ready, -3, -9), name.At(0, 8)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
+        var ready = Ready(e); var name = Ui.Words(e.Name, 12); name.HorizontalAlignment = HorizontalAlignment.Center;
+        var b = new Button { Width = 90, Height = 64, Padding = new Thickness(5, 10, 5, 0), Content = Ui.Stack(Marked(Sign(e), ready), name.At(0, 5)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "Tile"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
     }
     void Right(Button b, Entry e, Action? forget) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e), forget, list: "Recent"));
 
@@ -257,6 +287,15 @@ sealed class PersonWindow : Window
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr w, int which);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr w, int which, IntPtr to);
     [DllImport("secur32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserNameEx(int kind, StringBuilder name, ref uint size);
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)] static extern int NetUserGetInfo(string? server, string user, int level, out IntPtr info);
+    [DllImport("netapi32.dll")] static extern int NetApiBufferFree(IntPtr info);
+    /// <summary>"Full name" of an account of this PC. Windows only gives the other one for accounts of a company.</summary>
+    static string FullName()
+    {
+        if (NetUserGetInfo(null, Environment.UserName, 10, out var p) != 0 || p == IntPtr.Zero) return ""; try { return Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, 3 * IntPtr.Size)) ?? ""; } finally { NetApiBufferFree(p); }
+    }
+    /// <summary>The first letter of the first name that there is.</summary>
+    internal static string Letter(params string[] names) => names.Select(n => n.Trim()).FirstOrDefault(n => n != "") is { } n ? n.Substring(0, char.IsSurrogatePair(n, 0) ? 2 : 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture) : "";
 
     public PersonWindow()
     {
@@ -286,7 +325,7 @@ sealed class PersonWindow : Window
 #if TEST
         return ("M", null); // nothing of the person at this PC belongs in a test
 #else
-        uint size = 256; var b = new StringBuilder((int)size); var name = GetUserNameEx(3, b, ref size) && b.Length > 0 ? b.ToString() : Environment.UserName; var letter = name.Trim() is { Length: > 0 } n ? n.Substring(0, 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture) : "";
+        uint size = 256; var b = new StringBuilder((int)size); var letter = Letter(GetUserNameEx(3, b, ref size) ? b.ToString() : "", FullName(), Environment.UserName);
         try
         {
             using var me = System.Security.Principal.WindowsIdentity.GetCurrent(); using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64); using var k = root.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{me.User}");

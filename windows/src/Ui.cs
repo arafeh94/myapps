@@ -141,15 +141,17 @@ static class Ui
             var s = new FormatConvertedBitmap((BitmapSource)i, PixelFormats.Bgr32, null, 0); var p = new byte[4]; s.CopyPixels(new Int32Rect(1, s.PixelHeight / 2, 1, 1), p, 4, 0); known(edges[a.Banner] = Color.FromRgb(p[2], p[1], p[0]));
         }, () => { if (!had) known(Theme.ColorOf(a)); }); return top;
     }
-    public static Border Icon(StoreApp a, double size) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), Math.Min(256, Monitors.Pixels(size))); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
+    public static Border Icon(StoreApp a, double size, double? scale = null) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), Math.Min(256, Pixels(size, scale))); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
     /// <summary>The icon of an app from this PC; when it has none, its first letter.</summary>
-    public static FrameworkElement Icon(LocalApp a, double size)
+    static int Pixels(double size, double? scale) => scale is { } s ? (int)Math.Round(size * s) : Monitors.Pixels(size);
+    public static FrameworkElement Icon(LocalApp a, double size, double? scale = null)
     {
         var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .2), VerticalAlignment = VerticalAlignment.Center };
         if (a.Icon == "") { var letter = Words(a.Name.Substring(0, 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture), size * .5, Theme.Muted, true); letter.HorizontalAlignment = HorizontalAlignment.Center; letter.VerticalAlignment = VerticalAlignment.Center; b.Child = letter; return b.Colour(Border.BackgroundProperty, Theme.Selected); }
-        var i = new Image { Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); b.Child = i; LocalApps.Show(a, Monitors.Pixels(size), s => i.Source = s); return b;
+        var i = new Image { Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); b.Child = i; LocalApps.Show(a, Pixels(size, scale), s => i.Source = s); return b;
     }
-    public static FrameworkElement Icon(Entry e, double size) => e.Own is { } a ? Icon(a, size) : Icon(e.Here!, size);
+    /// <param name="scale">Of the screen that shows it; without it the sharpest one counts.</param>
+    public static FrameworkElement Icon(Entry e, double size, double? scale = null) => e.Own is { } a ? Icon(a, size, scale) : Icon(e.Here!, size, scale);
     public static Image Shot(string path, string name, double height) { var i = new Image { Height = height, Stretch = Stretch.Uniform }.Named(name); RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); Show(path, 900, s => i.Source = s); return i; }
     public static Image Art(string name, double width) { var i = new Image { Source = new BitmapImage(new Uri($"pack://application:,,,/art/{name}.png")), Width = width }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); return i; }
     public static Border Code(string text, double size) => new Border { Width = size, Height = size, CornerRadius = new CornerRadius(14), Background = Brushes.White, Padding = new Thickness(size / 20), Child = new Image { Source = Qr.Picture(text) } }.Named("Scan code for " + text);

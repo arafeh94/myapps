@@ -25,13 +25,14 @@ static partial class Hooks
     static async Task Speed(Application app, Store s, StringBuilder text)
     {
         var pc = new LocalApps(); var list = new Launcher(s, pc); await pc.Renew(); foreach (var e in list.In(Launcher.Often).Take(8)) list.Pin(e, true); s.Settings.MenuRecent = true; Motion.On = true; text.AppendLine($"{list.All.Count} apps, {list.PinnedApps.Count} pinned, drawn by {(RenderCapability.Tier >> 16 == 2 ? "the graphics card" : "the processor")}");
-#if OLD
-        for (var i = 0; i < 6; i++) { LauncherMenu? m = null; var r = await Timed(app, () => { m = new LauncherMenu(s, list, null); m.Show(); }, Motion.Menu); text.AppendLine(Line(i == 0 ? "menu, first time" : "menu, again", r)); m!.Leave(); await Task.Delay(500); Native.GiveBackMemory(); }
-#else
-        var m = new LauncherMenu(s, list, null); m.Warm(); await Task.Delay(1500); for (var i = 0; i < 6; i++) { var r = await Timed(app, m.Open, Motion.Menu); text.AppendLine(Line(i == 0 ? "menu, first time" : "menu, again", r)); m.Leave(); await Task.Delay(500); }
+        var m = new LauncherMenu(s, list, null); m.Warm(); await Task.Delay(1500); for (var i = 0; i < 6; i++) { var r = await Timed(app, m.Open, Slide.Up); text.AppendLine(Line(i == 0 ? "menu, first time" : "menu, again", r)); m.Leave(); await Task.Delay(500); }
+        for (var i = 0; i < 6; i++)
+        {
+            var clock = Stopwatch.StartNew(); var steps = new List<double>(); Slide.Stepped = _ => steps.Add(clock.Elapsed.TotalMilliseconds); void Say(string what) { var gaps = steps.Zip(steps.Skip(1), (a, b) => b - a).ToList(); text.AppendLine($"{what}: first step after {steps[0]:0} ms, there after {steps.Last():0} ms, {steps.Count} steps, longest wait {gaps.Max():0} ms, over 25 ms: {gaps.Count(g => g > 25)}"); }
+            m.Open(); await Task.Delay(600); Say("menu slides up"); steps.Clear(); clock.Restart(); m.Leave(); await Task.Delay(500); Say("menu slides down"); Slide.Stepped = null;
+        }
         m.Open(); await Task.Delay(600); text.AppendLine(Line("to the long list, first time", await Timed(app, () => _ = Press(m, "List"), 300))); text.AppendLine(Line("to the icons", await Timed(app, () => _ = Press(m, "Icons"), 300))); text.AppendLine(Line("to the long list, again", await Timed(app, () => _ = Press(m, "List"), 300)));
-        var rows = All(m).OfType<LongList>().Single(); async void Down() { for (var i = 0; i < 90; i++) { rows.ScrollToVerticalOffset(rows.VerticalOffset + 60); await Task.Delay(10); } } text.AppendLine(Line("scrolling the long list", await Timed(app, Down, 1400))); m.Leave(); await Task.Delay(500); for (var i = 0; i < 2; i++) { text.AppendLine(Line("menu with the long list", await Timed(app, m.Open, Motion.Menu))); m.Leave(); await Task.Delay(500); } m.End(); s.Settings.MenuList = false;
-#endif
+        var rows = All(m).OfType<LongList>().Single(); async void Down() { for (var i = 0; i < 90; i++) { rows.ScrollToVerticalOffset(rows.VerticalOffset + 60); await Task.Delay(10); } } text.AppendLine(Line("scrolling the long list", await Timed(app, Down, 1400))); m.Leave(); await Task.Delay(500); for (var i = 0; i < 2; i++) { text.AppendLine(Line("menu with the long list", await Timed(app, m.Open, Slide.Up))); m.Leave(); await Task.Delay(500); } m.End(); s.Settings.MenuList = false;
         var me = new Account(); var w = new MainWindow(s, me, new AiForApps(s, me, new RelayLink()), list); text.AppendLine(Line("window, first time", await Timed(app, w.Show, Motion.Page)));
         foreach (var n in new[] { "Settings", "Apps", "Store", "Apps" }) text.AppendLine(Line("to " + n, await Timed(app, () => _ = Press(w, n), Motion.Page))); w.Close(); Motion.On = false;
     }

@@ -164,7 +164,7 @@ sealed class LocalApps
         try
         {
             Directory.CreateDirectory(Places.Data); using (var s = File.Create(FilePath)) new DataContractJsonSerializer(typeof(List<LocalApp>)).WriteObject(s, list);
-            var used = new HashSet<string>(list.Select(a => a.Icon), StringComparer.OrdinalIgnoreCase); if (Directory.Exists(IconFolder)) foreach (var f in Directory.GetFiles(IconFolder)) if (!used.Contains(Path.GetFileName(f))) File.Delete(f);
+            var used = new HashSet<string>(list.Select(a => a.Icon), StringComparer.OrdinalIgnoreCase); if (Directory.Exists(IconFolder)) foreach (var f in Directory.GetFiles(IconFolder)) if (!used.Contains(Path.GetFileNameWithoutExtension(f).Split('-')[0] + ".png")) File.Delete(f);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write(e); }
     }
@@ -189,7 +189,7 @@ sealed class LocalApps
             if (file && Sorts(a.Target)) try { var v = FileVersionInfo.GetVersionInfo(a.Target); if (a.Version == "" && a.Arguments == "") a.Version = v.FileMajorPart + v.FileMinorPart + v.FileBuildPart == 0 ? "" : $"{v.FileMajorPart}.{v.FileMinorPart}.{v.FileBuildPart}"; a.Maker = v.CompanyName?.Trim() ?? ""; } catch (IOException) { }
             a.Version = Sorting.Short(a.Version);
             string name; using (var h = System.Security.Cryptography.SHA1.Create()) name = BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes($"1|{a.Id}|{stamp}"))).Replace("-", "").Substring(0, 24) + ".png"; var path = Path.Combine(IconFolder, name);
-            if (File.Exists(path) || Picture(from[a.Id], path)) a.Icon = name;
+            if (File.Exists(path) || Picture(from[a.Id], path, 96)) a.Icon = name; if (a.Icon != "") foreach (var size in small) if (Sized(path, size) is var f && !File.Exists(f)) Picture(from[a.Id], f, size);
         }
         return list;
     }
@@ -223,12 +223,16 @@ sealed class LocalApps
         return l;
     }
 
+    // An icon is often drawn anew for each size. So the small ones are kept too, and what is shown is made from the nearest larger one, in one step.
+    static readonly int[] small = [32, 48];
+    static string Sized(string path, int size) => size >= 96 ? path : path.Substring(0, path.Length - 4) + "-" + size + ".png";
+    internal static string Nearest(string path, int pixels) { foreach (var size in small) if (size >= pixels && File.Exists(Sized(path, size))) return Sized(path, size); return path; }
     // Pictures are read once and kept while something shows them.
     static readonly Dictionary<string, WeakReference<BitmapSource>> pictures = [];
     public static async void Show(LocalApp a, int pixels, Action<BitmapSource> put)
     {
         if (a.Icon == "") return; var key = a.Icon + pixels; if (pictures.TryGetValue(key, out var r) && r.TryGetTarget(out var had)) { put(had); return; }
-        var i = await Task.Run(() => { try { var file = new Uri(Path.Combine(IconFolder, a.Icon)); var wide = BitmapFrame.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth; var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; if (wide > pixels) b.DecodePixelWidth = pixels; /* made small here, not again in every picture of the window */ b.UriSource = file; b.EndInit(); b.Freeze(); return b; } catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { return null; } });
+        var i = await Task.Run(() => { try { var file = new Uri(Nearest(Path.Combine(IconFolder, a.Icon), pixels)); var wide = BitmapFrame.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth; var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; if (wide > pixels) b.DecodePixelWidth = pixels; /* made small here, not again in every picture of the window */ b.UriSource = file; b.EndInit(); b.Freeze(); return b; } catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { return null; } });
         if (i != null) { pictures[key] = new(i); put(i); }
     }
 
@@ -292,9 +296,9 @@ sealed class LocalApps
     static string? Name(IShellItem2 i, uint how) => Text(i.GetDisplayName(how, out var p), p);
     static string? Say(IShellItem2 i, Key k) => Text(i.GetString(ref k, out var p), p);
 
-    static bool Picture(IShellItem2 item, string file)
+    static bool Picture(IShellItem2 item, string file, int size)
     {
-        const int size = 96; if (((IShellItemImageFactory)item).GetImage(new Extent { X = size, Y = size }, 0x4, out var bitmap) != 0) return false; var dc = GetDC(IntPtr.Zero); // 4: the icon, never a preview
+        if (((IShellItemImageFactory)item).GetImage(new Extent { X = size, Y = size }, 0x4, out var bitmap) != 0) return false; var dc = GetDC(IntPtr.Zero); // 4: the icon, never a preview
         try
         {
             var head = new Head { Size = 40 }; if (GetDIBits(dc, bitmap, 0, 0, null, ref head, 0) == 0 || head.Width <= 0) return false; var h = Math.Abs(head.Height);

@@ -16,7 +16,7 @@ namespace MyApps;
 
 /// <summary>
 /// The My Apps button in the corner of the taskbar. Windows has no way to put a button there, so this is a small window of our own that lies over an
-/// empty place of the taskbar and follows it. Nothing of Windows is changed: it only asks, as a screen reader does, where the buttons
+/// empty place of the taskbar and follows it. The taskbar owns it: when Start opens, Windows lifts the taskbar above everything, and the button goes with it. Nothing of Windows is changed: it only asks, as a screen reader does, where the buttons
 /// are. It stands in the left corner. When Start, Widgets or apps are there, it stands beside them. It is there as long as the taskbar is: only a full-screen app, a taskbar that slid away, or no room at all take it away.
 /// </summary>
 sealed class TaskButton : IDisposable
@@ -29,6 +29,7 @@ sealed class TaskButton : IDisposable
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint which);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr w);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr w);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int process);
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint how);
@@ -69,30 +70,56 @@ sealed class TaskButton : IDisposable
         return answered ? place : last is { } l && (l.Bar == b || l.Ago < TimeSpan.FromSeconds(2)) ? l.At : null;
     }
 
-    readonly Dispatcher ui = Dispatcher.CurrentDispatcher; readonly Door door; readonly AutoResetEvent wake = new(false); readonly Thread watch; readonly Happened hear; readonly IntPtr hook;
-    readonly Window window; readonly Border back, line; volatile bool stopped; IntPtr mine; bool over, down, open; Rect? now;
+    // A window that another program's window owns shares its line of keys and clicks. So the button has its own thread, which does nothing else: however busy My Apps is, the taskbar never waits for it.
+    readonly Dispatcher main = Dispatcher.CurrentDispatcher; Dispatcher? ui; readonly Door door; readonly AutoResetEvent wake = new(false); Happened? hear; IntPtr hook;
+    Window? window; Border? back, line; volatile bool stopped; volatile Tuple<Rect?, (double, double)?> now = new(null, null); IntPtr mine, owner; bool over, down, open; Color accent;
 
     /// <summary>The place of the button on the screen in pixels, or null while it is not there.</summary>
-    public Rect? Where => now;
+    public Rect? Where => now.Item1;
     /// <summary>The left of the button and the top of the taskbar: where the menu belongs.</summary>
-    public (double Left, double Top)? Anchor { get; private set; }
+    public (double Left, double Top)? Anchor => now.Item2;
 
+    /// <param name="door">Is asked in the thread that makes the button.</param>
     public TaskButton(Door door)
     {
-        this.door = door; var icon = Ui.Art("icon", 24); icon.VerticalAlignment = VerticalAlignment.Center;
-        line = new Border { Width = 16, Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) }; back = new Border { CornerRadius = new CornerRadius(5), Margin = new Thickness(2, 4, 2, 4), Child = new Grid { Children = { icon, line } } };
-        // Not quite transparent, or a click beside the picture would go to the taskbar.
-        var all = new Spot(() => ui.BeginInvoke(DispatcherPriority.Input, new Action(() => door.Invoke(Environment.TickCount)))) { Background = new SolidColorBrush(Color.FromArgb(1, 128, 128, 128)), Child = back }.Named("My Apps");
-        window = new Window { Title = "My Apps button", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = false, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 44, Height = 48, UseLayoutRounding = true, Content = all };
-        all.MouseEnter += (_, _) => { over = true; Paint(); }; all.MouseLeave += (_, _) => { over = down = false; door.Cancel(); Paint(); };
-        all.MouseLeftButtonDown += (_, e) => { down = true; door.Down(e.Timestamp); Paint(); }; all.MouseLeftButtonUp += (_, _) => { if (!down) return; down = false; Paint(); door.Up(); };
-        window.SourceInitialized += (_, _) => { mine = new WindowInteropHelper(window).Handle; SetLong(mine, -20, (IntPtr)((long)GetLong(mine, -20) | 0x08000000 | 0x80)); }; // it never takes the keyboard, and is not in Alt + Tab
-        window.Show(); Paint(); Theme.Changed += Paint; SystemEvents.UserPreferenceChanged += Repaint;
-        hear = (_, _, _, _, _, _, _) => wake.Set(); hook = SetWinEventHook(3, 3, IntPtr.Zero, hear, 0, 0, 0); // another window came to the front: the taskbar may be over us now
-        watch = new Thread(Watch) { IsBackground = true, Name = "Taskbar" }; watch.Start();
+        this.door = door; accent = Theme.Of(Theme.Accent); Theme.Changed += Colours; using var ready = new ManualResetEventSlim();
+        var t = new Thread(() =>
+        {
+            ui = Dispatcher.CurrentDispatcher; ui.UnhandledException += (_, e) => { Log.Write(e.Exception); e.Handled = true; }; // nothing here may stop the app
+            SystemEvents.UserPreferenceChanged += Repaint; hear = (_, _, _, _, _, _, _) => wake.Set(); hook = SetWinEventHook(3, 3, IntPtr.Zero, hear, 0, 0, 0); // another window came to the front
+            ready.Set(); Dispatcher.Run(); UnhookWinEvent(hook); SystemEvents.UserPreferenceChanged -= Repaint; GC.KeepAlive(hear);
+        }) { IsBackground = true, Name = "Taskbar button" }; t.SetApartmentState(ApartmentState.STA); t.Start(); ready.Wait();
+        new Thread(Watch) { IsBackground = true, Name = "Taskbar" }.Start();
     }
 
-    public bool Open { set { open = value; Paint(); } }
+    /// <summary>A new window for this taskbar. Windows takes it away together with the taskbar, when Explorer ends.</summary>
+    void Make(IntPtr bar)
+    {
+        if (stopped || owner == bar && window != null) return; Drop(); owner = bar;
+        line = new Border { Width = 16, Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 1) }; back = new Border { CornerRadius = new CornerRadius(5), Margin = new Thickness(2, 4, 2, 4), Child = new Grid { Children = { new TaskIcon(24), line } } };
+        // Not quite transparent, or a click beside the picture would go to the taskbar.
+        var all = new Spot(() => Tell(() => door.Invoke(Environment.TickCount))) { Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), Child = back }.Named("My Apps"); AutomationProperties.SetAutomationId(all, Mark);
+        var w = new Window { Title = "My Apps button", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = false, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 44, Height = 48, UseLayoutRounding = true, Content = all };
+        all.MouseEnter += (_, _) => { over = true; Paint(); }; all.MouseLeave += (_, _) => { over = down = false; Tell(door.Cancel); Paint(); };
+        all.MouseLeftButtonDown += (_, e) => { down = true; var at = e.Timestamp; Tell(() => door.Down(at)); Paint(); }; all.MouseLeftButtonUp += (_, _) => { if (!down) return; down = false; Paint(); Tell(door.Up); };
+        w.SourceInitialized += (_, _) => { mine = new WindowInteropHelper(w).Handle; SetLong(mine, -20, (IntPtr)((long)GetLong(mine, -20) | 0x08000000 | 0x80)); }; // it never takes the keyboard, and is not in Alt + Tab
+        new WindowInteropHelper(w).Owner = bar; window = w; w.Show(); Paint();
+    }
+    /// <summary>Its taskbar is gone, or there is another one.</summary>
+    void Drop() { var w = window; window = null; back = line = null; over = down = false; mine = owner = IntPtr.Zero; now = new(null, null); try { w?.Close(); } catch (InvalidOperationException) { } } // Windows may have taken it away already
+    void Tell(Action a) => main.BeginInvoke(DispatcherPriority.Normal, a);
+    void Here(Action a) => ui!.BeginInvoke(DispatcherPriority.Send, a);
+    /// <summary>What a screen reader knows our button by. The taskbar lists the windows that it owns among its buttons, and the button must not make room for itself.</summary>
+    const string Mark = "MyAppsCornerButton";
+
+    public bool Open { set => Here(() => { open = value; Paint(); }); }
+#if TEST
+    /// <summary>For tests: another taskbar, a place more to the right, and the pointer over it.</summary>
+    internal static IntPtr? OtherBar; internal static double Aside; internal void Hover(bool on) => Here(() => { over = on; Paint(); }); internal (IntPtr Window, IntPtr Owner) Handles => (mine, owner);
+    static IntPtr Bar() => OtherBar ?? FindWindow("Shell_TrayWnd", null);
+#else
+    static IntPtr Bar() => FindWindow("Shell_TrayWnd", null);
+#endif
     /// <summary>A border that a screen reader knows as a button, and can press.</summary>
     internal sealed class Spot(Action press) : Border
     {
@@ -107,22 +134,23 @@ sealed class TaskButton : IDisposable
         }
         void Press() => press();
     }
-    void Repaint(object sender, UserPreferenceChangedEventArgs e) => ui.BeginInvoke(new Action(Paint));
+    void Colours() { var c = Theme.Of(Theme.Accent); Here(() => { accent = c; Paint(); }); }
+    void Repaint(object sender, UserPreferenceChangedEventArgs e) => Here(Paint);
     static bool LightBar { get { using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"); return k?.GetValue("SystemUsesLightTheme") is 1; } }
     void Paint()
     {
-        var light = LightBar; var strength = down ? .5 : open || over ? 1 : 0; back.Background = new SolidColorBrush(Color.FromArgb((byte)((light ? 0xB0 : 0x18) * strength), 255, 255, 255));
-        line.Background = open ? new SolidColorBrush(light ? Color.FromRgb(0x0F, 0x6C, 0xBD) : Theme.Of(Theme.Accent)) : null;
+        if (back == null || line == null) return; var light = LightBar; var strength = down ? .5 : open || over ? 1 : 0; back.Background = new SolidColorBrush(Color.FromArgb((byte)((light ? 0xB0 : 0x18) * strength), 255, 255, 255));
+        line.Background = open ? new SolidColorBrush(light ? Color.FromRgb(0x0F, 0x6C, 0xBD) : accent) : null;
     }
 
     public void Dispose()
     {
-        stopped = true; wake.Set(); UnhookWinEvent(hook); SystemEvents.UserPreferenceChanged -= Repaint; Theme.Changed -= Paint; window.Close(); GC.KeepAlive(hear);
+        if (stopped) return; stopped = true; wake.Set(); Theme.Changed -= Colours; now = new(null, null); Here(() => { Drop(); ui!.BeginInvokeShutdown(DispatcherPriority.Background); });
     }
 
     // From here on in its own thread: a taskbar that answers slowly must not hold up the window.
     IntPtr bar; AutomationElement? start; Rect startAt; List<Rect> taken = []; DateTime looked; (Rect Bar, Rect? At, DateTime When)? last; string? problem; (IntPtr Window, string Program) named;
-    static readonly System.Windows.Automation.Condition buttons = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), isStart = new PropertyCondition(AutomationElement.AutomationIdProperty, "StartButton");
+    static readonly System.Windows.Automation.Condition buttons = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new NotCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, System.Diagnostics.Process.GetCurrentProcess().Id)), new NotCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, Mark))), isStart = new PropertyCondition(AutomationElement.AutomationIdProperty, "StartButton");
     static IntPtr RootAt(double x, double y) => GetAncestor(WindowFromPoint(new Dot { X = (int)x, Y = (int)y }), 2);
 
     void Watch()
@@ -131,9 +159,11 @@ sealed class TaskButton : IDisposable
         while (!stopped)
         {
             Rect? to = null; try { to = Look(); } catch (Exception e) { Note(e); } // nothing here may stop the app
+            if (owner != IntPtr.Zero && (!IsWindow(owner) || !IsWindow(mine))) Here(Drop);
+            var b = bar; if (b != IntPtr.Zero && (owner != b || mine == IntPtr.Zero)) { Here(() => Make(b)); shown = null; anchor = (0, 0); if (wake.WaitOne(20)) { } continue; } // the first time, and after Explorer started again
             var a = to is { } p ? (p.Left, p.Top) : ((double, double)?)null;
-            if (to != shown || a != anchor) { shown = to; anchor = a; ui.BeginInvoke(DispatcherPriority.Send, new Action(() => Put(to, a))); }
-            else if (to is { } r && RootAt(r.Left + r.Width / 2, r.Top + r.Height / 2) is var at && at != mine && at == bar) ui.BeginInvoke(DispatcherPriority.Send, new Action(() => { if (!stopped) SetWindowPos(mine, (IntPtr)(-1), 0, 0, 0, 0, 0x13); }));
+            if (to != shown || a != anchor) { shown = to; anchor = a; Here(() => Put(to, a)); }
+            else if (to is { } r && RootAt(r.Left + r.Width / 2, r.Top + r.Height / 2) is var at && at != mine && at == bar) Here(() => { if (!stopped && mine != IntPtr.Zero) SetWindowPos(mine, (IntPtr)(-1), 0, 0, 0, 0, 0x13); });
             wake.WaitOne(100);
         }
     }
@@ -141,7 +171,7 @@ sealed class TaskButton : IDisposable
 
     Rect? Look()
     {
-        var b = FindWindow("Shell_TrayWnd", null); if (b == IntPtr.Zero || Monitors.Window(b) is not { } whole || Monitors.Of(b) is not { } screen) { start = null; last = null; return null; }
+        var b = Bar(); if (b == IntPtr.Zero || Monitors.Window(b) is not { } whole || Monitors.Of(b) is not { } screen) { bar = IntPtr.Zero; start = null; last = null; return null; }
         if (b != bar) { bar = b; start = null; last = null; }
         var full = Full(screen.All); var answered = false; Rect? place = null; var before = last is { } l ? (l.Bar, l.At, DateTime.UtcNow - l.When) : ((Rect, Rect?, TimeSpan)?)null;
         if (!full) try { answered = Ask(whole, out place); } catch (Exception e) { start = null; Note(e); } // Explorer is busy, or Start is just opening
@@ -179,7 +209,11 @@ sealed class TaskButton : IDisposable
 
     void Put(Rect? to, (double, double)? anchor)
     {
-        if (stopped) return; now = to; Anchor = anchor;
+        if (stopped || mine == IntPtr.Zero) return;
+#if TEST
+        if (to is { } was) to = Rect.Offset(was, Aside, 0);
+#endif
+        now = new(to, anchor);
         if (to is { } r) SetWindowPos(mine, (IntPtr)(-1), (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height, 0x50); else SetWindowPos(mine, IntPtr.Zero, 0, 0, 0, 0, 0x97); // shown without taking the keyboard, or hidden
     }
 }

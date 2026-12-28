@@ -135,7 +135,7 @@ static class Glass
         w.Colour(System.Windows.Controls.Control.BackgroundProperty, brush);
         void Put()
         {
-            if (new WindowInteropHelper(w).Handle is var h && h == IntPtr.Zero) return; int dark = SystemParameters.HighContrast ? 0 : 1, round = 2, kind = Theme.Clear ? 3 : 1, edge = Theme.EdgeOfWindow;
+            if (new WindowInteropHelper(w).Handle is var h && h == IntPtr.Zero) return; int dark = SystemParameters.HighContrast ? 0 : 1, round = 2, kind = Theme.Clear ? 3 : 1, edge = moves ? Theme.EdgeOfFrame : Theme.EdgeOfWindow;
             DwmSetWindowAttribute(h, 20, ref dark, 4); DwmSetWindowAttribute(h, 33, ref round, 4); DwmSetWindowAttribute(h, 34, ref edge, 4);
             if (BuiltIn) { DwmSetWindowAttribute(h, 38, ref kind, 4); return; }
             // Older ones: the strong blur drags behind a window that is moved, so only the menu has it.
