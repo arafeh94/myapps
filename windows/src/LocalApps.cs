@@ -168,10 +168,9 @@ sealed class LocalApps
 
     static List<LocalApp> Read()
     {
-        var real = true;
 #if TEST
         // A test must not depend on this PC, and must not open anything of it.
-        var given = Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "start.txt"); real = Environment.GetEnvironmentVariable("MYAPPS_TEST_APPS") == "real";
+        var given = Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "start.txt"); var real = Environment.GetEnvironmentVariable("MYAPPS_TEST_APPS") == "real";
         if (!real) return File.Exists(given) ? Sorting.Sort(File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 5).Select(l => new StartItem(l[0], l[1], l[2], l[3], l[4])), File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 6).ToDictionary(l => l[0], l => long.Parse(l[5])), Listed()) : [];
 #endif
         var items = new List<StartItem>(); var from = new Dictionary<string, IShellItem2>(StringComparer.OrdinalIgnoreCase);

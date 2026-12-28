@@ -26,6 +26,8 @@ namespace MyApps;
 /// </summary>
 static partial class Hooks
 {
+    /// <summary>Only for the look at the real taskbar.</summary>
+    public static bool OnScreen;
     /// <summary>What the window shows, for run.py: page.txt in the test's folder.</summary>
     public static string Page { set => File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "page.txt"), value); }
     public static Action<string>? Browser = url => _ = At("browser", url);
@@ -55,7 +57,7 @@ static partial class Hooks
                 case "account": Drive(async (a, s) => await AccountPages(a, s, args[3], text)); break;
                 case "shots": Drive(async (a, s) => await Shots(a, s, args[3], text)); break;
                 case "apps": Drive(async (_, _) => { var l = new LocalApps(); var t = System.Diagnostics.Stopwatch.StartNew(); await l.Renew(); text.AppendLine($"{l.Apps!.Count} apps in {t.ElapsedMilliseconds} ms"); foreach (var a in l.Apps) text.AppendLine($"{a.Group}|{a.Name}|{a.Target}|{a.Arguments}|{a.Id}|{a.Version}|{a.Listed}|{a.Used}|{a.Prompt}|{a.Size}|{a.Maker}"); }); break;
-                case "taskbar": Drive(async (_, _) => await OnTaskbar(args[3], text)); break;
+                case "taskbar": Drive(async (_, s) => await OnTaskbar(s, args[3], text)); break;
                 case "ai-unit": AiUnit(args[3], text); break;
                 case "ai": Drive(async (a, s) => await Ai(a, s, args[3], text)); break;
                 case "ai-relay": Drive(async (_, _) => await AiRelay(text)); break;
@@ -249,11 +251,13 @@ static partial class Hooks
         await me.SignIn(default); await At("phone", null, "ann"); await me.Refresh(); await At("sign-out-others", null, "ann"); await Until("signed out from the phone", () => !me.SignedIn); await me.SignIn(default); w.GoAccount(); await me.SignOut(); Is(me.SignedIn, false, "out"); text.AppendLine("ok signing out"); w.Close(); s.Settings.Save();
     }
     /// <summary>The one thing that shows on the screen: the button on the real taskbar for a few seconds, and pictures of it.</summary>
-    static async Task OnTaskbar(string folder, StringBuilder text)
+    static async Task OnTaskbar(Store s, string folder, StringBuilder text)
     {
         var pressed = 0; using var b = new TaskButton(() => pressed++); void Picture(string name, Rect r) { using var p = new System.Drawing.Bitmap((int)r.Width, (int)r.Height); using (var g = System.Drawing.Graphics.FromImage(p)) g.CopyFromScreen((int)r.Left, (int)r.Top, 0, 0, p.Size); p.Save(Path.Combine(folder, name + ".png")); }
         await Until("a place", () => b.Where != null); await Task.Delay(400); var at = b.Where!.Value; text.AppendLine($"at {at}, start and top {b.Anchor}"); Picture("taskbar", new Rect(at.Left - 200, at.Top, 1100, at.Height));
         b.Open = true; await Task.Delay(200); Picture("taskbar-open", new Rect(at.Left - 200, at.Top, 1100, at.Height));
+        OnScreen = true; var list = new Launcher(s, new LocalApps()); await Until("the apps", () => list.Ready); await Task.Delay(300); var m = new LauncherMenu(s, list, b.Anchor); m.Show(); await Task.Delay(900); var scale = PresentationSource.FromVisual(m)!.CompositionTarget.TransformToDevice.M11; var corner = m.PointToScreen(new Point()); text.AppendLine($"menu at {corner}, {m.ActualWidth * scale:0} x {m.ActualHeight * scale:0}, active {m.IsActive}");
+        Picture("menu-real", new Rect(corner.X - 60, corner.Y - 60, m.ActualWidth * scale + 120, at.Bottom - corner.Y + 60)); m.Close(); b.Open = false; OnScreen = false;
         using var me = System.Diagnostics.Process.GetCurrentProcess(); var cpu = me.TotalProcessorTime; await Task.Delay(5000); me.Refresh(); text.AppendLine($"processor {(me.TotalProcessorTime - cpu).TotalMilliseconds / 50:0.00}% of one core"); text.AppendLine($"still at {b.Where}");
     }
     static Task Slow(bool on) => Control(on ? "slow" : "fast");

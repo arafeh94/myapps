@@ -56,6 +56,13 @@ npm package `jsqr` to have the scan codes read back too.
 
 The app targets SDK 36 on purpose: see the comment in `app/build.gradle.kts`.
 
+## The launcher in the Windows store
+
+Home shows what the Start menu has, without uninstallers, help pages and doubles; one click opens an app. The list is read in the background and kept in
+`%LOCALAPPDATA%\MyApps\apps.json`. "Often used" is what Windows itself counts; My Apps keeps no history. Command prompts with something set up are only in the search.
+Apps that did not come from the store are removed by Windows, on its own page. The button next to Start (Windows 11, off until switched on in Settings) is
+a small window of My Apps over the taskbar: nothing goes into Explorer. It hides with the taskbar and when there is no free place.
+
 ## How the Windows store installs
 
 Everything is for one user, in `%LOCALAPPDATA%\Programs`, without admin rights. `publish.py` signs a short text for each release

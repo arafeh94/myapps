@@ -28,17 +28,18 @@ sealed class LauncherMenu : Window
         Closing += (_, _) => closing = true; Deactivated += (_, _) => Leave(); PreviewKeyDown += Keys; Loaded += (_, _) => search.Focus(); store.Changed += Draw; apps.Changed += Draw; Theme.Changed += Draw; Closed += (_, _) => { store.Changed -= Draw; apps.Changed -= Draw; Theme.Changed -= Draw; };
         apps.Look(); Draw();
 #if TEST
-        Hooks.Hide(this);
+        if (Hooks.OnScreen) ShowActivated = false; else Hooks.Hide(this);
 #endif
     }
 
     /// <summary>Above the taskbar, in the middle over Start, and never past the edge of the screen.</summary>
     void Stand()
     {
-#if !TEST
+#if TEST
+        if (!Hooks.OnScreen) return;
+#endif
         if (anchor is not { } a || PresentationSource.FromVisual(this)?.CompositionTarget is not { } t) return; var scale = t.TransformToDevice.M11; var area = SystemParameters.WorkArea; double w = ActualWidth * scale, h = ActualHeight * scale, gap = 12 * scale;
         SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, (int)Math.Max(area.Left * scale + gap, Math.Min(area.Right * scale - gap - w, a.Middle - w / 2)), (int)(a.Top - gap - h), 0, 0, 0x15);
-#endif
     }
     public void Leave() { if (closing) return; closing = true; Close(); }
 
@@ -69,7 +70,7 @@ sealed class LauncherMenu : Window
         if (mine.Count > 0) { body.Children.Add(Head("My apps", true)); body.Children.Add(Board(mine)); }
         if (mine.Count > 0 && v.MenuPinned) body.Children.Add(Ui.Rule().At(16, 10, 16, 12));
         if (v.MenuPinned || mine.Count == 0) body.Children.Add(Head(v.MenuPinned ? "Pinned" : "", mine.Count == 0));
-        if (!apps.Ready && v.MenuPinned) { var t = new Tiles(98, 9); for (var i = 0; i < 16; i++) t.Children.Add(Ui.Waiting(80)); body.Children.Add(t); }
+        if (!apps.PinsReady && v.MenuPinned) { var t = new Tiles(98, 9); for (var i = 0; i < 16; i++) t.Children.Add(Ui.Waiting(80)); body.Children.Add(t); }
         else if (pinned.Count > 0) body.Children.Add(Board(pinned)); else if (v.MenuPinned) body.Children.Add(Ui.Words("Pin an app from its details, and it shows here.", 14, Theme.Muted, wrap: true).At(16, 4, 0, 8));
     }
     Tiles Board(IEnumerable<Entry> l) { var t = new Tiles(98, 9, 4); foreach (var e in l) t.Children.Add(Tile(e)); return t; }

@@ -58,10 +58,12 @@ sealed class Launcher
     // Pins are for the menu, and stay on this PC. Until the person changes one, the most used apps are there.
     List<string> Pins()
     {
-        if (store.Settings.Pins is { } p) return p; if (!Ready || store.Apps == null && !store.Offline) return [];
+        if (store.Settings.Pins is { } p) return p; if (!PinsReady) return [];
         store.Settings.Pins = All.Where(e => e.Own == null && Shown(e) && e.Here!.Used > 0).OrderByDescending(e => e.Here!.Used).Take(Pinned).Select(e => e.Key).ToList(); store.Settings.Save(); return store.Settings.Pins;
     }
     public List<Entry> PinnedApps => Pins().Select(Find).Where(e => e != null).Select(e => e!).ToList();
+    /// <summary>False while the first ones are still to be chosen.</summary>
+    public bool PinsReady => Ready && (store.Settings.Pins != null || store.Apps != null || store.Offline);
     public bool IsPinned(Entry e) => Pins().Contains(e.Key);
     public void Pin(Entry e, bool on) { var p = Pins(); p.Remove(e.Key); if (on) p.Add(e.Key); store.Settings.Pins = p; store.Settings.Save(); Changed?.Invoke(); }
 
