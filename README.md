@@ -59,7 +59,7 @@ The app targets SDK 36 on purpose: see the comment in `app/build.gradle.kts`.
 ## The launcher in the Windows store
 
 Home shows what the Start menu has, without uninstallers, help pages and doubles; one click opens an app. The list is read in the background and kept in
-`%LOCALAPPDATA%\MyApps\apps.json`. "Often used" is what Windows itself counts; My Apps keeps no history. Command prompts with something set up are only in the search.
+`%LOCALAPPDATA%\MyApps\apps.json`. "Often used" is what Windows itself counts; My Apps keeps no history. Nothing is pinned by itself, and Settings, What shows, hides apps and groups. Command prompts with something set up are only in the search.
 Apps that did not come from the store are removed by Windows, on its own page. The button next to Start (Windows 11, off until switched on in Settings) is
 a small window of My Apps over the taskbar: nothing goes into Explorer. It hides with the taskbar and when there is no free place.
 

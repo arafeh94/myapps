@@ -34,7 +34,8 @@ sealed partial class MainWindow
     AiView? aiPage;
     internal bool InAi => aiPage != null;
     void OpenAi() { aiPage = new AiView(this); Draw(true); }
-    void CloseAi() { aiPage?.Dispose(); aiPage = null; }
+    /// <summary>Back to Settings itself, from any page inside it.</summary>
+    void CloseAi() { aiPage?.Dispose(); aiPage = null; choosing = false; }
 
     FrameworkElement AiRow()
     {

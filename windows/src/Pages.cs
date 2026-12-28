@@ -84,7 +84,7 @@ sealed partial class MainWindow
     }
 
     static T Middle<T>(T e) where T : FrameworkElement { e.HorizontalAlignment = HorizontalAlignment.Center; return e; }
-    void AskUninstall(StoreApp a)
+    internal void AskUninstall(StoreApp a)
     {
         var keep = Ui.Button("Keep", "Soft", Dismiss, "Keep"); var text = Ui.Words($"{a.Name} is removed from this PC. What you made with it stays.", 15, Theme.Muted, wrap: true).At(0, 8, 0, 22); text.MaxWidth = 340; text.HorizontalAlignment = HorizontalAlignment.Left;
         Ask(Ui.Stack(Ui.Heading($"Uninstall {a.Name}?", 20), text, Ui.Row(Ui.Button("Uninstall", "Strong", () => { Dismiss(); _ = store.Uninstall(a); }, "Uninstall"), keep.At(12))), keep);
@@ -127,9 +127,10 @@ sealed partial class MainWindow
     UIElement SettingsPage()
     {
         var v = store.Settings; var s = Body(); s.Margin = new Thickness(32, 14, 32, 24); Border Card(UIElement e) => Ui.Box(e, 0).At(0, 0, 0, 6);
+        s.Children.Add(Ui.Heading("Apps", 15).At(0, 10, 0, 10)); s.Children.Add(Card(ShowsRow()));
         if (TaskButton.Possible)
         {
-            s.Children.Add(Ui.Heading("Menu next to Start", 15).At(0, 10, 0, 10)); s.Children.Add(Card(Choice("Show My Apps next to Start", "One click opens the menu, a second click closes it", v.TaskButton, x => { v.TaskButton = x; v.ApplyStartup(); })));
+            s.Children.Add(Ui.Heading("Menu next to Start", 15).At(0, 24, 0, 10)); s.Children.Add(Card(Choice("Show My Apps next to Start", "One click opens the menu, a second click closes it", v.TaskButton, x => { v.TaskButton = x; v.ApplyStartup(); })));
             Border? picture = null; var pictureAt = new Grid(); void Picture() { pictureAt.Children.Clear(); pictureAt.Children.Add(picture = MenuPicture()); }
             ToggleButton Part(string name, bool on, Action<bool> set) { var b = Choice(name, "", on, x => { set(x); Picture(); }, 57); b.Tag = "bare"; return b; }
             var parts = Ui.Stack(Ui.Words("What the menu shows", 15).At(22, 20, 22, 6), Lines([Part("My apps first", v.MenuMine, x => v.MenuMine = x), Part("Pinned apps", v.MenuPinned, x => v.MenuPinned = x), Part("Store and updates", v.MenuStore, x => v.MenuStore = x)], 22)).At(0, 0, 0, 10);

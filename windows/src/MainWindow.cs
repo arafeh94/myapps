@@ -20,8 +20,8 @@ sealed partial class MainWindow : Window
 {
     readonly Store store; readonly Account account; readonly AiForApps ai; readonly Launcher apps;
     readonly TextBox search; readonly Button maximise; readonly ContentControl page = new() { IsTabStop = false }, commands = new() { IsTabStop = false, VerticalAlignment = VerticalAlignment.Center }; readonly Grid frame = new(), top = new(), work = new();
-    readonly StackPanel groups = new(); readonly RadioButton[] places; readonly Border badge, pane; readonly TextBlock badgeText, crumb, aside; readonly Dictionary<string, (RadioButton Button, TextBlock Count)> shownGroups = [];
-    readonly Border message; readonly TextBlock messageText; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
+    readonly StackPanel groups = new(); readonly RadioButton[] places; readonly Border badge, pane; readonly TextBlock badgeText, crumb, aside; readonly Pick sort = new("Sort"); readonly Dictionary<string, (RadioButton Button, TextBlock Count)> shownGroups = [];
+    readonly Border message; readonly TextBlock messageText; readonly Button undo; Action? undone; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
     internal Launcher Apps => apps;
     Place place; string group = Launcher.Everything, category = "All"; string? openApp; ScrollViewer? scroll; IInputElement? before; string? wanted; bool clearing; const double Side = 228, Details = 360;
@@ -46,7 +46,7 @@ sealed partial class MainWindow : Window
         search = Field("Search apps and the store", out var box); search.TextChanged += (_, _) => { if (clearing || !search.IsKeyboardFocusWithin && search.Text == "") return; if (place != Place.Home) { place = Place.Home; CloseAi(); } openApp = wanted = null; Draw(true); };
         search.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && search.Text.Trim() != "") { OpenFirst(); e.Handled = true; } else if (e.Key == Key.Down) { (Find(page, _ => true))?.Focus(); e.Handled = true; } };
         var line = new Grid { Margin = new Thickness(16, 12, 16, 0) }; line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(.42, GridUnitType.Star), MinWidth = 250, MaxWidth = 356 }); line.Children.Add(path); line.Children.Add(box.At(12).Cell(1));
-        aside = Ui.Words("", 14, Theme.Muted); aside.VerticalAlignment = VerticalAlignment.Center; var head = Ui.Columns("* auto", commands, aside.At(16)).At(16, 0, 16); head.Height = 56; commands.HorizontalAlignment = HorizontalAlignment.Left;
+        aside = Ui.Words("", 14, Theme.Muted); aside.VerticalAlignment = VerticalAlignment.Center; sort.Options = () => Launcher.Orders.ToList(); sort.Picked = o => { this.apps.SortBy(o.Key); home.ScrollToTop(); }; sort.Click += (_, _) => OpenList(sort); var head = Ui.Columns("* auto auto", commands, aside.At(16), sort.At(16)).At(16, 0, 16); head.Height = 56; commands.HorizontalAlignment = HorizontalAlignment.Left;
 
         badgeText = Ui.Words("", 11, Theme.OnAccent, true); badgeText.HorizontalAlignment = HorizontalAlignment.Center; badgeText.VerticalAlignment = VerticalAlignment.Center;
         badge = new Border { MinWidth = 18, Height = 18, CornerRadius = new CornerRadius(9), Padding = new Thickness(4, 0, 4, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Child = badgeText }.Colour(Border.BackgroundProperty, Theme.Alert);
@@ -59,8 +59,9 @@ sealed partial class MainWindow : Window
         work.ColumnDefinitions.Add(new ColumnDefinition()); work.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); work.Children.Add(page); work.Children.Add(pane.Cell(1)); work.SizeChanged += (_, _) => Fit();
 
         messageText = Ui.Words("", 15, Theme.Background, wrap: true); AutomationProperties.SetLiveSetting(messageText, AutomationLiveSetting.Assertive);
-        message = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(20, 12, 20, 13), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24), Visibility = Visibility.Collapsed, Child = messageText }.Colour(Border.BackgroundProperty, Theme.Text);
-        messageTime.Tick += (_, _) => { messageTime.Stop(); message.Visibility = Visibility.Collapsed; };
+        undo = Ui.Button("Undo", "Plain", () => { var u = undone; HideMessage(); u?.Invoke(); }, "Undo").At(24); undo.FontSize = 15; undo.FontWeight = FontWeights.Bold; undo.VerticalAlignment = VerticalAlignment.Center; undo.Colour(ForegroundProperty, Theme.Background);
+        message = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(20, 12, 20, 13), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24), Visibility = Visibility.Collapsed, Child = Ui.Columns("* auto", messageText, undo) }.Colour(Border.BackgroundProperty, Theme.Text);
+        messageTime.Tick += (_, _) => HideMessage();
 
         foreach (var h in new[] { new GridLength(44), GridLength.Auto, GridLength.Auto, new GridLength(1), new GridLength(1, GridUnitType.Star) }) frame.RowDefinitions.Add(new RowDefinition { Height = h }); frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Side) }); frame.ColumnDefinitions.Add(new ColumnDefinition());
         frame.Children.Add(titleBar.Cell(0, 0, 2)); frame.Children.Add(line.Cell(0, 1, 2)); frame.Children.Add(head.Cell(0, 2, 2)); frame.Children.Add(Ui.Rule().Cell(0, 3, 2)); frame.Children.Add(rail.Cell(0, 4)); frame.Children.Add(work.Cell(1, 4)); frame.Children.Add(message.Cell(1, 4));
@@ -127,7 +128,7 @@ sealed partial class MainWindow : Window
         else if (top.Children.Count > 1) { }
         else if (e.Key == Key.Escape && search.Text != "") { search.Text = ""; e.Handled = true; }
         else if ((e.Key == Key.Escape || alt) && openApp != null) { CloseDetails(); e.Handled = true; }
-        else if ((e.Key == Key.Escape || alt) && aiPage != null) { Go(Place.Settings); e.Handled = true; }
+        else if ((e.Key == Key.Escape || alt) && (aiPage != null || choosing)) { Go(Place.Settings); e.Handled = true; }
         else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { search.Focus(); search.SelectAll(); e.Handled = true; }
         else if (e.Key == Key.F5) { _ = store.Refresh(); apps.Look(0); e.Handled = true; }
     }
@@ -147,7 +148,7 @@ sealed partial class MainWindow : Window
         if (a != null) OpenApp(a); else if (!store.Loading && !store.Offline) wanted = null;
     }
     void OpenDetails(Entry e) { openApp = e.Key; Draw(); FocusDetails(); }
-    void CloseDetails() { var name = Current() is { } a ? a.Name : Here()?.Name; openApp = null; Draw(); if (name != null) (Find(page, c => AutomationProperties.GetName(c) is var n && (n == "Details of " + name || n == name)))?.Focus(); }
+    void CloseDetails() { var name = Current() is { } a ? a.Name : Here()?.Name; openApp = null; Draw(); if (name != null) (Find(page, c => AutomationProperties.GetName(c) == name))?.Focus(); }
     void FocusDetails() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (openApp != null && pane.Child is DependencyObject o) Find(o, _ => true)?.Focus(); }));
 
     /// <summary>The app of the store whose details are open, or null.</summary>
@@ -179,7 +180,7 @@ sealed partial class MainWindow : Window
         if (place == Place.Home) { DrawHome(fresh); scroll = home; if (page.Content != home) page.Content = home; }
         else
         {
-            UIElement body = aiPage != null ? aiPage : place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && (store.Apps == null || place == Place.Store) ? OfflinePage() : store.Apps == null ? WaitingPage() : place == Place.Updates ? UpdatesPage() : StorePage();
+            UIElement body = aiPage != null ? aiPage : place == Place.Account ? AccountPage() : place == Place.Settings ? choosing ? ShowsPage() : SettingsPage() : store.Offline && !store.Loading && (store.Apps == null || place == Place.Store) ? OfflinePage() : store.Apps == null ? WaitingPage() : place == Place.Updates ? UpdatesPage() : StorePage();
             scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over"); page.Content = scroll;
             if (offset > 0) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
         }
@@ -194,20 +195,22 @@ sealed partial class MainWindow : Window
     void Tick(string id) { if (live.TryGetValue(id, out var l)) foreach (var u in l) u(); }
     void Live(StoreApp a, Action update) { if (!live.TryGetValue(a.Id, out var l)) live[a.Id] = l = []; l.Add(update); update(); }
 
-    internal void Say(string text)
+    void HideMessage() { messageTime.Stop(); message.Visibility = Visibility.Collapsed; undone = null; }
+    internal void Say(string text) => Say(text, null);
+    void Say(string text, Action? back)
     {
-        messageText.Text = text; message.Visibility = Visibility.Visible; messageTime.Stop(); messageTime.Start();
+        undone = back; undo.Visibility = back == null ? Visibility.Collapsed : Visibility.Visible; messageText.Text = text; message.Visibility = Visibility.Visible; messageTime.Stop(); messageTime.Start();
         (UIElementAutomationPeer.FromElement(messageText) ?? UIElementAutomationPeer.CreatePeerForElement(messageText))?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     /// <summary>Lays a card over everything until it is answered. Escape closes it.</summary>
-    void Ask(UIElement card, Button first)
+    void Ask(UIElement card, Control first)
     {
         var box = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(28), Child = card, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Edge);
         Over(box, new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)), first);
     }
     /// <summary>Something on top of the window. A click beside it closes it.</summary>
-    void Over(UIElement card, Brush behind, Button? first, bool rest = true)
+    void Over(UIElement card, Brush behind, Control? first, bool rest = true)
     {
         Dismiss(); before = Keyboard.FocusedElement; var shade = new Border { Background = behind }; shade.MouseLeftButtonDown += (_, _) => Dismiss();
         var over = new Grid(); over.Children.Add(shade); over.Children.Add(card); KeyboardNavigation.SetTabNavigation(over, KeyboardNavigationMode.Cycle); KeyboardNavigation.SetControlTabNavigation(over, KeyboardNavigationMode.Cycle);

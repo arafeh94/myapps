@@ -50,7 +50,7 @@ static class Ui
     static readonly Dictionary<string, Geometry> shapes = new Dictionary<string, string>
     {
         ["find"] = "M12,7 A5.5,5.5 0 1 1 1,7 A5.5,5.5 0 1 1 12,7 M10.5,11 L15,15.5", ["back"] = "M7,0 L0,7 L7,14", ["updates"] = "M8,0 V12 M2,6.5 L8,12.5 L14,6.5 M1,17 H15", ["settings"] = "M0,4 H18 M0,13 H18",
-        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["dots"] = "M0,0 H0.01 M6,0 H6.01 M12,0 H12.01", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
+        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
     }.ToDictionary(x => x.Key, x => Geometry.Parse(x.Value));
     /// <summary>A line drawing in the colour of the text around it.</summary>
     public static Path Line(string shape, double thick = 2.2)

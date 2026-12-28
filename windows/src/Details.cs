@@ -36,14 +36,17 @@ sealed partial class MainWindow
         var s = new StackPanel(); foreach (var (name, value) in facts) if (!string.IsNullOrEmpty(value)) { var v = Ui.Words(value!, 14).At(16); v.HorizontalAlignment = HorizontalAlignment.Right; var row = Ui.Columns("auto *", Ui.Words(name, 14, Theme.Muted), v); row.Height = 35; ((FrameworkElement)row.Children[0]).VerticalAlignment = v.VerticalAlignment = VerticalAlignment.Center; s.Children.Add(row); s.Children.Add(Ui.Rule()); }
         return s;
     }
-    Tiles Buttons(params FrameworkElement?[] all) { var t = new Tiles(140, 12, 10); foreach (var b in all) if (b != null) t.Children.Add(b); return t; }
+    /// <summary>Two in a row; the last one takes a whole row when it would stand alone.</summary>
+    static StackPanel Buttons(params FrameworkElement?[] all) { var l = all.Where(b => b != null).Select(b => b!).ToList(); var alone = l.Count > 2 && l.Count % 2 == 1; var t = new Tiles(140, 12, 10); foreach (var b in alone ? l.Take(l.Count - 1) : l) t.Children.Add(b); return Ui.Stack(t, alone ? l.Last().At(0, 10) : null); }
+    Button HideButton(Entry e) => Ui.Button("Hide", "Soft", () => Hide(e), $"Hide {e.Name}", 38);
+    void Hide(Entry e) { if (place == Place.Home) openApp = null; apps.Hide(e); Say($"{e.Name} is hidden. Settings can show it again.", () => apps.Unhide(e)); }
     Button PinButton(Entry e) { var on = apps.IsPinned(e); return Ui.Button(on ? "Unpin" : "Pin", "Soft", () => apps.Pin(e, !on), on ? $"Unpin {e.Name}" : $"Pin {e.Name}", 38); }
 
     /// <summary>An app that did not come from the store.</summary>
     UIElement DetailsOf(Entry e)
     {
         var h = e.Here!; var picture = new Border { Height = 176, CornerRadius = new CornerRadius(8), Child = Middle(Ui.Icon(h, 96)) }.Colour(Border.BackgroundProperty, Theme.Selected);
-        var buttons = Buttons(Ui.Button("Open", "Strong", () => apps.Open(e), $"Open {e.Name}", 38), PinButton(e), h.Listed ? Ui.Button("Uninstall", "Red", () => apps.Remove(e), $"Uninstall {e.Name}", 38) : null);
+        var buttons = Buttons(Ui.Button("Open", "Strong", () => apps.Open(e), $"Open {e.Name}", 38), PinButton(e), HideButton(e), h.Listed ? Ui.Button("Uninstall", "Red", () => apps.Remove(e), $"Uninstall {e.Name}", 38) : null);
         return Ui.Stack(picture, NameRow(e.Name, h.Maker != "" ? h.Maker : h.Group), buttons, Facts(("Group", h.Group), ("Version", h.Version), ("Size", h.Size > 0 ? Model.Size(h.Size) : null)).At(0, 14)).At(24, 24, 23, 24);
     }
 
@@ -64,8 +67,8 @@ sealed partial class MainWindow
         else
         {
             var update = status == Status.UpdateReady; var act = update && here != null && !a.IsStore ? Act(a, 38, "Soft", 150) : Act(a, 38, least: 150, own: true); var open = update && !a.IsStore ? Ui.Button("Open", "Strong", () => { if (e != null) apps.Open(e); else store.Open(a); }, $"Open {a.Name}", 38) : null;
-            var remove = here == null || a.IsStore ? null : !a.IsPackage ? Ui.Button("Uninstall", "Red", () => AskUninstall(a), $"Uninstall {a.Name}", 38) : e?.Here is { Listed: true } ? Ui.Button("Uninstall", "Red", () => apps.Remove(e), $"Uninstall {a.Name}", 38) : null;
-            if (open != null || act != null || remove != null) s.Children.Add(Buttons(open, act, e != null && !store.Settings.MenuMine ? PinButton(e) : null, remove)); else s.Children.Add(State(a, 14));
+            var shown = e != null && !apps.IsHidden(e); var remove = here == null || a.IsStore ? null : !a.IsPackage ? Ui.Button("Uninstall", "Red", () => AskUninstall(a), $"Uninstall {a.Name}", 38) : e?.Here is { Listed: true } ? Ui.Button("Uninstall", "Red", () => apps.Remove(e), $"Uninstall {a.Name}", 38) : null;
+            if (open != null || act != null || remove != null) s.Children.Add(Buttons(open, act, shown && !store.Settings.MenuMine ? PinButton(e!) : null, shown ? HideButton(e!) : null, remove)); else s.Children.Add(State(a, 14));
         }
         var both = (store.Apps ?? []).Any(x => x.Id == a.Id) && store.PhoneApps.Any(x => x.Id == a.Id);
         s.Children.Add(Facts(("Group", One(a.Category)), ("Version", status == Status.UpdateReady ? $"{here!.Name} to {r.Name}" : a.IsPackage && here != null ? here.Name : r.Name), ("Size", a.IsPackage ? null : Model.Size(r.Size)), ("Works on", both ? "PC, phone" : a.IsPhone ? "Phone" : "PC"), (a.IsPhone ? "Android" : "Windows", a.IsPhone ? Model.AndroidName(r.MinOs) : Model.WindowsName(r.MinOs))).At(0, 14));

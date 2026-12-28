@@ -198,7 +198,7 @@ try:
     # Every app of the PC, pins and the menu. The list is made up, and what would be opened is only written down.
     t = store("launcher-unit", work); check("which entries are apps, and where the button goes", t.count("ok ") == 2, t)
     (root / "start.txt").write_text("\n".join([f"alpha|Alpha one|{alpha}||", r"word|Word|C:\W\word.exe|||900", r"chrome|Chrome|C:\C\chrome.exe|||300", r"Paint_mapw9x6gtp3hc!App|Paint|||C:\Program Files\WindowsApps\Paint_1.2.0.0_x64__mapw9x6gtp3hc", r"zorb|Zorb|C:\Z\zorb.exe||", r"prompt|Prompt for X|C:\Windows\System32\cmd.exe|/k x.bat|", r"un|Uninstall Zorb|C:\Z\unins000.exe||"]))
-    t = store("launcher"); check("one click, pins, details, search and the menu", t.count("ok ") == 6, t); (root / "shown.txt").unlink()
+    t = store("launcher"); check("one click, pins, hiding, details, search and the menu", t.count("ok ") == 12 and "keyboard True" in t, t); (root / "shown.txt").unlink()
 
     # Uninstall
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY + r"\Run") as k: winreg.SetValueEx(k, "Alpha", 0, 1, f'"{alpha}" --background'); winreg.SetValueEx(k, "Other", 0, 1, '"C:\\Other\\Other.exe"')

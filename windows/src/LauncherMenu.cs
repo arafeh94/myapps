@@ -25,7 +25,13 @@ sealed class LauncherMenu : Window
         this.Colour(BackgroundProperty, Theme.Background); search = MainWindow.Field("Search apps", out var box, 20, 40); search.TextChanged += (_, _) => Draw(); scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over");
         var g = new Grid(); foreach (var h in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.RowDefinitions.Add(new RowDefinition { Height = h }); g.Children.Add(box.At(32, 27, 32, 0)); g.Children.Add(scroll.Cell(0, 1)); g.Children.Add(Foot().Cell(0, 2)); Content = g;
         SourceInitialized += (_, _) => { var round = 2; DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 33, ref round, 4); }; SizeChanged += (_, _) => Stand();
-        Closing += (_, _) => closing = true; Deactivated += (_, _) => Leave(); PreviewKeyDown += Keys; Loaded += (_, _) => search.Focus(); store.Changed += Draw; apps.Changed += Draw; Theme.Changed += Draw; Closed += (_, _) => { store.Changed -= Draw; apps.Changed -= Draw; Theme.Changed -= Draw; };
+        Closing += (_, _) => closing = true; Deactivated += (_, _) =>
+        {
+#if TEST
+            if (!Hooks.OnScreen) return; // somebody works on this PC while the tests run
+#endif
+            Leave();
+        }; PreviewKeyDown += Keys; Loaded += (_, _) => search.Focus(); store.Changed += Draw; apps.Changed += Draw; Theme.Changed += Draw; Closed += (_, _) => { store.Changed -= Draw; apps.Changed -= Draw; Theme.Changed -= Draw; };
         apps.Look(); Draw();
 #if TEST
         if (Hooks.OnScreen) ShowActivated = false; else Hooks.Hide(this);
@@ -62,22 +68,25 @@ sealed class LauncherMenu : Window
 
     void Draw()
     {
-        if (closing) return; body.Children.Clear(); body.Margin = new Thickness(32, 20, 32, 14); var words = search.Text.Trim(); var v = store.Settings; if (Content is Grid { Children.Count: 3 } g) { g.Children.RemoveAt(2); g.Children.Add(Foot().Cell(0, 2)); }
+        if (closing) return; Back(); body.Children.Clear(); body.Margin = new Thickness(32, 20, 32, 14); var words = search.Text.Trim(); var v = store.Settings; if (Content is Grid { Children.Count: 3 } g) { g.Children.RemoveAt(2); g.Children.Add(Foot().Cell(0, 2)); }
         body.MinHeight = words != "" ? Math.Max(body.MinHeight, body.ActualHeight) : 0; // the menu does not jump while somebody types
         if (words != "") { var l = apps.Search(words); if (l.Count == 0) body.Children.Add(Ui.Words($"No app matches \"{words}\".", 14.5, Theme.Muted, wrap: true).At(16, 8)); else body.Children.Add(Board(l.Take(24))); return; }
-        var mine = v.MenuMine ? apps.In(Launcher.Mine) : []; var pinned = v.MenuPinned ? apps.PinnedApps.Where(e => !v.MenuMine || e.Own == null).ToList() : [];
+        var some = false; var mine = v.MenuMine ? apps.In(Launcher.Mine) : []; var pinned = v.MenuPinned ? apps.PinnedApps.Where(e => !v.MenuMine || e.Own == null).ToList() : [];
         FrameworkElement Head(string text, bool first) { var h = Ui.Heading(text, 15).At(16); h.VerticalAlignment = VerticalAlignment.Center; var row = Ui.Columns("* auto", h, first ? Ui.Button("All apps", "Soft", () => ToWindow(w => w.GoGroup(Launcher.Everything)), "All apps", 28) : null); row.Height = 30; return row.At(0, 0, 0, 8); }
         if (mine.Count > 0) { body.Children.Add(Head("My apps", true)); body.Children.Add(Board(mine)); }
-        if (mine.Count > 0 && v.MenuPinned) body.Children.Add(Ui.Rule().At(16, 10, 16, 12));
-        if (v.MenuPinned || mine.Count == 0) body.Children.Add(Head(v.MenuPinned ? "Pinned" : "", mine.Count == 0));
-        if (!apps.PinsReady && v.MenuPinned) { var t = new Tiles(98, 9); for (var i = 0; i < 16; i++) t.Children.Add(Ui.Waiting(80)); body.Children.Add(t); }
-        else if (pinned.Count > 0) body.Children.Add(Board(pinned)); else if (v.MenuPinned) body.Children.Add(Ui.Words("Pin an app from its details, and it shows here.", 14, Theme.Muted, wrap: true).At(16, 4, 0, 8));
+        some = v.MenuPinned && (pinned.Count > 0 || !apps.PinsReady); if (mine.Count > 0 && some) body.Children.Add(Ui.Rule().At(16, 10, 16, 12));
+        if (some || mine.Count == 0) body.Children.Add(Head(some ? "Pinned" : "", mine.Count == 0));
+        if (!apps.PinsReady && some) { var t = new Tiles(98, 9); for (var i = 0; i < v.Pins.Count; i++) t.Children.Add(Ui.Waiting(80)); body.Children.Add(t); }
+        else if (pinned.Count > 0) body.Children.Add(Board(pinned)); else if (v.MenuPinned && mine.Count == 0) body.Children.Add(Ui.Words("Right-click an app and pin it, and it shows here.", 14, Theme.Muted, wrap: true).At(16, 4, 0, 8));
     }
+    /// <summary>The list was drawn again under the keyboard: typing goes on in the search.</summary>
+    void Back() => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => { if (!closing && !IsKeyboardFocusWithin) search.Focus(); }));
     Tiles Board(IEnumerable<Entry> l) { var t = new Tiles(98, 9, 4); foreach (var e in l) t.Children.Add(Tile(e)); return t; }
     FrameworkElement Tile(Entry e)
     {
         var name = Ui.Words(e.Name, 12.5).At(2, 7, 2); name.HorizontalAlignment = HorizontalAlignment.Center; var icon = Ui.Icon(e, 44); icon.HorizontalAlignment = HorizontalAlignment.Center; var picture = new Grid(); picture.Children.Add(icon); var ready = e.Own != null && store.StatusOf(e.Own) == Status.UpdateReady;
         if (ready) picture.Children.Add(new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(56, -2, 0, 0) }.Colour(Border.BackgroundProperty, Theme.Accent));
-        var b = new Button { Height = 86, Padding = new Thickness(2, 0, 2, 0), Content = Ui.Stack(picture, name) }.Named(ready ? $"{e.Name}, update ready" : e.Name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); return b;
+        var b = new Button { Height = 86, Padding = new Thickness(2, 0, 2, 0), Content = Ui.Stack(picture, name) }.Named(ready ? $"{e.Name}, update ready" : e.Name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e);
+        AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e))); return b;
     }
 }

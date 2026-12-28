@@ -27,6 +27,14 @@ sealed class AiApp
     [DataMember] public int Count;
 }
 
+/// <summary>An app somebody hid, or took out of a list. It is known by more than its key, because the same app can come back under another one: before the store's list is here, or after it was installed again.</summary>
+[DataContract]
+sealed class AppMark
+{
+    [DataMember] public string Name = "";
+    [DataMember] public List<string> Keys = [];
+}
+
 [DataContract]
 sealed class Settings
 {
@@ -39,8 +47,17 @@ sealed class Settings
     [DataMember] public bool MenuMine = true;
     [DataMember] public bool MenuPinned = true;
     [DataMember] public bool MenuStore = true;
-    /// <summary>What is pinned to that menu, as <see cref="Entry.Key"/>. Null until the first ones are chosen.</summary>
-    [DataMember] public List<string>? Pins;
+    /// <summary>What the person pinned to that menu, as <see cref="Entry.Key"/>. Nothing is ever pinned by itself.</summary>
+    [DataMember] public List<string> Pins = [];
+    /// <summary>1.6 pinned the most used apps by itself and did not note which. Pins from a file without this are left out, once.</summary>
+    [DataMember] public bool PinsChosen = true;
+    /// <summary>What does not show on this PC: single apps, and whole groups with everything that comes into them later.</summary>
+    [DataMember] public List<AppMark> Hidden = [];
+    [DataMember] public List<string> HiddenGroups = [];
+    /// <summary>The key of <see cref="Launcher.Orders"/>, or empty while nobody chose.</summary>
+    [DataMember] public string Sort = "";
+    /// <summary>Taken out of "Often used" only.</summary>
+    [DataMember] public List<AppMark> NotOften = [];
     public event Action? Saved;
     /// <summary>The updates the person was already told about, as "package versionCode".</summary>
     [DataMember] public List<string> Told = [];
@@ -52,11 +69,11 @@ sealed class Settings
     [DataMember] public List<AiApp> AiApps = [];
 
     static string FilePath => Path.Combine(Places.Data, "settings.json");
-    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuPinned = MenuStore = true; Told = []; AiModel = ""; AiLimit = 200; AiApps = []; }
+    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuPinned = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; NotOften = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
 
     public static Settings Load()
     {
-        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; return v; }
+        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; v.Pins ??= []; v.Hidden ??= []; v.HiddenGroups ??= []; v.NotOften ??= []; v.Sort ??= ""; if (!v.PinsChosen) { v.Pins = []; v.PinsChosen = true; } return v; }
         catch (Exception e) when (e is IOException or SerializationException or UnauthorizedAccessException) { return new Settings(); }
     }
 
