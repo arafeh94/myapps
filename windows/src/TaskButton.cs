@@ -25,6 +25,7 @@ sealed class TaskButton : IDisposable
     delegate void Happened(IntPtr hook, uint what, IntPtr window, int thing, int child, uint thread, uint time);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string kind, string? name);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string kind, string? name);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr w, int what, ref int value, int size);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Dot at);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint which);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr w);
@@ -102,7 +103,7 @@ sealed class TaskButton : IDisposable
         var w = new Window { Title = "My Apps button", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = false, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Width = 44, Height = 48, UseLayoutRounding = true, Content = all };
         all.MouseEnter += (_, _) => { over = true; Paint(); }; all.MouseLeave += (_, _) => { over = down = false; Tell(door.Cancel); Paint(); };
         all.MouseLeftButtonDown += (_, e) => { down = true; var at = e.Timestamp; Tell(() => door.Down(at)); Paint(); }; all.MouseLeftButtonUp += (_, _) => { if (!down) return; down = false; Paint(); Tell(door.Up); };
-        w.SourceInitialized += (_, _) => { mine = new WindowInteropHelper(w).Handle; SetLong(mine, -20, (IntPtr)((long)GetLong(mine, -20) | 0x08000000 | 0x80)); }; // it never takes the keyboard, and is not in Alt + Tab
+        w.SourceInitialized += (_, _) => { mine = new WindowInteropHelper(w).Handle; SetLong(mine, -20, (IntPtr)((long)GetLong(mine, -20) | 0x08000000 | 0x80)); var yes = 1; DwmSetWindowAttribute(mine, 12, ref yes, 4); }; // it never takes the keyboard, is not in Alt + Tab, and stays while a preview above the taskbar hides the other windows
         new WindowInteropHelper(w).Owner = bar; window = w; w.Show(); Paint();
     }
     /// <summary>Its taskbar is gone, or there is another one.</summary>

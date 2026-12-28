@@ -99,10 +99,10 @@ sealed class LauncherMenu : Window
     void Drawn(Action then) { var n = 0; void Frame(object? o, EventArgs e) { if (++n < 2) return; CompositionTarget.Rendering -= Frame; then(); } CompositionTarget.Rendering += Frame; InvalidateVisual(); }
     /// <summary>Windows draws it, and nobody sees it.</summary>
     void Unseen(bool on) { var v = on ? 1 : 0; foreach (var w in new[] { self, other }) DwmSetWindowAttribute(w, 13, ref v, 4); }
-    /// <summary>Under the taskbar for good, and the menu under the picture of the person that stands on its edge, also when Windows brings the window to the front. Without the effect that Windows shows for new windows, and not in Alt + Tab.</summary>
+    /// <summary>Under the taskbar for good, and the menu under the picture of the person that stands on its edge, also when Windows brings the window to the front. Without the effect that Windows shows for new windows, and not in Alt + Tab. It stays when the pointer is on a preview above the taskbar, where Windows hides every other window.</summary>
     static IntPtr Behind(Window w, Func<IntPtr> above)
     {
-        var h = new WindowInteropHelper(w).Handle; var off = 1; DwmSetWindowAttribute(h, 3, ref off, 4); SetLong(h, -20, (IntPtr)((long)GetLong(h, -20) | 0x80));
+        var h = new WindowInteropHelper(w).Handle; var yes = 1; DwmSetWindowAttribute(h, 3, ref yes, 4); DwmSetWindowAttribute(h, 12, ref yes, 4); SetLong(h, -20, (IntPtr)((long)GetLong(h, -20) | 0x80));
         HwndSource.FromHwnd(h).AddHook((IntPtr _, int m, IntPtr _, IntPtr l, ref bool _) =>
         {
             if (m == 0x46 && (Marshal.ReadInt32(l, 32) & 4) == 0 && FindWindow("Shell_TrayWnd", null) is var bar && bar != IntPtr.Zero) Marshal.WriteIntPtr(l, 8, above() is var a && a != IntPtr.Zero ? a : bar); return IntPtr.Zero; // WM_WINDOWPOSCHANGING: what it stands behind
