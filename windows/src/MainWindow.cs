@@ -13,94 +13,111 @@ using System.Windows.Threading;
 
 namespace MyApps;
 
-enum Place { Apps, Updates, Settings, Account }
+enum Place { Home, Store, Updates, Settings, Account }
 
-/// <summary>The frame: title bar with search, the places on the left, the page, and what can lie on top of it.</summary>
+/// <summary>The frame: title bar, where you are and the search, the groups on the left, the page, its details on the right, and what can lie on top.</summary>
 sealed partial class MainWindow : Window
 {
-    readonly Store store; readonly Account account; readonly AiForApps ai;
-    readonly Border titleBar; readonly TextBox search; readonly Button maximise; readonly ContentControl page = new() { IsTabStop = false }; readonly Grid frame = new(), top = new();
-    readonly RadioButton[] places; readonly Border badge; readonly TextBlock badgeText;
+    readonly Store store; readonly Account account; readonly AiForApps ai; readonly Launcher apps;
+    readonly TextBox search; readonly Button maximise; readonly ContentControl page = new() { IsTabStop = false }, commands = new() { IsTabStop = false, VerticalAlignment = VerticalAlignment.Center }; readonly Grid frame = new(), top = new(), work = new();
+    readonly StackPanel groups = new(); readonly RadioButton[] places; readonly Border badge, pane; readonly TextBlock badgeText, crumb, aside; readonly Dictionary<string, (RadioButton Button, TextBlock Count)> shownGroups = [];
     readonly Border message; readonly TextBlock messageText; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
-    Place place; string? openApp; string category = "All"; double homeScroll; ScrollViewer? scroll; IInputElement? before;
+    internal Launcher Apps => apps;
+    Place place; string group = Launcher.Everything, category = "All"; string? openApp; ScrollViewer? scroll; IInputElement? before; const double Side = 228, Details = 360;
 
-    public MainWindow(Store store, Account account, AiForApps ai)
+    public MainWindow(Store store, Account account, AiForApps ai, Launcher? apps = null)
     {
-        this.store = store; this.account = account; this.ai = ai;
-        Title = "My Apps"; Width = 1120; Height = 760; MinWidth = 740; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterScreen; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); UseLayoutRounding = true;
+        this.store = store; this.account = account; this.ai = ai; this.apps = apps ?? new Launcher(store, new LocalApps());
+        Title = "My Apps"; Width = Math.Min(1420, SystemParameters.WorkArea.Width * .92); Height = Math.Min(860, SystemParameters.WorkArea.Height * .92); MinWidth = 740; MinHeight = 520; WindowStartupLocation = WindowStartupLocation.CenterScreen; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); UseLayoutRounding = true;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/art/icon.ico")); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         this.Colour(BackgroundProperty, Theme.Background);
-        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 72, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = default, UseAeroCaptionButtons = false });
-
-        search = new TextBox { BorderThickness = default, Background = Brushes.Transparent, FontSize = 15, VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null, MaxLength = 80 }.Named("Search apps");
-        search.Colour(ForegroundProperty, Theme.Text).Colour(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, Theme.Text);
-        var hint = Ui.Words("Search apps", 15, Theme.Muted).At(3); hint.VerticalAlignment = VerticalAlignment.Center; hint.IsHitTestVisible = false;
-        search.TextChanged += (_, _) => { hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Collapsed; if (search.IsKeyboardFocusWithin || search.Text != "") { openApp = null; place = Place.Apps; places![0].IsChecked = true; homeScroll = 0; Draw(); } };
-        var find = Ui.Line("find"); System.Windows.Documents.TextElement.SetForeground(find, null); find.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, Theme.Muted);
-        var field = new Grid(); field.Children.Add(search); field.Children.Add(hint);
-        var box = new Border { Height = 42, CornerRadius = new CornerRadius(21), Padding = new Thickness(18, 0, 16, 0), MaxWidth = 500, BorderThickness = new Thickness(2), Child = Ui.Columns("auto *", find.At(0, 0, 10), field) }.Colour(Border.BackgroundProperty, Theme.Card);
-        search.GotKeyboardFocus += (_, _) => box.Colour(Border.BorderBrushProperty, Theme.Accent); search.LostKeyboardFocus += (_, _) => box.BorderBrush = null;
-        WindowChrome.SetIsHitTestVisibleInChrome(box, true);
+        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 44, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = default, UseAeroCaptionButtons = false });
 
         Button Caption(string shape, string name, Action click) { var b = new Button { Content = Ui.Line(shape, 1.2) }.Named(name); b.SetResourceReference(StyleProperty, "Caption"); b.Click += (_, _) => click(); WindowChrome.SetIsHitTestVisibleInChrome(b, true); return b; }
         maximise = Caption("max", "Maximise", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
-        var captions = Ui.Row(Caption("min", "Minimise", () => WindowState = WindowState.Minimized), maximise, Caption("close", "Close", Close)).At(0, 0, 11); captions.VerticalAlignment = VerticalAlignment.Center;
-        var logo = Ui.Art("icon", 36).At(30); logo.HorizontalAlignment = HorizontalAlignment.Left;
-        var bar = new Grid(); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 96 }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.7, GridUnitType.Star), MaxWidth = 500 }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 246 });
-        var right = Ui.Row(who.At(0, 0, 14), captions); right.HorizontalAlignment = HorizontalAlignment.Right; bar.Children.Add(logo); bar.Children.Add(box.Cell(1)); bar.Children.Add(right.Cell(2));
-        titleBar = new Border { Child = bar }.Colour(Border.BackgroundProperty, Theme.Header);
+        var captions = Ui.Row(who.At(0, 0, 12), Caption("min", "Minimise", () => WindowState = WindowState.Minimized), maximise, Caption("close", "Close", Close)); captions.HorizontalAlignment = HorizontalAlignment.Right;
+        var title = Ui.Words("My Apps", 13.5); title.VerticalAlignment = VerticalAlignment.Center;
+        var tab = new Border { Width = 220, Height = 36, CornerRadius = new CornerRadius(8, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 0, 0), Child = Ui.Row(Ui.Art("icon", 20).At(12, 0, 10), title) }.Colour(Border.BackgroundProperty, Theme.Background);
+        var titleBar = new Border { Child = new Grid { Children = { tab, captions } } }.Colour(Border.BackgroundProperty, Theme.Header);
 
-        badgeText = Ui.Words("", 11, Theme.Text, true); badgeText.Foreground = Brushes.White; badgeText.HorizontalAlignment = HorizontalAlignment.Center; badgeText.VerticalAlignment = VerticalAlignment.Center;
-        badge = new Border { MinWidth = 17, Height = 17, CornerRadius = new CornerRadius(8.5), Padding = new Thickness(4, 0, 4, 1), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(30, 2, 0, 0), Child = badgeText }.Colour(Border.BackgroundProperty, Theme.Alert);
-        places = [Nav("Apps", Squares(), Place.Apps), Nav("Updates", Ui.Line("updates", 2.4), Place.Updates), Nav("Settings", SettingsArt(), Place.Settings)];
-        ((Grid)places[1].Content).Children.Add(badge);
-        var side = new DockPanel { LastChildFill = false }; DockPanel.SetDock(places[2], Dock.Bottom); side.Children.Add(places[2].At(0, 0, 0, 20)); foreach (var p in new[] { places[0], places[1] }) { DockPanel.SetDock(p, Dock.Top); side.Children.Add(p.At(0, 20, 0, -10)); }
-        var rail = new Border { Child = side }.Colour(Border.BackgroundProperty, Theme.Bar);
+        crumb = Ui.Words("", 14); var where = Ui.Row(Ui.Words("My Apps", 14, Theme.Muted), Ui.Words("/", 14, Theme.Muted).At(8, 0, 8), crumb); where.VerticalAlignment = VerticalAlignment.Center;
+        var path = new Border { Height = 34, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(15, 0, 15, 1), Child = where }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Line);
+        search = Field("Search apps and the store", out var box); search.TextChanged += (_, _) => { if (!search.IsKeyboardFocusWithin && search.Text == "") return; if (place != Place.Home) { place = Place.Home; CloseAi(); } openApp = null; Draw(true); };
+        search.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && search.Text.Trim() != "") { OpenFirst(); e.Handled = true; } else if (e.Key == Key.Down) { (Find(page, _ => true))?.Focus(); e.Handled = true; } };
+        var line = new Grid { Margin = new Thickness(16, 12, 16, 0) }; line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(.42, GridUnitType.Star), MinWidth = 250, MaxWidth = 356 }); line.Children.Add(path); line.Children.Add(box.At(12).Cell(1));
+        aside = Ui.Words("", 14, Theme.Muted); aside.VerticalAlignment = VerticalAlignment.Center; var head = Ui.Columns("* auto", commands, aside.At(16)).At(16, 0, 16); head.Height = 56; commands.HorizontalAlignment = HorizontalAlignment.Left;
+
+        badgeText = Ui.Words("", 11, Theme.OnAccent, true); badgeText.HorizontalAlignment = HorizontalAlignment.Center; badgeText.VerticalAlignment = VerticalAlignment.Center;
+        badge = new Border { MinWidth = 18, Height = 18, CornerRadius = new CornerRadius(9), Padding = new Thickness(4, 0, 4, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Child = badgeText }.Colour(Border.BackgroundProperty, Theme.Alert);
+        places = [Nav("Store", Ui.Line("bag", 1.8), Place.Store), Nav("Updates", Ui.Line("updates", 2), Place.Updates), Nav("Settings", SettingsArt(), Place.Settings)];
+        ((Grid)places[1].Content).Children.Add(badge.Cell(2));
+        var upper = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Content = Ui.Stack(groups, Ui.Rule().At(16, 12, 16, 10), places[0], places[1]).At(0, 11) }; upper.SetResourceReference(StyleProperty, "Over");
+        var side = new DockPanel(); DockPanel.SetDock(places[2], Dock.Bottom); side.Children.Add(places[2].At(8, 6, 8, 14)); side.Children.Add(upper);
+        var rail = new Border { BorderThickness = new Thickness(0, 0, 1, 0), Child = side }.Colour(Border.BorderBrushProperty, Theme.Line);
+        pane = new Border { BorderThickness = new Thickness(1, 0, 0, 0), Visibility = Visibility.Collapsed }.Colour(Border.BorderBrushProperty, Theme.Line);
+        work.ColumnDefinitions.Add(new ColumnDefinition()); work.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); work.Children.Add(page); work.Children.Add(pane.Cell(1)); work.SizeChanged += (_, _) => Fit();
 
         messageText = Ui.Words("", 15, Theme.Background, wrap: true); AutomationProperties.SetLiveSetting(messageText, AutomationLiveSetting.Assertive);
-        message = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 14, 20, 14), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24), Visibility = Visibility.Collapsed, Child = messageText }.Colour(Border.BackgroundProperty, Theme.Text);
+        message = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(20, 12, 20, 13), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(24), Visibility = Visibility.Collapsed, Child = messageText }.Colour(Border.BackgroundProperty, Theme.Text);
         messageTime.Tick += (_, _) => { messageTime.Stop(); message.Visibility = Visibility.Collapsed; };
 
-        frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(72) }); frame.RowDefinitions.Add(new RowDefinition()); frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) }); frame.ColumnDefinitions.Add(new ColumnDefinition());
-        frame.Children.Add(titleBar.Cell(0, 0, 2)); frame.Children.Add(rail.Cell(0, 1)); frame.Children.Add(page.Cell(1, 1)); frame.Children.Add(message.Cell(1, 1));
-        top.Children.Add(frame); Content = top; places[0].IsChecked = true;
+        foreach (var h in new[] { new GridLength(44), GridLength.Auto, GridLength.Auto, new GridLength(1), new GridLength(1, GridUnitType.Star) }) frame.RowDefinitions.Add(new RowDefinition { Height = h }); frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Side) }); frame.ColumnDefinitions.Add(new ColumnDefinition());
+        frame.Children.Add(titleBar.Cell(0, 0, 2)); frame.Children.Add(line.Cell(0, 1, 2)); frame.Children.Add(head.Cell(0, 2, 2)); frame.Children.Add(Ui.Rule().Cell(0, 3, 2)); frame.Children.Add(rail.Cell(0, 4)); frame.Children.Add(work.Cell(1, 4)); frame.Children.Add(message.Cell(1, 4));
+        top.Children.Add(frame); Content = top;
 
         StateChanged += (_, _) =>
         {
             var big = WindowState == WindowState.Maximized; top.Margin = big ? new Thickness(SystemParameters.WindowResizeBorderThickness.Left + 4) : default; // Windows pushes a maximised window past the edges
             maximise.Content = Ui.Line(big ? "restore" : "max", 1.2); maximise.Named(big ? "Restore" : "Maximise");
         };
-        PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); };
-        store.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; Theme.Changed += Draw;
-        Closed += (_, _) => { store.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
-        Draw();
+        PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); this.apps.Look(); };
+        this.apps.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; this.apps.Said += Say; Theme.Changed += Draw; // the store's own changes come through the launcher
+        Closed += (_, _) => { this.apps.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; this.apps.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
+        this.apps.Look(); Draw();
 #if TEST
         Hooks.Hide(this);
 #endif
     }
 
-    RadioButton Nav(string name, UIElement art, Place to)
+    /// <summary>A search field with its words, a magnifier and the blue line under it.</summary>
+    internal static TextBox Field(string hint, out Border box, double round = 5, double high = 34)
     {
-        var g = new Grid { Width = 88 }; var picture = new Grid { Height = 32, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0) }; picture.Children.Add(art);
-        var label = new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8) }; g.Children.Add(picture); g.Children.Add(label);
-        var b = new RadioButton { Content = g, GroupName = "places" }.Named(name); b.SetResourceReference(StyleProperty, "Nav"); b.Click += (_, _) => Go(to); return b;
+        var t = new TextBox { BorderThickness = default, Background = Brushes.Transparent, FontSize = 14, VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null, MaxLength = 80 }.Named(hint); t.Colour(ForegroundProperty, Theme.Text).Colour(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, Theme.Text);
+        var words = Ui.Words(hint, 14, Theme.Muted).At(3); words.VerticalAlignment = VerticalAlignment.Center; words.IsHitTestVisible = false; t.TextChanged += (_, _) => words.Visibility = t.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+        var find = Ui.Line("find", 1.8); find.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, Theme.Muted); var field = new Grid(); field.Children.Add(t); field.Children.Add(words);
+        var flat = round < high / 2 - 1; var under = new Border { Height = 1.6, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(2, 0, 2, 0), IsHitTestVisible = false, Visibility = flat ? Visibility.Visible : Visibility.Collapsed }.Colour(Border.BackgroundProperty, Theme.Accent);
+        var row = flat ? Ui.Columns("* auto", field, find.At(10, 0, 2)) : Ui.Columns("auto *", find.At(4, 0, 12), field); row.Margin = new Thickness(10, 0, 10, 1); var all = new Grid(); all.Children.Add(row); all.Children.Add(under);
+        box = new Border { Height = high, CornerRadius = new CornerRadius(round), BorderThickness = new Thickness(1), Child = all }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Edge); return t;
     }
-    static UIElement Squares()
+
+    static RadioButton SideButton(string name, UIElement? art, FrameworkElement? end, Action go)
     {
-        var g = new Tiles(8, 2) { Width = 18, Height = 18 };
-        for (var i = 0; i < 4; i++) { var r = new System.Windows.Shapes.Rectangle { Height = 8, RadiusX = 2, RadiusY = 2 }; r.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = System.Windows.Data.RelativeSource.Self }); g.Children.Add(r); }
-        return g;
+        var g = Ui.Columns("auto * auto", art == null ? null : new Grid { Width = 18, Height = 18, Margin = new Thickness(-1, 0, 13, 0), Children = { art } }, new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis }, end);
+        var b = new RadioButton { Content = g, GroupName = "places", HorizontalContentAlignment = HorizontalAlignment.Stretch }.Named(name); b.SetResourceReference(StyleProperty, "Nav"); b.Click += (_, _) => go(); return b;
     }
+    RadioButton Nav(string name, UIElement art, Place to) => SideButton(name, art, null, () => Go(to));
     static UIElement SettingsArt()
     {
         var c = new Canvas { Width = 18, Height = 17 };
-        foreach (var (y, x) in new[] { (4, 8), (13, 2) })
+        foreach (var (y, x) in new[] { (4, 9), (13, 3) })
         {
-            var l = Ui.Line("settings", 2.4); if (y == 4) c.Children.Add(l);
-            var k = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8 }; k.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = System.Windows.Data.RelativeSource.Self }); Canvas.SetLeft(k, x); Canvas.SetTop(k, y - 4); c.Children.Add(k);
+            var l = Ui.Line("settings", 2); if (y == 4) c.Children.Add(l);
+            var k = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7 }; k.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = System.Windows.Data.RelativeSource.Self }); Canvas.SetLeft(k, x); Canvas.SetTop(k, y - 3.5); c.Children.Add(k);
         }
         return c;
+    }
+    /// <summary>The groups with how many apps each has. A button stays where it is while its number changes.</summary>
+    void DrawSide()
+    {
+        var want = apps.Ready ? apps.Groups : [Launcher.Often, Launcher.Everything]; if (!want.Contains(group)) group = Launcher.Everything;
+        if (!want.SequenceEqual(shownGroups.Keys))
+        {
+            groups.Children.Clear(); shownGroups.Clear();
+            foreach (var g in want) { var n = Ui.Words("", 13, Theme.Muted); n.FontWeight = FontWeights.Normal; var b = SideButton(g, null, n, () => GoGroup(g)); shownGroups[g] = (b, n); groups.Children.Add(b); }
+        }
+        foreach (var g in shownGroups) { var n = apps.In(g.Key).Count; g.Value.Count.Text = apps.Ready ? n.ToString() : ""; g.Value.Button.Named(apps.Ready ? $"{g.Key}, {n}" : g.Key); g.Value.Button.IsChecked = place == Place.Home && !Searching && g.Key == group; }
+        for (var i = 0; i < places.Length; i++) places[i].IsChecked = place == Place.Store + i;
     }
 
     void Keys(object sender, KeyEventArgs e)
@@ -109,17 +126,25 @@ sealed partial class MainWindow : Window
         if (e.Key == Key.Escape && top.Children.Count > 1) { Dismiss(); e.Handled = true; }
         else if (top.Children.Count > 1) { }
         else if (e.Key == Key.Escape && search.Text != "") { search.Text = ""; e.Handled = true; }
-        else if ((e.Key == Key.Escape || alt) && openApp != null) { Back(); e.Handled = true; }
+        else if ((e.Key == Key.Escape || alt) && openApp != null) { CloseDetails(); e.Handled = true; }
         else if ((e.Key == Key.Escape || alt) && aiPage != null) { Go(Place.Settings); e.Handled = true; }
         else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { search.Focus(); search.SelectAll(); e.Handled = true; }
-        else if (e.Key == Key.F5) { _ = store.Refresh(); e.Handled = true; }
+        else if (e.Key == Key.F5) { _ = store.Refresh(); apps.Look(0); e.Handled = true; }
     }
 
-    internal void Go(Place to) { place = to; openApp = null; CloseAi(); homeScroll = 0; places[(int)to].IsChecked = true; if (search.Text != "") search.Text = ""; Draw(true); }
-    internal void OpenApp(StoreApp a) { homeScroll = scroll?.VerticalOffset ?? 0; openApp = (a.IsPhone ? "phone " : "pc ") + a.Id; Draw(true); }
-    void Back() { openApp = null; Draw(true); scroll?.ScrollToVerticalOffset(homeScroll); }
+    bool Searching => place == Place.Home && search.Text.Trim() != "";
+    internal void Go(Place to) { place = to; openApp = null; CloseAi(); if (search.Text != "") search.Text = ""; Draw(true); }
+    internal void GoGroup(string to) { group = to; Go(Place.Home); }
+    /// <summary>Shows an app of the store with its details, wherever the window is now.</summary>
+    internal void OpenApp(StoreApp a) { if (place is Place.Settings or Place.Account) { place = Place.Store; CloseAi(); } openApp = (a.IsPhone ? "phone " : "store ") + a.Id; Draw(); FocusDetails(); }
+    void OpenDetails(Entry e) { openApp = e.Key; Draw(); FocusDetails(); }
+    void CloseDetails() { var name = Current() is { } a ? a.Name : Here()?.Name; openApp = null; Draw(); if (name != null) (Find(page, c => AutomationProperties.GetName(c) is var n && (n == "Details of " + name || n == name)))?.Focus(); }
+    void FocusDetails() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (openApp != null && pane.Child is DependencyObject o) Find(o, _ => true)?.Focus(); }));
 
-    StoreApp? Current() => openApp == null ? null : (openApp[1] == 'h' ? store.PhoneApps : store.Apps ?? []).Find(a => openApp.EndsWith(" " + a.Id, StringComparison.Ordinal));
+    /// <summary>The app of the store whose details are open, or null.</summary>
+    StoreApp? Current() => openApp == null ? null : openApp.StartsWith("phone ", StringComparison.Ordinal) ? store.PhoneApps.Find(a => openApp == "phone " + a.Id) : (store.Apps ?? []).Find(a => openApp == "store " + a.Id);
+    /// <summary>The app of this PC whose details are open, or null.</summary>
+    Entry? Here() => openApp == null ? null : apps.Find(openApp);
 
     /// <summary>When work on an app began or ended, so its button can change into the ring and back; and how wide that button was.</summary>
     readonly Dictionary<string, DateTime> changed = []; readonly Dictionary<string, double> wide = []; HashSet<string>? working;
@@ -134,21 +159,24 @@ sealed partial class MainWindow : Window
     void Draw(bool fresh)
     {
         // The same page again keeps its place and the keyboard's; another page starts at the top.
-        var offset = fresh ? 0 : scroll?.VerticalOffset ?? 0; var focused = page.IsKeyboardFocusWithin && Keyboard.FocusedElement is DependencyObject f ? AutomationProperties.GetName(f) : null;
-        live.Clear(); Notice(); var a = Current(); if (a == null) openApp = null;
+        var offset = fresh ? 0 : scroll?.VerticalOffset ?? 0; var focused = work.IsKeyboardFocusWithin && Keyboard.FocusedElement is DependencyObject f ? AutomationProperties.GetName(f) : null; var inPane = pane.IsKeyboardFocusWithin;
+        live.Clear(); Notice(); if (place == Place.Account && !account.SignedIn) place = Place.Home; if (place != Place.Settings) CloseAi(); if (place is Place.Settings or Place.Account) openApp = null;
         var n = store.Updates.Count; badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed; badgeText.Text = n > 99 ? "99" : n.ToString(); places[1].Named(n > 0 ? $"Updates, {n} ready" : "Updates");
-        titleBar.Resources.Clear(); if (a != null) Theme.Own(titleBar.Resources, Theme.ColorOf(a));
-        DrawWho(); if (place == Place.Account && !account.SignedIn) { place = Place.Apps; places[0].IsChecked = true; }
-        if (place != Place.Settings) CloseAi(); if (aiPage != null && !fresh) { aiPage.Update(); return; } // changed where it is, never drawn again
-        UIElement body = aiPage != null ? aiPage : place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && store.Apps == null || store.Offline && !store.Loading && place == Place.Apps && openApp == null ? OfflinePage() : store.Apps == null ? WaitingPage() : a != null ? AppPage(a) : place == Place.Updates ? UpdatesPage() : AppsPage();
-        scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over"); page.Content = scroll;
-        if (offset > 0) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
-        if (!string.IsNullOrEmpty(focused)) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Find(page, focused!)?.Focus()));
+        DrawSide(); DrawWho(); DrawHead(); DrawDetails();
+        if (aiPage != null && !fresh && page.Content == scroll && scroll?.Content == aiPage) { aiPage.Update(); return; } // changed where it is, never drawn again
+        if (place == Place.Home) { DrawHome(fresh); scroll = home; if (page.Content != home) page.Content = home; }
+        else
+        {
+            UIElement body = aiPage != null ? aiPage : place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && (store.Apps == null || place == Place.Store) ? OfflinePage() : store.Apps == null ? WaitingPage() : place == Place.Updates ? UpdatesPage() : StorePage();
+            scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over"); page.Content = scroll;
+            if (offset > 0) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
+        }
+        if (!string.IsNullOrEmpty(focused) && !work.IsKeyboardFocusWithin) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (!search.IsKeyboardFocusWithin) Find(inPane ? pane : page, c => AutomationProperties.GetName(c) == focused)?.Focus(); }));
     }
-    static Control? Find(DependencyObject o, string name)
+    static Control? Find(DependencyObject o, Func<Control, bool> which)
     {
-        if (o is Control { Focusable: true } c && AutomationProperties.GetName(c) == name) return c;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) if (Find(VisualTreeHelper.GetChild(o, i), name) is { } found) return found;
+        if (o is Control { Focusable: true, IsVisible: true, IsEnabled: true } c && which(c)) return c;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) if (Find(VisualTreeHelper.GetChild(o, i), which) is { } found) return found;
         return null;
     }
     void Tick(string id) { if (live.TryGetValue(id, out var l)) foreach (var u in l) u(); }
@@ -163,7 +191,7 @@ sealed partial class MainWindow : Window
     /// <summary>Lays a card over everything until it is answered. Escape closes it.</summary>
     void Ask(UIElement card, Button first)
     {
-        var box = new Border { CornerRadius = new CornerRadius(24), Padding = new Thickness(28), Child = card, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Card);
+        var box = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(28), Child = card, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Edge);
         Over(box, new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)), first);
     }
     /// <summary>Something on top of the window. A click beside it closes it.</summary>

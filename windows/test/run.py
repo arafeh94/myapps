@@ -195,6 +195,11 @@ try:
     # Quiet updates: Selfie is ready and not running, Beta has its window open
     t = store("tick"); check("no updates while someone is at the PC", f"busy {B},{S}" in t, t); check("no updates when switched off", f"off {B},{S}" in t, t); check("updates while nobody is there, but not an open app", f"idle {B}\n" in t and "said" not in t, t)
 
+    # Every app of the PC, pins and the menu. The list is made up, and what would be opened is only written down.
+    t = store("launcher-unit", work); check("which entries are apps, and where the button goes", t.count("ok ") == 2, t)
+    (root / "start.txt").write_text("\n".join([f"alpha|Alpha one|{alpha}||", r"word|Word|C:\W\word.exe|||900", r"chrome|Chrome|C:\C\chrome.exe|||300", r"Paint_mapw9x6gtp3hc!App|Paint|||C:\Program Files\WindowsApps\Paint_1.2.0.0_x64__mapw9x6gtp3hc", r"zorb|Zorb|C:\Z\zorb.exe||", r"un|Uninstall Zorb|C:\Z\unins000.exe||"]))
+    t = store("launcher"); check("one click, pins, details, search and the menu", t.count("ok ") == 6, t); (root / "shown.txt").unlink()
+
     # Uninstall
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY + r"\Run") as k: winreg.SetValueEx(k, "Alpha", 0, 1, f'"{alpha}" --background'); winreg.SetValueEx(k, "Other", 0, 1, '"C:\\Other\\Other.exe"')
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY + r"\Uninstall\Alpha") as k: winreg.SetValueEx(k, "UninstallString", 0, 1, f'"{alpha}" --uninstall')
@@ -264,7 +269,9 @@ try:
         g = pad(sample("GameManager", "1.0.0"), 3); gm = programs / "GameManager/GameManager.exe"; gm.parent.mkdir(); shutil.copy(g, gm); publish("com.arafeh.gamemanager", "Game Manager", g, "copy", "GameManager/GameManager.exe", "First version.", "#3A2A20", "Starts your games and keeps their saves", day=12)
         me.parent.mkdir(parents=True); shutil.copy(tests, me); publish(M, "My Apps", tests, "self", "MyApps/MyApps.exe", "First version for Windows.", "#2F5E56", "All your own apps in one place", art="myapps", day=9)
         phone("com.arafeh.stackfall", "Stackfall", "Stack the falling tiles", "stackfall", "#1D2B4F", 2, "New colours and a faster start."); phone("com.arafeh.webviewtest", "WebViewTest", "Try a page in an app", "webviewtest", "#23404A", 20)
-        t = store("shots", o.shots.resolve()); check("every screen was drawn, and every control has a name", "ok every control" in t, t)
+        for f in (root / "Local/MyApps").glob("*.json"): f.unlink()
+        env["MYAPPS_TEST_APPS"] = "real"; t = store("shots", o.shots.resolve(), seconds=300);  # the real list, only read
+        check("every screen was drawn, and every control has a name", "ok every control" in t, t)
     print(f"\n{passed} checks passed")
 except Exception:
     log = root / "Local/MyApps/log.txt"; print(log.read_text(encoding="utf-8")[-3000:] if log.exists() else "no log"); raise

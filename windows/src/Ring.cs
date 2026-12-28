@@ -52,7 +52,7 @@ sealed class Ring : FrameworkElement
         if (shape < 1)
         {
             var w = wide + (h - wide) * shape; d.PushOpacity(1 - shape * shape);
-            d.DrawRoundedRectangle((Brush)GetValue(ButtonProperty), null, new Rect(left ? 0 : middle.X - w / 2, 0, w, h), h / 2, h / 2); d.Pop();
+            d.DrawRoundedRectangle((Brush)GetValue(ButtonProperty), null, new Rect(left ? 0 : middle.X - w / 2, 0, w, h), 5 + (h / 2 - 5) * shape, 5 + (h / 2 - 5) * shape); d.Pop();
         }
         var seen = Math.Max(0, shape * 2 - 1); if (seen <= 0) return;
         d.PushOpacity(seen); var accent = (Brush)GetValue(AccentProperty); var r = h / 2 - 2; d.DrawEllipse(null, new Pen((Brush)GetValue(LineProperty), 4), middle, r, r);

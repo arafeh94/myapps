@@ -36,8 +36,21 @@ sealed class Store
     {
         this.trust = trust; Settings = settings;
         try { if (Directory.Exists(Places.Downloads)) Directory.Delete(Places.Downloads, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write(e); }
-        FolderApp.Recover();
+        FolderApp.Recover(); Remember();
     }
+
+    static string Kept(string platform) => Path.Combine(Places.Data, $"list-{platform}.json");
+    /// <summary>The lists of the last time, so the person's own apps are there at once and without a connection. They go through the same checks.</summary>
+    void Remember()
+    {
+        try { if (File.Exists(Kept("windows")) && File.Exists(Kept("android"))) { (Apps, PhoneApps) = Read(File.ReadAllText(Kept("windows")), File.ReadAllText(Kept("android"))); FindInstalled(); } }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SerializationException or FormatException) { Log.Write(e); Apps = null; PhoneApps = []; }
+    }
+    static void Keep(string windows, string android)
+    {
+        try { Directory.CreateDirectory(Places.Data); foreach (var (p, t) in new[] { ("windows", windows), ("android", android) }) File.WriteAllText(Kept(p), t); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write(e); }
+    }
+    (List<StoreApp>, List<StoreApp>) Read(string windows, string android) => (trust.Declared(trust.Keep(Model.Parse(windows, false))), trust.Declared(Model.Parse(android, true).Where(a => !a.IsStore).ToList()));
 
     public bool Busy => jobs.Count > 0;
     public Installed? InstalledOf(StoreApp a) => installed.TryGetValue(a.Id, out var i) ? i : null;
@@ -57,7 +70,7 @@ sealed class Store
         {
             var windows = web.GetStringAsync("/api/apps?platform=windows"); var phone = web.GetStringAsync("/api/apps?platform=android");
             await Task.WhenAll(windows, phone);
-            (Apps, PhoneApps) = await Task.Run(() => (trust.Declared(trust.Keep(Model.Parse(windows.Result, false))), trust.Declared(Model.Parse(phone.Result, true).Where(a => !a.IsStore).ToList())));
+            (Apps, PhoneApps) = await Task.Run(() => { var l = Read(windows.Result, phone.Result); Keep(windows.Result, phone.Result); return l; });
             Offline = false; Settings.CheckedAt = DateTime.UtcNow; Settings.Save(); return true;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or SerializationException or FormatException) { Log.Write(e); Offline = true; return false; }
@@ -66,9 +79,9 @@ sealed class Store
 
     public void ReadInstalled()
     {
-        installed = (Apps ?? []).Select(a => (a.Id, Found: Installing.Read(a))).Where(x => x.Found != null).ToDictionary(x => x.Id, x => x.Found!);
-        Changed?.Invoke();
+        FindInstalled(); Changed?.Invoke();
     }
+    void FindInstalled() => installed = (Apps ?? []).Select(a => (a.Id, Found: Installing.Read(a))).Where(x => x.Found != null).ToDictionary(x => x.Id, x => x.Found!);
 
     void Set(StoreApp a, Work? w)
     {

@@ -37,7 +37,7 @@ static class Ui
         var g = new Grid(); foreach (var w in widths.Split(' ')) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w == "*" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         for (var i = 0; i < children.Length; i++) if (children[i] != null) g.Children.Add(children[i]!.Cell(i)); return g;
     }
-    public static Border Box(UIElement child, double padding = 18) => new Border { CornerRadius = new CornerRadius(20), Padding = new Thickness(padding), Child = child }.Colour(Border.BackgroundProperty, Theme.Card);
+    public static Border Box(UIElement child, double padding = 18) => new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(padding), BorderThickness = new Thickness(1), Child = child }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Line);
     public static Rectangle Rule() => new Rectangle { Height = 1, SnapsToDevicePixels = true }.Colour(Shape.FillProperty, Theme.Line);
 
     public static Button Button(string text, string style, Action click, string? name = null, double height = 0)
@@ -50,7 +50,7 @@ static class Ui
     static readonly Dictionary<string, Geometry> shapes = new Dictionary<string, string>
     {
         ["find"] = "M12,7 A5.5,5.5 0 1 1 1,7 A5.5,5.5 0 1 1 12,7 M10.5,11 L15,15.5", ["back"] = "M7,0 L0,7 L7,14", ["updates"] = "M8,0 V12 M2,6.5 L8,12.5 L14,6.5 M1,17 H15", ["settings"] = "M0,4 H18 M0,13 H18",
-        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
+        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["dots"] = "M0,0 H0.01 M6,0 H6.01 M12,0 H12.01", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
     }.ToDictionary(x => x.Key, x => Geometry.Parse(x.Value));
     /// <summary>A line drawing in the colour of the text around it.</summary>
     public static Path Line(string shape, double thick = 2.2)
@@ -101,6 +101,14 @@ static class Ui
         back = new Border { CornerRadius = round, Background = behind, Child = top, SnapsToDevicePixels = true }; return back;
     }
     public static Border Icon(StoreApp a, double size) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), 256); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
+    /// <summary>The icon of an app from this PC; when it has none, its first letter.</summary>
+    public static FrameworkElement Icon(LocalApp a, double size)
+    {
+        var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .2), VerticalAlignment = VerticalAlignment.Center };
+        if (a.Icon == "") { var letter = Words(a.Name.Substring(0, 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture), size * .5, Theme.Muted, true); letter.HorizontalAlignment = HorizontalAlignment.Center; letter.VerticalAlignment = VerticalAlignment.Center; b.Child = letter; return b.Colour(Border.BackgroundProperty, Theme.Selected); }
+        var i = new Image { Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); b.Child = i; LocalApps.Show(a, s => i.Source = s); return b;
+    }
+    public static FrameworkElement Icon(Entry e, double size) => e.Own is { } a ? Icon(a, size) : Icon(e.Here!, size);
     public static Image Shot(string path, string name, double height) { var i = new Image { Height = height, Stretch = Stretch.Uniform }.Named(name); RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); Show(path, 900, s => i.Source = s); return i; }
     public static Image Art(string name, double width) { var i = new Image { Source = new BitmapImage(new Uri($"pack://application:,,,/art/{name}.png")), Width = width }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); return i; }
     public static Border Code(string text, double size) => new Border { Width = size, Height = size, CornerRadius = new CornerRadius(14), Background = Brushes.White, Padding = new Thickness(size / 20), Child = new Image { Source = Qr.Picture(text) } }.Named("Scan code for " + text);
@@ -108,13 +116,13 @@ static class Ui
     /// <summary>A grey place for something that is still loading.</summary>
     public static Border Waiting(double height, double width = double.NaN)
     {
-        var b = new Border { Height = height, Width = width, CornerRadius = new CornerRadius(20), HorizontalAlignment = double.IsNaN(width) ? HorizontalAlignment.Stretch : HorizontalAlignment.Left }.Colour(Border.BackgroundProperty, Theme.Line);
+        var b = new Border { Height = height, Width = width, CornerRadius = new CornerRadius(8), HorizontalAlignment = double.IsNaN(width) ? HorizontalAlignment.Stretch : HorizontalAlignment.Left }.Colour(Border.BackgroundProperty, Theme.Line);
         if (SystemParameters.ClientAreaAnimation) b.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, .5, TimeSpan.FromSeconds(1.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }); return b;
     }
 }
 
 /// <summary>Equal columns, as many as fit; a row is as high as its highest child.</summary>
-sealed class Tiles(double least, double gap) : Panel
+sealed class Tiles(double least, double gap, double down = -1) : Panel
 {
     (int Count, double Width) Split(double w) { if (double.IsInfinity(w)) w = least; var n = Math.Max(1, (int)((w + gap) / (least + gap))); return (n, (w - gap * (n - 1)) / n); }
     double Lay(double width, bool arrange)
@@ -126,9 +134,9 @@ sealed class Tiles(double least, double gap) : Panel
             if (!arrange) foreach (var c in row) c.Measure(new Size(w, double.PositiveInfinity));
             var h = row.Max(c => c.DesiredSize.Height);
             if (arrange) for (var k = 0; k < row.Count; k++) row[k].Arrange(new Rect(k * (w + gap), y, w, h));
-            y += h + gap;
+            y += h + (down < 0 ? gap : down);
         }
-        return Math.Max(0, y - gap);
+        return Math.Max(0, y - (down < 0 ? gap : down));
     }
     protected override Size MeasureOverride(Size s) => new(double.IsInfinity(s.Width) ? least : s.Width, Lay(s.Width, false));
     protected override Size ArrangeOverride(Size s) { Lay(s.Width, true); return s; }

@@ -33,7 +33,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/*.cs" />
-    <Compile Include="test/Hooks.cs;test/AiHooks.cs" Condition="'$(Configuration)' == 'Test'" />
+    <Compile Include="test/Hooks.cs;test/LauncherHooks.cs;test/AiHooks.cs" Condition="'$(Configuration)' == 'Test'" />
     <Resource Include="art/icon.ico;art/icon.png;art/tower-light.png;art/tower-dark.png;art/sync.png" />
     <EmbeddedResource Include="art/release.pem" LogicalName="release.pem" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

@@ -46,7 +46,7 @@ static class Program
 /// <summary>Stays in memory without a window when "Start with Windows" is on, to look for updates once a day.</summary>
 sealed class StoreProgram : Application
 {
-    readonly Store store; readonly Account account = new(); readonly AiForApps ai; readonly CancellationTokenSource closing = new(); MainWindow? window; Window? toast; Card? asking; int answering;
+    readonly Store store; readonly Account account = new(); readonly AiForApps ai; readonly CancellationTokenSource closing = new(); MainWindow? window; Window? toast; readonly Launcher apps; TaskButton? button; LauncherMenu? menu; Card? asking; int answering;
 
     public StoreProgram(bool background, EventWaitHandle show, EventWaitHandle quit)
     {
@@ -54,18 +54,36 @@ sealed class StoreProgram : Application
         DispatcherUnhandledException += (_, e) => { Log.Write(e.Exception); e.Handled = true; };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write(e.Exception); e.SetObserved(); };
         Theme.Start(this);
-        store = new Store(Trust.BuiltIn(), Settings.Load()); store.Hidden = () => window == null; ai = new AiForApps(store, account, new RelayLink()) { Ask = AskAi };
+        store = new Store(Trust.BuiltIn(), Settings.Load()); store.Hidden = () => window == null; ai = new AiForApps(store, account, new RelayLink()) { Ask = AskAi }; apps = new Launcher(store, new LocalApps()); store.Settings.Saved += Button;
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Dispatcher.BeginInvoke(new Action(() => Show())), null, -1, false);
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(new Action(() => Shutdown())), null, -1, true);
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = Minute }; timer.Tick += (_, _) => Tick();
-        account.DeviceAdded += Added; Exit += (_, _) => { ai.Sleep(); closing.Cancel(); };
-        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); if (!background) Show(); else Native.GiveBackMemory(); };
+        account.DeviceAdded += Added; Exit += (_, _) => { button?.Dispose(); ai.Sleep(); closing.Cancel(); };
+        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); Button(); if (!background) Show(); else Native.GiveBackMemory(); };
         SessionEnding += (_, _) => Shutdown();
         SystemEvents.PowerModeChanged += (_, e) => { if (e.Mode == PowerModes.StatusChange) return; var sleeps = e.Mode == PowerModes.Suspend; Dispatcher.Invoke(() => { if (sleeps) ai.Sleep(); else ai.Wake(); }); };
     }
 
     /// <summary>Without a window. While apps may ask the AI somebody has to answer them, also when My Apps doesn't start with Windows.</summary>
-    bool Stays => store.Settings.StartWithWindows || ai.On;
+    bool Stays => store.Settings.StartWithWindows || ai.On || button != null;
+
+    /// <summary>The button next to Start comes and goes with its switch in Settings.</summary>
+    void Button()
+    {
+        var want = store.Settings.TaskButton && TaskButton.Possible;
+#if TEST
+        want &= Environment.GetEnvironmentVariable("MYAPPS_TEST_TASKBAR") == "1"; // it would show on the real taskbar
+#endif
+        if (want == (button != null)) return; if (want) { button = new TaskButton(Menu); apps.Look(); if (store.Apps == null) _ = store.Refresh(); } else { menu?.Leave(); button!.Dispose(); button = null; }
+    }
+    void Menu()
+    {
+        if (menu != null) { menu.Leave(); return; }
+        menu = new LauncherMenu(store, apps, button?.Anchor) { OpenWindow = then => { Show(); then(window!); } }; menu.Closed += (_, _) => { menu = null; if (button != null) button.Open = false; if (window == null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); }; button!.Open = true; menu.Show();
+#if !TEST
+        menu.Activate();
+#endif
+    }
 
 #if TEST
     static TimeSpan Minute => TimeSpan.FromSeconds(double.TryParse(Environment.GetEnvironmentVariable("MYAPPS_TEST_MINUTE"), out var s) ? s : 60);
@@ -85,7 +103,7 @@ sealed class StoreProgram : Application
     {
         if (window == null)
         {
-            window = new MainWindow(store, account, ai) { AskSignIn = () => _ = SignIn() };
+            window = new MainWindow(store, account, ai, apps) { AskSignIn = () => _ = SignIn() };
             window.Closed += async (_, _) =>
             {
                 window = null; while (store.Busy) await Task.Delay(200); // never stops in the middle of putting an app in place

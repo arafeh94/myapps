@@ -36,10 +36,10 @@ sealed partial class MainWindow
     void OpenAi() { aiPage = new AiView(this); Draw(true); }
     void CloseAi() { aiPage?.Dispose(); aiPage = null; }
 
-    UIElement AiRow()
+    FrameworkElement AiRow()
     {
-        var texts = Ui.Stack(Ui.Words("AI for apps", 16, bold: true), Ui.Words("Your apps can ask your AI questions", 14, Theme.Muted)); var state = Ui.Words(ai.On ? "On" : "Off", 15, Theme.Muted).At(0, 0, 18); state.VerticalAlignment = VerticalAlignment.Center;
-        var b = new Button { Content = Ui.Columns("* auto auto", texts, state, Ui.Line("more", 2)), Height = 76 }.Named("AI for apps").At(22, 0, 22); b.HorizontalContentAlignment = HorizontalAlignment.Stretch; AutomationProperties.SetItemStatus(b, state.Text); b.SetResourceReference(StyleProperty, "Row"); b.Click += (_, _) => OpenAi(); return b;
+        var texts = Ui.Stack(Ui.Words("AI for apps", 15), Ui.Words("Your apps can ask your AI questions", 13, Theme.Muted).At(0, 2)); var state = Ui.Words(ai.On ? "On" : "Off", 14).At(0, 0, 18); state.VerticalAlignment = VerticalAlignment.Center;
+        var b = new Button { Content = Ui.Columns("* auto auto", texts, state, Ui.Line("more", 2)), Height = 70 }.Named("AI for apps").At(22, 0, 22); b.HorizontalContentAlignment = HorizontalAlignment.Stretch; AutomationProperties.SetItemStatus(b, state.Text); b.SetResourceReference(StyleProperty, "Row"); b.Click += (_, _) => OpenAi(); return b;
     }
 
     /// <summary>Opens the list of a <see cref="Pick"/> inside the window, on top of the page.</summary>
@@ -56,7 +56,7 @@ sealed partial class MainWindow
         var notes = list.Children.Cast<Button>().Any(b => b.Height > 44); var at = p.TransformToAncestor(top).TransformBounds(new Rect(p.RenderSize)); var full = list.Children.Cast<Button>().Sum(b => b.Height) + 14; double under = top.ActualHeight - at.Bottom - 19, over = at.Top - 19; var down = full <= under || under >= Math.Min(200, over);
         var scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = list, Focusable = false }; scroller.SetResourceReference(StyleProperty, "Over");
         var width = notes ? 280d : p.Options().Any(o => o.Name.Length > 8) ? 240 : Math.Max(160, at.Width); var height = Math.Min(full, Math.Min(340, down ? under : over)); if (height >= full) scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        var card = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1), Padding = new Thickness(6), Child = scroller, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(Math.Max(8, at.Right - width), down ? at.Bottom + 7 : at.Top - 7 - height, 0, 0) }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Muted);
+        var card = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(6), Child = scroller, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(Math.Max(8, at.Right - width), down ? at.Bottom + 7 : at.Top - 7 - height, 0, 0) }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Edge);
         Over(card, Brushes.Transparent, first, false); p.IsOpen = true; SizeChangedEventHandler moved = (_, _) => Dismiss(); top.SizeChanged += moved; dismissed = () => { top.SizeChanged -= moved; p.IsOpen = false; };
     }
 
