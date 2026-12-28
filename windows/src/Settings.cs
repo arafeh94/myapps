@@ -33,6 +33,8 @@ sealed class AppMark
 {
     [DataMember] public string Name = "";
     [DataMember] public List<string> Keys = [];
+    /// <summary>The name the person gave it, only in <see cref="Settings.Names"/>.</summary>
+    [DataMember] public string As = "";
 }
 
 [DataContract]
@@ -60,6 +62,8 @@ sealed class Settings
     /// <summary>What does not show on this PC: single apps, and whole groups with everything that comes into them later.</summary>
     [DataMember] public List<AppMark> Hidden = [];
     [DataMember] public List<string> HiddenGroups = [];
+    /// <summary>Apps with a name of the person's own, only here in My Apps.</summary>
+    [DataMember] public List<AppMark> Names = [];
     /// <summary>Taken out of "Recent" for good, also when it is used again.</summary>
     [DataMember] public List<AppMark> NotRecent = [];
     /// <summary>When My Apps opened something itself. Windows notes the others, not these.</summary>
@@ -83,7 +87,7 @@ sealed class Settings
     [DataMember] public List<AiApp> AiApps = [];
 
     static string FilePath => Path.Combine(Places.Data, "settings.json");
-    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; NotOften = []; NotRecent = []; Opened = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
+    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; Names = []; NotOften = []; NotRecent = []; Opened = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
 
     public static Settings Load()
     {

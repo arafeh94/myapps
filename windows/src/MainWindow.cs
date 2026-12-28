@@ -107,6 +107,7 @@ sealed partial class MainWindow : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && e.OriginalSource is TextBox { Parent: Panel } t && t != search && AutomationProperties.GetName(t).StartsWith("New name", StringComparison.Ordinal)) return;
         var alt = Keyboard.Modifiers == ModifierKeys.Alt && e.Key == Key.System && e.SystemKey == Key.Left;
         if (e.Key == Key.Escape && top.Children.Count > 1) { Dismiss(); e.Handled = true; }
         else if (top.Children.Count > 1) { }

@@ -11,7 +11,9 @@ sealed class Entry(StoreApp? own, LocalApp? here, IEnumerable<LocalApp>? same = 
     public readonly StoreApp? Own = own; public readonly LocalApp? Here = here;
     /// <summary>Stays the same as long as the app does.</summary>
     public readonly string Key = own != null ? "store " + own.Id : "pc " + here!.Id;
-    public readonly string Name = own?.Name ?? here!.Name;
+    /// <summary>As it is shown: the name the person gave it, or its own.</summary>
+    public string Name = own?.Name ?? here!.Name;
+    public readonly string Real = own?.Name ?? here!.Name;
     /// <summary>Every key this app can have, also the ones of its other shortcuts.</summary>
     public readonly List<string> Keys = (own != null ? new[] { "store " + own.Id } : []).Concat((same ?? (here != null ? [here] : [])).Select(x => "pc " + x.Id)).ToList();
     public string Group => Own != null ? Launcher.Mine : Here!.Group;
@@ -38,6 +40,7 @@ sealed class Launcher
         var here = list.Apps ?? []; var taken = new HashSet<LocalApp>(); var l = new List<Entry>();
         foreach (var a in store.Apps ?? []) { var found = here.Where(x => Same(a, x)).ToList(); taken.UnionWith(found); if (!a.IsStore && store.InstalledOf(a) != null) l.Add(new Entry(a, found.FirstOrDefault(), found)); }
         l.AddRange(here.Where(x => !taken.Contains(x) && !(x.Target != "" && Is(x.Target, Places.Exe))).Select(x => new Entry(null, x)));
+        foreach (var m in store.Settings.Names) { var by = l.Where(e => m.Keys.Any(e.Keys.Contains)).ToList(); foreach (var e in by.Count > 0 ? by : l.Where(e => Is(m.Name, e.Real)).ToList()) e.Name = m.As; }
         return l.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
     static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
@@ -60,9 +63,14 @@ sealed class Launcher
 
     // What the person hid is left out wherever apps are asked for, so nothing has to be taken away after it was drawn.
     static bool Marked(List<AppMark> l, Entry e) => l.Any(m => Fits(m, e));
-    static bool Fits(AppMark m, Entry e) => m.Keys.Any(e.Keys.Contains) || Is(m.Name, e.Name) || e.Here != null && Is(m.Name, e.Here.Name);
-    static AppMark Mark(Entry e) => new() { Name = e.Name, Keys = e.Keys.ToList() };
+    static bool Fits(AppMark m, Entry e) => m.Keys.Any(e.Keys.Contains) || Is(m.Name, e.Real) || e.Here != null && Is(m.Name, e.Here.Name);
+    static AppMark Mark(Entry e) => new() { Name = e.Real, Keys = e.Keys.ToList() };
     void Keep() { store.Settings.Save(); Changed?.Invoke(); }
+    /// <summary>Nothing, or its own name, gives it its own name back.</summary>
+    public void Rename(Entry e, string name)
+    {
+        name = name.Trim(); if (name == e.Name) return; store.Settings.Names.RemoveAll(m => m.Keys.Any(e.Keys.Contains) || Is(m.Name, e.Real)); if (name != "" && name != e.Real) { var m = Mark(e); m.As = name; store.Settings.Names.Add(m); } all = null; Keep();
+    }
     public bool IsHidden(Entry e) => store.Settings.HiddenGroups.Contains(e.Group) || Marked(store.Settings.Hidden, e);
     public bool IsHidden(StoreApp a) => store.Settings.Hidden.Any(m => m.Keys.Contains("store " + a.Id));
     public bool IsHidden(string group) => store.Settings.HiddenGroups.Contains(group);
@@ -82,7 +90,7 @@ sealed class Launcher
     public List<Entry> Search(string text)
     {
         var words = text.Split([' '], StringSplitOptions.RemoveEmptyEntries); if (words.Length == 0) return []; bool In(string s, string w) => s.IndexOf(w, StringComparison.CurrentCultureIgnoreCase) >= 0;
-        bool Has(Entry e) => words.All(w => In(e.Name, w)) || e.Own != null && Model.Matches(e.Own, text) || Is(string.Concat(e.Name.Split(' ').Where(x => x != "").Select(x => x[0])), text.Trim());
+        bool Has(Entry e) => words.All(w => In(e.Name, w)) || words.All(w => In(e.Real, w)) || e.Own != null && Model.Matches(e.Own, text) || Is(string.Concat(e.Name.Split(' ').Where(x => x != "").Select(x => x[0])), text.Trim());
         bool Begins(string name) => name.StartsWith(text.Trim(), StringComparison.CurrentCultureIgnoreCase) || name.IndexOf(" " + text.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0;
         return All.Where(e => !IsHidden(e) && Has(e)).OrderBy(e => e.Own == null).ThenBy(e => !Begins(e.Name)).ThenByDescending(e => e.Here?.Used ?? 0).ToList();
     }
@@ -116,5 +124,5 @@ sealed class Launcher
         if (e.Own != null) { store.Open(e.Own); Note(e); return; }
         var open = LocalApps.Open(e.Here!); Note(e); if (!await open) { Said?.Invoke($"{e.Name} did not open."); list.Look(0); }
     }
-    public void Remove(Entry e) => Said?.Invoke(!LocalApps.Remove(e.Here!) ? "Windows' list of apps did not open." : e.Here!.Family != "" ? $"Windows asks before it removes {e.Name}." : $"Choose {(e.Here.ListedAs != "" ? e.Here.ListedAs : e.Name)} in Windows' list of apps.");
+    public void Remove(Entry e) => Said?.Invoke(!LocalApps.Remove(e.Here!) ? "Windows' list of apps did not open." : e.Here!.Family != "" ? $"Windows asks before it removes {e.Name}." : $"Choose {(e.Here.ListedAs != "" ? e.Here.ListedAs : e.Real)} in Windows' list of apps.");
 }

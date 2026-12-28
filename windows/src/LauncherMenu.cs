@@ -81,11 +81,11 @@ sealed class LauncherMenu : Window
     public void Open()
     {
         if (open || ended) return; Warm(); open = true; var mine = ++turn; var back = leaving; leaving = false; moving = true; IsHitTestVisible = true; LostAt = null;
-        if (!back) { if (stale) Draw(); Now(); Fit(); Stand(); Unseen(true); slide.Put(Slides ? 0 : 1); face.Greet(); Show(); face.Show(); }
+        if (!back) { if (stale) Draw(); Now(); Fit(); Stand(); Unseen(true); slide.Put(1); face.Greet(); Show(); face.Show(); }
 #if !TEST
         Activate();
 #endif
-        search.Focus(); if (back) Up(); else Drawn(() => { if (turn == mine) { Unseen(false); Up(); } });
+        search.Focus(); if (back) Up(); else Drawn(() => { if (turn == mine) { if (Slides) slide.Put(0); Unseen(false); Up(); } });
         void Up() { if (Slides) slide.Go(true, Come); else { slide.Put(1); Come(); } }
         void Come() { moving = false; if (stale) Draw(); apps.Look(); }
     }
@@ -95,7 +95,7 @@ sealed class LauncherMenu : Window
     }
     /// <summary>With another screen under the taskbar it would come up through that one.</summary>
     bool Slides => Motion.On && (At is not { } a || !Monitors.Shows(place.X, place.Down + 80));
-    /// <summary>When its picture is ready. Until then Windows does not show the window, or it would be empty for a moment.</summary>
+    /// <summary>When its picture is ready. Until then Windows does not show the window, or it would be empty for a moment. It is drawn where it ends: WPF leaves out what is past the edge of the screen, and that part would come up empty.</summary>
     void Drawn(Action then) { var n = 0; void Frame(object? o, EventArgs e) { if (++n < 2) return; CompositionTarget.Rendering -= Frame; then(); } CompositionTarget.Rendering += Frame; InvalidateVisual(); }
     /// <summary>Windows draws it, and nobody sees it.</summary>
     void Unseen(bool on) { var v = on ? 1 : 0; foreach (var w in new[] { self, other }) DwmSetWindowAttribute(w, 13, ref v, 4); }
@@ -134,6 +134,7 @@ sealed class LauncherMenu : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
+        if (e.OriginalSource is TextBox t && t != search) return; // a new name for an app
         if (e.Key == Key.Escape) { if (letters.IsVisible) Choose(false); else if (search.Text != "") search.Text = ""; else Leave(); e.Handled = true; }
         else if (e.Key == Key.Enter && search.IsKeyboardFocused) { if (search.Text.Trim() != "" && apps.Search(search.Text).FirstOrDefault() is { } a) Go(a); e.Handled = true; }
         else if (e.Key == Key.Down && search.IsKeyboardFocused) { if (rows.IsVisible) rows.To(items.FindIndex(i => i.App != null), false, true); else body.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); e.Handled = true; }
@@ -150,7 +151,7 @@ sealed class LauncherMenu : Window
 
     FrameworkElement Head(string text, Action<MainWindow>? to)
     {
-        var h = Ui.Heading(text, 15); if (to == null) return h.At(15, 0, 0, 4);
+        var h = Ui.Heading(text, 14); if (to == null) return h.At(15, 0, 0, 4);
         var b = Ui.Plain(Ui.Row(h, Ui.Line("more", 1.8).At(9, 2)), text, () => ToWindow(to)).At(15, 0, 0, 4); b.HorizontalAlignment = HorizontalAlignment.Left; return b.Colour(ForegroundProperty, Theme.Text);
     }
     // What is shown, as text: when it is the same as before, nothing is drawn again.
@@ -242,16 +243,16 @@ sealed class LauncherMenu : Window
         var ready = Ready(e); var name = Ui.Words(e.Name, 12); name.HorizontalAlignment = HorizontalAlignment.Center;
         var b = new Button { Width = 90, Height = 72, Padding = new Thickness(1, 10, 1, 0), Content = Ui.Stack(Marked(Sign(e, StartIcon), ready), name.At(0, 5)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "Tile"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
     }
-    void Right(Button b, Entry e, Action? forget) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e), forget, list: "Recent"));
+    void Right(Button b, Entry e, Action? forget) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e), () => AppMenu.Rename(b, apps, e), forget, list: "Recent"));
 
     static readonly (string Name, string Shape, string Folder)[] folders = [("Desktop", "desk", "shell:Desktop"), ("Documents", "doc", "shell:Personal"), ("Downloads", "folder", "shell:Downloads"), ("Pictures", "picture", "shell:My Pictures"), ("Terminal", "terminal", ""), ("Videos", "video", "shell:My Video"), ("This PC", "pc", "shell:MyComputerFolder")];
     StackPanel Ways()
     {
         Button Way(string name, UIElement art, Action go, string? say = null, UIElement? end = null)
         {
-            var text = Ui.Words(name, 14.5).At(16); text.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Height = 38, Padding = new Thickness(10, 0, 9, 0), Content = Ui.Columns("auto * auto", new Grid { Width = 20, Height = 20, Children = { art } }, text, end) }.Named(say ?? name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => go(); return b;
+            var text = Ui.Words(name, 14).At(16); text.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Height = 38, Padding = new Thickness(10, 0, 9, 0), Content = Ui.Columns("auto * auto", new Grid { Width = 20, Height = 20, Children = { art } }, text, end) }.Named(say ?? name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => go(); return b;
         }
-        hello = Ui.Heading(Hello(DateTime.Now.Hour), 15.5).At(0, 48, 0, 8); hello.HorizontalAlignment = HorizontalAlignment.Center; var s = Ui.Stack(hello); s.Margin = new Thickness(12, 0, 12, 12);
+        hello = Ui.Heading(Hello(DateTime.Now.Hour), 14).At(0, 48, 0, 8); hello.HorizontalAlignment = HorizontalAlignment.Center; var s = Ui.Stack(hello); s.Margin = new Thickness(12, 0, 12, 12);
         foreach (var f in folders) s.Children.Add(Way(f.Name, Ui.Line(f.Shape, 1.6), () => { if (f.Folder == "") Terminal(); else Folder(f.Folder); Leave(); })); s.Children.Add(Ui.Rule().At(8, 7, 8, 8));
         if (store.Settings.MenuStore)
         {

@@ -24,8 +24,10 @@ static class Ui
     public static T Cell<T>(this T e, int column, int row = 0, int columns = 1) where T : UIElement { Grid.SetColumn(e, column); Grid.SetRow(e, row); Grid.SetColumnSpan(e, columns); return e; }
     public static T Named<T>(this T e, string name) where T : DependencyObject { AutomationProperties.SetName(e, name); return e; }
 
+    // Windows writes small words in a wider cut of its font. WPF does not choose it by itself.
+    static readonly FontFamily small = new("Segoe UI Variable Small, Segoe UI"), usual = new("Segoe UI Variable Text, Segoe UI");
     public static TextBlock Words(string text, double size = 15, string colour = Theme.Text, bool bold = false, bool wrap = false) => new TextBlock
-    { Text = text, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis }.Colour(TextBlock.ForegroundProperty, colour);
+    { Text = text, FontSize = size, FontFamily = size < 13 ? small : usual, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis }.Colour(TextBlock.ForegroundProperty, colour);
     public static TextBlock Heading(string text, double size = 19) => Words(text, size, bold: true);
 
     public static StackPanel Stack(params UIElement?[] children) => Fill(new StackPanel(), children);

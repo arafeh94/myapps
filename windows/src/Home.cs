@@ -68,7 +68,7 @@ sealed partial class MainWindow
         {
             var name = Ui.Words(e.Name, 13).At(0, 10); var icon = Ui.Icon(e, 50); icon.HorizontalAlignment = name.HorizontalAlignment = HorizontalAlignment.Center; b = new Button { Height = 98, Padding = new Thickness(6, 0, 6, 0), Content = Ui.Stack(icon, name) }.Named(e.Name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => apps.Open(e); t = new Grid { Children = { b } };
         }
-        AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => apps.Open(e), x => _ = store.Install(x), AskUninstall, () => apps.Remove(e), () => Hide(e), forget, () => OpenDetails(e))); tiles[key] = (state, t); return t;
+        AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => apps.Open(e), x => _ = store.Install(x), AskUninstall, () => apps.Remove(e), () => Hide(e), () => AppMenu.Rename(b, apps, e), forget, () => OpenDetails(e))); tiles[key] = (state, t); return t;
     }
     /// <summary>One of the person's own apps, in the colour of its picture.</summary>
     (FrameworkElement, Button) Card(Entry e, StoreApp a, TextBlock under)
