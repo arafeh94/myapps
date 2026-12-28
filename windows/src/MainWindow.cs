@@ -34,9 +34,9 @@ sealed partial class MainWindow : Window
         Glass.Under(this, Theme.Window, moves: true);
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 56, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(-1), CornerRadius = default, UseAeroCaptionButtons = false });
 
-        Button Caption(string shape, string name, Action click) { var b = new Button { Content = Ui.Line(shape, 1.2) }.Named(name); b.SetResourceReference(StyleProperty, "Caption"); b.Click += (_, _) => click(); WindowChrome.SetIsHitTestVisibleInChrome(b, true); return b; }
+        Button Caption(string shape, string name, Action click) { var b = new Button { Content = Ui.Line(shape, 1) }.Named(name); b.SetResourceReference(StyleProperty, shape == "close" ? "CaptionClose" : "Caption"); b.Click += (_, _) => click(); WindowChrome.SetIsHitTestVisibleInChrome(b, true); return b; }
         maximise = Caption("max", "Maximise", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
-        var captions = Ui.Row(who.At(0, 0, 12), Caption("min", "Minimise", () => WindowState = WindowState.Minimized), maximise, Caption("close", "Close", Close)); captions.HorizontalAlignment = HorizontalAlignment.Right; captions.VerticalAlignment = VerticalAlignment.Center;
+        var captions = Ui.Row(who.At(0, 0, 8), Caption("min", "Minimise", () => WindowState = WindowState.Minimized), maximise, Caption("close", "Close", Close)); captions.HorizontalAlignment = HorizontalAlignment.Right; captions.VerticalAlignment = VerticalAlignment.Top; // flush with the edges, as in Windows: the corner of the screen closes a maximised window
         var name = Ui.Words("My Apps", 14); name.VerticalAlignment = VerticalAlignment.Center; var titleBar = new Grid { Children = { Ui.Row(Ui.Art("icon", 24).At(20, 0, 10), name), captions } };
 
         search = Field("Search apps and the store", out field, 21, 42); search.TextChanged += (_, _) => { if (clearing || !search.IsKeyboardFocusWithin && search.Text == "") return; if (place != Place.Home) { place = Place.Home; CloseAi(); } openApp = wanted = null; Draw(true); };
@@ -57,10 +57,10 @@ sealed partial class MainWindow : Window
         Grid.SetRowSpan(rail, 3); foreach (var e in new UIElement[] { titleBar.Cell(0, 0, 2), rail.Cell(0, 1), head.Cell(1, 1), line.Cell(1, 2), work.Cell(1, 3), message.Cell(1, 3) }) frame.Children.Add(e);
         top.Children.Add(frame); Content = top;
 
-        StateChanged += (_, _) =>
+        SizeChanged += (_, _) => Fit(); StateChanged += (_, _) =>
         {
-            var big = WindowState == WindowState.Maximized; top.Margin = big ? new Thickness(SystemParameters.WindowResizeBorderThickness.Left + 4) : default; // Windows pushes a maximised window past the edges
-            maximise.Content = Ui.Line(big ? "restore" : "max", 1.2); maximise.Named(big ? "Restore" : "Maximise");
+            var big = WindowState == WindowState.Maximized; Fit();
+            maximise.Content = Ui.Line(big ? "restore" : "max", 1); maximise.Named(big ? "Restore" : "Maximise");
         };
         PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); this.apps.Look(); };
         store.Changed += Arrive; this.apps.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; this.apps.Said += Say; Theme.Changed += Draw; // the store's own changes come through the launcher
@@ -69,6 +69,12 @@ sealed partial class MainWindow : Window
 #if TEST
         Hooks.Hide(this);
 #endif
+    }
+
+    /// <summary>A maximised window is larger than the screen: what is in it stays on the screen, to the pixel.</summary>
+    void Fit()
+    {
+        var h = new System.Windows.Interop.WindowInteropHelper(this).Handle; top.Margin = WindowState == WindowState.Maximized && Monitors.Window(h) is { } w && Monitors.Of(h) is { } m && PresentationSource.FromVisual(this)?.CompositionTarget is { } t ? Monitors.Past(w, m.Work, t.TransformToDevice.M11) : default;
     }
 
     /// <summary>A search field with its words, a magnifier, and a line around it while somebody types.</summary>

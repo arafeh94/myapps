@@ -18,38 +18,78 @@ using Microsoft.Win32;
 
 namespace MyApps;
 
-/// <summary>What the button in the corner opens. Left: the person's own apps, the pinned ones and the last opened ones. Right: their folders, and the way to the store and the settings.</summary>
+/// <summary>
+/// What the button in the corner opens. Left: the person's own apps and the pinned ones, or one long list of all apps. Right: their folders, and the way to the store and the settings.
+/// It is made once and then only shown and hidden, so it is there at once. What changes meanwhile is drawn while nobody looks, and never while it moves.
+/// </summary>
 sealed class LauncherMenu : Window
 {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint how);
-    const double Wide = 640, Column = 404, Low = 72, Over = 38;
-    readonly Store store; readonly Launcher apps; readonly TextBox search; readonly StackPanel body = new() { Margin = new Thickness(22, 24, 18, 16) }; readonly ContentControl side = new() { IsTabStop = false }; readonly ScrollViewer scroll; readonly Grid all = new(); readonly PersonWindow face; readonly (double Left, double Top)? anchor; bool closing;
+    const double Wide = 490, Column = 288, Low = 68, Over = 36;
+    readonly Store store; readonly Launcher apps; readonly TextBox search; readonly StackPanel body = new() { Margin = new Thickness(9, 22, 9, 12) }; readonly ContentControl side = new() { IsTabStop = false }; readonly ScrollViewer scroll, letters; readonly LongList rows = new(270) { Margin = new Thickness(9, 12, 0, 6) }; readonly Grid all = new(), left = new(); readonly Border right; readonly PersonWindow face;
+    bool open, leaving, moving, stale = true, waiting, ended; int turn; string? drawn, ways, listed; TextBlock? hello; List<(string? Letter, Entry? App)> items = []; readonly List<(Button Tile, Entry App, bool Ready)> last = [];
     /// <summary>Set by the program: opens the window at a place.</summary>
     public Action<Action<MainWindow>> OpenWindow = _ => { };
-    /// <summary>It is going away. From now on the button opens a new one.</summary>
-    public event Action? Going;
+    /// <summary>It starts to go away, and it is away.</summary>
+    public event Action? Going, Hidden;
+    /// <summary>The left of the button and the top of the taskbar.</summary>
+    public (double Left, double Top)? At;
+    /// <summary>True from the first moment, false as soon as it starts to go.</summary>
+    public bool IsOpen => open;
+    /// <summary>When it went because another window took the keyboard, in the time of the system's messages.</summary>
+    public int? LostAt { get; private set; }
     internal FrameworkElement Face => (FrameworkElement)face.Content;
 
-    public LauncherMenu(Store store, Launcher apps, (double Left, double Top)? anchor)
+    public LauncherMenu(Store store, Launcher apps, (double Left, double Top)? at)
     {
-        this.store = store; this.apps = apps; this.anchor = anchor; Title = "My Apps menu"; Width = Wide; Height = 400; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true; UseLayoutRounding = true; WindowStartupLocation = WindowStartupLocation.Manual; Left = -20000; Top = 0; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+        this.store = store; this.apps = apps; At = at; Title = "My Apps menu"; Width = Wide; Height = 400; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false; Topmost = true; UseLayoutRounding = true; WindowStartupLocation = WindowStartupLocation.Manual; Left = -20000; Top = 0; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = default, GlassFrameThickness = new Thickness(-1), CornerRadius = default, UseAeroCaptionButtons = false }); Glass.Under(this, Theme.Menu, moves: false);
-        search = MainWindow.Field("Search apps", out var box, 20, 40); search.TextChanged += (_, _) => Draw(); scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over");
+        ScrollViewer Pane(object? content) { var p = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; p.SetResourceReference(StyleProperty, "Pane"); return p; }
+        search = MainWindow.Field("Search apps", out var box, 20, 40); search.TextChanged += (_, _) => Draw(); scroll = Pane(body); letters = Pane(null); letters.Visibility = rows.Visibility = Visibility.Collapsed; rows.SetResourceReference(StyleProperty, "Pane"); rows.Above += () => search.Focus(); foreach (var e in new UIElement[] { scroll, rows, letters }) left.Children.Add(e);
         all.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Column) }); all.ColumnDefinitions.Add(new ColumnDefinition()); all.RowDefinitions.Add(new RowDefinition()); all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Low) });
-        all.Children.Add(scroll); all.Children.Add(new Border { Child = side }.Colour(Border.BackgroundProperty, Theme.Side).Cell(1)); all.Children.Add(new Border { Child = Foot(box) }.Colour(Border.BackgroundProperty, Theme.Foot).Cell(0, 1, 2)); Content = all; face = new PersonWindow();
-        SizeChanged += (_, _) => Stand();
-        Closing += (_, _) => Gone(); Deactivated += (_, _) =>
+        right = new Border { Child = Pane(side) }.Colour(Border.BackgroundProperty, Theme.Side); all.Children.Add(left); all.Children.Add(right.Cell(1)); all.Children.Add(new Border { Child = Foot(box) }.Colour(Border.BackgroundProperty, Theme.Foot).Cell(0, 1, 2)); Content = all; face = new PersonWindow();
+        SizeChanged += (_, _) => Stand(); Deactivated += (_, _) =>
         {
 #if TEST
             if (!Hooks.OnScreen) return; // somebody works on this PC while the tests run
 #endif
-            Leave();
+            if (open) { LostAt = Environment.TickCount; Leave(); }
         };
-        PreviewKeyDown += Keys; Loaded += (_, _) => { search.Focus(); face.Owner = this; face.Show(); Stand(); Enter(); }; store.Changed += Draw; apps.Changed += Draw; Theme.Changed += Draw; Closed += (_, _) => { store.Changed -= Draw; apps.Changed -= Draw; Theme.Changed -= Draw; };
-        apps.Look(); Draw();
-#if TEST
-        if (Hooks.OnScreen) ShowActivated = false; else Hooks.Hide(this);
+        PreviewKeyDown += Keys; void Look() { drawn = ways = listed = null; Stale(); }
+        store.Changed += Stale; store.Settings.Saved += Stale; apps.Changed += Stale; Theme.Changed += Look; Closing += (_, e) => { if (!ended && open) { e.Cancel = true; Leave(); } }; Closed += (_, _) => { ended = true; open = false; turn++; store.Changed -= Stale; store.Settings.Saved -= Stale; apps.Changed -= Stale; Theme.Changed -= Look; face.Close(); };
+    }
+
+    /// <summary>Drawn once, far off the screen and without the keyboard, so that the first click finds it ready.</summary>
+    public void Warm()
+    {
+        if (IsLoaded || ended) return; Draw(); Show(); face.Owner = this; face.Show(); UpdateLayout(); Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => { if (!open && !leaving && !ended) Rest(); }));
+    }
+    void Rest() { face.Hide(); Hide(); letters.Visibility = Visibility.Collapsed; if (search.Text != "") search.Text = ""; scroll.ScrollToTop(); rows.ScrollToTop(); Cached(true); if (stale) Draw(); }
+    public void End() { if (ended) return; ended = true; Close(); }
+
+    public void Open()
+    {
+        if (open || ended) return; Warm(); open = true; var mine = ++turn; var back = leaving; leaving = false; moving = true; IsHitTestVisible = true; LostAt = null;
+        if (!back) { if (stale) Draw(); Now(); Fit(); if (Motion.On) { Motion.Put(all, 8, 0); Motion.Put(left, 12, 1); Motion.Put(Face, 14, 0); } }
+        Stand(); Show(); face.Show(); Stand();
+#if !TEST
+        Activate();
 #endif
+        search.Focus(); if (back || !Motion.On) Come(); else Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Come)); // everything has its place by then
+        void Come() { if (turn != mine) return; Motion.To(left, 0, 1, Motion.Menu); Motion.To(Face, 0, 1, Motion.Menu); Motion.To(all, 0, 1, Motion.Menu, () => { if (turn != mine) return; moving = false; Cached(false); if (stale) Draw(); apps.Look(); }); }
+    }
+    public void Leave()
+    {
+        if (!open) return; open = moving = false; leaving = true; var mine = ++turn; IsHitTestVisible = false; Going?.Invoke();
+        Motion.To(Face, 8, 0, Motion.Leaving); Motion.To(all, 8, 0, Motion.Leaving, () => { if (turn != mine) return; leaving = false; Rest(); Hidden?.Invoke(); });
+    }
+    /// <summary>While it moves the two sides are pictures, and nothing in them is drawn again.</summary>
+    void Cached(bool on) { foreach (var e in new UIElement[] { left, right }) e.CacheMode = on && Motion.On ? new BitmapCache(PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1) { SnapsToDevicePixels = true } : null; }
+    /// <summary>Something changed. Open, it shows at once; hidden, when there is time; while it moves, right after.</summary>
+    void Stale()
+    {
+        stale = true; if (ended || moving || leaving) return; if (open) { Draw(); return; } if (waiting || !IsLoaded) return; waiting = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { waiting = false; if (stale && !open && !ended) { Draw(); } }));
     }
 
     /// <summary>Above the button, and never past the edge of the screen.</summary>
@@ -58,89 +98,129 @@ sealed class LauncherMenu : Window
 #if TEST
         if (!Hooks.OnScreen) return;
 #endif
-        if (anchor is not { } a || PresentationSource.FromVisual(this)?.CompositionTarget is not { } t) return; var scale = t.TransformToDevice.M11; var area = SystemParameters.WorkArea; double w = ActualWidth * scale, h = ActualHeight * scale, gap = 12 * scale;
+        if (At is not { } a || PresentationSource.FromVisual(this)?.CompositionTarget is not { } t) return; var scale = t.TransformToDevice.M11; var area = SystemParameters.WorkArea; double w = Width * scale, h = Height * scale, gap = 12 * scale;
         int x = (int)Math.Max(area.Left * scale + gap, Math.Min(area.Right * scale - gap - w, a.Left)), y = (int)(a.Top - gap - h); SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, 0x15);
         if (face.IsLoaded) SetWindowPos(new WindowInteropHelper(face).Handle, IntPtr.Zero, (int)(x + ((Column + Wide) / 2 - face.Width / 2) * scale), (int)(y + (2 - face.Height / 2) * scale), 0, 0, 0x15);
     }
-    /// <summary>The rows come up one after the other. They are there from the first moment.</summary>
-    void Enter()
-    {
-        for (var i = 0; i < body.Children.Count; i++) Motion.Rise((FrameworkElement)body.Children[i], 18 + i * 7, Motion.Menu, Math.Min(i * 24, 140));
-        if (side.Content is StackPanel s) for (var i = 0; i < s.Children.Count; i++) Motion.Rise((FrameworkElement)s.Children[i], 14 + i * 2, Motion.Menu, Math.Min(i * 12, 140)); Motion.Rise(Face, 16, Motion.Menu);
-    }
-    void Gone() { if (closing) return; closing = true; Going?.Invoke(); }
-    public void Leave() { if (closing) return; Gone(); IsHitTestVisible = false; Motion.Leave(Face, () => { }); Motion.Leave(all, Close); }
 
     void Keys(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { if (search.Text != "") search.Text = ""; else Leave(); e.Handled = true; }
+        if (e.Key == Key.Escape) { if (letters.IsVisible) Choose(false); else if (search.Text != "") search.Text = ""; else Leave(); e.Handled = true; }
         else if (e.Key == Key.Enter && search.IsKeyboardFocused) { if (search.Text.Trim() != "" && apps.Search(search.Text).FirstOrDefault() is { } a) Go(a); e.Handled = true; }
-        else if (e.Key == Key.Down && search.IsKeyboardFocused) { body.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); e.Handled = true; }
+        else if (e.Key == Key.Down && search.IsKeyboardFocused) { if (rows.IsVisible) rows.To(items.FindIndex(i => i.App != null), false, true); else body.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); e.Handled = true; }
     }
     void Go(Entry e) { apps.Open(e); Leave(); }
     void ToWindow(Action<MainWindow> then) { Leave(); OpenWindow(then); }
 
     UIElement Foot(Border box)
     {
-        RadioButton View(string name, UIElement art, bool list)
-        {
-            var b = new RadioButton { Content = art, GroupName = "view", IsChecked = store.Settings.MenuList == list, VerticalAlignment = VerticalAlignment.Center }.Named(name); b.SetResourceReference(StyleProperty, "View"); b.Checked += (_, _) => { if (store.Settings.MenuList == list) return; store.Settings.MenuList = list; store.Settings.Save(); Draw(); }; return b;
-        }
-        var line = new Border { Width = 1, Height = 28 }.Colour(Border.BackgroundProperty, Theme.Edge); var open = Ui.Button("My Apps", "Bare", () => ToWindow(_ => { }), "Open My Apps", 40); open.MinWidth = 0; open.Padding = new Thickness(12, 0, 12, 0); open.FontWeight = FontWeights.SemiBold; open.VerticalAlignment = VerticalAlignment.Center;
-        box.VerticalAlignment = VerticalAlignment.Center; return Ui.Columns("* auto auto auto auto", box.At(22, 0, 46), View("Icons", Ui.AppsArt(16), false), View("List", Ui.Line("list", 1.8), true).At(6), line.At(12, 0, 10), open).At(0, 0, 18);
+        RadioButton View(string name, UIElement art, bool list) { var b = new RadioButton { Content = art, GroupName = "view", Width = 38, IsChecked = store.Settings.MenuList == list, VerticalAlignment = VerticalAlignment.Center }.Named(name); b.SetResourceReference(StyleProperty, "View"); b.Checked += (_, _) => { if (store.Settings.MenuList == list) return; store.Settings.MenuList = list; store.Settings.Save(); }; return b; }
+        var way = new Button { Content = "My Apps", Padding = new Thickness(0, 0, 20, 0) }.Named("Open My Apps"); way.SetResourceReference(StyleProperty, "Quiet"); way.Click += (_, _) => ToWindow(_ => { }); var line = new Border { Width = 1, Height = 28 }.Colour(Border.BackgroundProperty, Theme.Edge);
+        box.VerticalAlignment = VerticalAlignment.Center; box.Width = 256; return Ui.Columns("auto auto auto auto *", box.At(16, 0, 28), View("Icons", Ui.AppsArt(16), false), View("List", Ui.Line("list", 1.8), true).At(4), line.At(5), way);
     }
 
     FrameworkElement Head(string text, Action<MainWindow>? to)
     {
-        var h = Ui.Heading(text, 15); if (to == null) return h.At(6, 0, 0, 10);
-        var b = Ui.Plain(Ui.Row(h, Ui.Line("more", 1.8).At(9, 2)), text, () => ToWindow(to)).At(6, 0, 0, 10); b.HorizontalAlignment = HorizontalAlignment.Left; return b.Colour(ForegroundProperty, Theme.Text);
+        var h = Ui.Heading(text, 15); if (to == null) return h.At(15, 0, 0, 4);
+        var b = Ui.Plain(Ui.Row(h, Ui.Line("more", 1.8).At(9, 2)), text, () => ToWindow(to)).At(15, 0, 0, 4); b.HorizontalAlignment = HorizontalAlignment.Left; return b.Colour(ForegroundProperty, Theme.Text);
     }
+    // What is shown, as text: when it is the same as before, nothing is drawn again.
+    string Of(IEnumerable<Entry> l) => string.Join("|", l.Select(e => $"{e.Key} {e.Name} {(e.Own is { } a ? $"{store.StatusOf(a)} {a.Latest.Code} {a.Icon}" : e.Here!.Icon)}"));
     void Draw()
     {
-        if (closing) return; Back(); body.Children.Clear(); var words = search.Text.Trim(); var v = store.Settings; side.Content = Ways();
-        void Section(UIElement e) => body.Children.Add(e); void Gap() { if (body.Children.Count > 0) ((FrameworkElement)body.Children[body.Children.Count - 1]).Margin = new Thickness(0, 0, 0, 20); }
-        if (words != "") { var l = apps.Search(words); Section(l.Count == 0 ? Ui.Words($"No app matches \"{words}\".", 14.5, Theme.Muted, wrap: true).At(6) : Board(l.Take(16), v.MenuList)); if (IsLoaded) return; } // the menu does not jump while somebody types
+        if (ended) return; stale = false; var words = search.Text.Trim(); var v = store.Settings; var list = v.MenuList;
+        var w = $"{v.MenuStore} {store.Updates.Count}"; if (w != ways) { ways = w; side.Content = Ways(); }
+        if (words == "" || !list) Icons(words);
+        if (list) List(words); if (!list || words != "") letters.Visibility = Visibility.Collapsed;
+        rows.Visibility = list && !letters.IsVisible ? Visibility.Visible : Visibility.Collapsed; scroll.Visibility = list ? Visibility.Collapsed : Visibility.Visible;
+        if (words == "" || !IsLoaded) Fit(); // the menu does not jump while somebody types
+    }
+    void Icons(string words)
+    {
+        var v = store.Settings; void Section(UIElement e) => body.Children.Add(e); void Gap() { if (body.Children.Count == 0) return; var l = (FrameworkElement)body.Children[body.Children.Count - 1]; l.Margin = new Thickness(0, 0, l.Margin.Right, 16); }
+        if (words != "")
+        {
+            var l = apps.Search(words).Take(16).ToList(); if (!New(ref drawn, $"search {words} {Of(l)}")) return; Back(); last.Clear(); body.Children.Clear(); Section(l.Count == 0 ? None(words).At(15, 0, 6) : Board(l)); return;
+        }
+        var mine = v.MenuMine ? apps.In(Launcher.Mine) : []; var pinned = apps.PinnedApps.Where(e => !v.MenuMine || e.Own == null).ToList(); var recent = v.MenuRecent ? apps.Recent : [];
+        if (!New(ref drawn, $"{Of(mine)}\n{apps.PinsReady} {v.Pins.Count} {Of(pinned)}\n{Of(recent)}")) return; Back(); last.Clear(); body.Children.Clear();
+        if (mine.Count > 0) { Section(Head(Launcher.Mine, w => w.GoGroup(Launcher.Mine))); Section(Board(mine)); Gap(); }
+        Section(Head("Pinned", w => w.GoShows()));
+        if (!apps.PinsReady) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; for (var i = 0; i < v.Pins.Count; i++) t.Children.Add(Ui.Waiting(78, 78).At(6, 8, 6, 8)); Section(t); }
+        else if (pinned.Count > 0) Section(Board(pinned));
         else
         {
-            var mine = v.MenuMine ? apps.In(Launcher.Mine) : []; var pinned = v.MenuPinned ? apps.PinnedApps.Where(e => !v.MenuMine || e.Own == null).ToList() : []; var recent = v.MenuRecent ? apps.Recent : [];
-            if (mine.Count > 0) { Section(Head(Launcher.Mine, w => w.GoGroup(Launcher.Mine))); Section(Board(mine, v.MenuList)); }
-            if (v.MenuPinned && !apps.PinsReady) { Gap(); Section(Head("Pinned", null)); var t = new WrapPanel(); for (var i = 0; i < v.Pins.Count; i++) t.Children.Add(Ui.Waiting(84, 78).At(6, 4, 6, 8)); Section(t); }
-            else if (pinned.Count > 0) { Gap(); Section(Head("Pinned", w => w.GoShows())); Section(Board(pinned, v.MenuList)); }
-            if (recent.Count > 0) { Gap(); Section(Head("Recent", null)); var t = new WrapPanel { Margin = new Thickness(0, -4, 0, 0) }; foreach (var e in recent) t.Children.Add(Last(e)); Section(t); }
-            if (body.Children.Count == 0) Section(Ui.Words("Right-click an app in My Apps and pin it, and it shows here.", 14.5, Theme.Muted, wrap: true).At(6));
+            var b = new Button { Content = "All apps", Width = 132, Height = 38, HorizontalAlignment = HorizontalAlignment.Center }.Named("All apps").At(0, 12, 0, 12); b.SetResourceReference(StyleProperty, "Wide"); b.Click += (_, _) => ToWindow(w => w.GoGroup(Launcher.Everything));
+            var hint = Ui.Words("Right click an app there\nand choose Add to Pinned.", 13, Theme.Muted); hint.TextAlignment = TextAlignment.Center; hint.HorizontalAlignment = HorizontalAlignment.Center; Section(Ui.Stack(b, hint));
         }
-        // As high as it has to be: without pins or recent apps the menu is shorter.
-        body.Measure(new Size(Column, double.PositiveInfinity)); side.Measure(new Size(Wide - Column, double.PositiveInfinity)); Height = Math.Min(Math.Max(320, SystemParameters.WorkArea.Height - 24 - Over), Math.Ceiling(Math.Max(body.DesiredSize.Height, side.DesiredSize.Height)) + Low);
+        if (recent.Count > 0) { Gap(); Section(Head("Recent", null)); Section(Board(recent, true)); Now(); }
     }
+    static bool New(ref string? was, string now) { if (was == now) return false; was = now; return true; }
+    static TextBlock None(string words) => Ui.Words($"No app matches \"{words}\".", 14.5, Theme.Muted, wrap: true);
+    /// <summary>All apps from A to Z under their letters, or what was searched for.</summary>
+    void List(string words)
+    {
+        var l = words != "" ? apps.Search(words) : apps.In(Launcher.Everything); if (!New(ref listed, $"{words} {Of(l)}")) return; Back(); items = [];
+        if (words != "") foreach (var e in l) items.Add((null, e)); else foreach (var g in l.GroupBy(e => LongList.Letter(e.Name)).OrderBy(g => g.Key != "#")) { items.Add((g.Key, null)); foreach (var e in g) items.Add((null, e)); }
+        var now = items; rows.Set(Math.Max(l.Count == 0 && words != "" ? 1 : 0, now.Count), i => now.Count > 0 && now[i].Letter != null ? 32 : 40, i => now.Count == 0 ? None(words).At(15) : now[i].App is { } e ? Row(e) : LetterRow(now[i].Letter!), words != ""); if (letters.IsVisible) Choose(true);
+    }
+    Button Row(Entry e)
+    {
+        var ready = Ready(e); var name = Ui.Words(e.Name, 14).At(14, 0, 8); name.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Padding = new Thickness(14, 0, 8, 0), Content = Ui.Columns("auto * auto", Ui.Icon(e, 26), name, ready ? new Border { Width = 9, Height = 9, CornerRadius = new CornerRadius(4.5), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center }.Colour(Border.BackgroundProperty, Theme.Accent) : null) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e, null); return b;
+    }
+    Button LetterRow(string letter)
+    {
+        var t = Ui.Words(letter, 13, Theme.Accent, true).At(4); t.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Padding = new Thickness(11, 0, 8, 0), Content = t }.Named($"{letter}, choose a letter"); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Choose(true); return b;
+    }
+    /// <summary>All letters at once, to jump to one.</summary>
+    void Choose(bool on)
+    {
+        if (on)
+        {
+            var have = items.Where(i => i.Letter != null).Select(i => i.Letter!).ToList(); var t = new WrapPanel { Width = 260, Margin = new Thickness(14, 20, 0, 12) };
+            foreach (var c in new[] { "#" }.Concat(Enumerable.Range('A', 26).Select(c => ((char)c).ToString())).Concat(have).Distinct()) { var name = Ui.Words(c, 16, have.Contains(c) ? Theme.Text : Theme.Muted, true); name.HorizontalAlignment = HorizontalAlignment.Center; if (!have.Contains(c)) name.Opacity = .45; var b = new Button { Width = 52, Height = 48, Content = name, IsEnabled = have.Contains(c) }.Named("Go to " + c); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => { Choose(false); rows.To(items.FindIndex(i => i.Letter == c), true, true); }; t.Children.Add(b); }
+            letters.Content = t;
+        }
+        letters.Visibility = on ? Visibility.Visible : Visibility.Collapsed; rows.Visibility = on ? Visibility.Collapsed : Visibility.Visible; UpdateLayout(); if (on) ((UIElement)letters.Content).MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); else Back();
+    }
+    /// <summary>What depends on the time of the day.</summary>
+    void Now()
+    {
+        if (hello != null) hello.Text = Hello(DateTime.Now.Hour); foreach (var (b, e, ready) in last) b.Named(e.Name + (ready ? ", update ready" : "") + ", " + Launcher.Ago(apps.LastOf(e), DateTime.UtcNow));
+    }
+    /// <summary>As high as the higher side needs, and the same in both views.</summary>
+    void Fit()
+    {
+        body.Measure(new Size(Column, double.PositiveInfinity)); side.Measure(new Size(Wide - Column, double.PositiveInfinity)); var high = Math.Min(Math.Max(320, Room - 24 - Over), Math.Ceiling(Math.Max(body.DesiredSize.Height, side.DesiredSize.Height)) + Low); if (high != Height) Height = high;
+    }
+    /// <summary>How high the free part of the screen is. When more is in the menu, its left side scrolls.</summary>
+#if TEST
+    public static double Room = 1000;
+#else
+    static double Room => SystemParameters.WorkArea.Height;
+#endif
     /// <summary>The list was drawn again under the keyboard: typing goes on in the search.</summary>
-    void Back() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (!closing && !IsKeyboardFocusWithin) search.Focus(); }));
+    void Back() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (open && !IsKeyboardFocusWithin) search.Focus(); }));
 
-    WrapPanel Board(IEnumerable<Entry> l, bool list) { var t = new WrapPanel(); foreach (var e in l) t.Children.Add(Tile(e, list)); return t; }
-    FrameworkElement Tile(Entry e, bool list)
+    WrapPanel Board(IEnumerable<Entry> l, bool last = false) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; /* whole pixels at 175% make three tiles a little wider than 270 */ foreach (var e in l) t.Children.Add(Tile(e, last)); return t; }
+    bool Ready(Entry e) => e.Own != null && store.StatusOf(e.Own) == Status.UpdateReady;
+    static Grid Marked(FrameworkElement icon, bool ready, double up, double aside) { var g = new Grid { HorizontalAlignment = HorizontalAlignment.Center, Children = { icon } }; if (ready) g.Children.Add(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(5.5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, up, aside, 0) }.Colour(Border.BackgroundProperty, Theme.Accent)); return g; }
+    FrameworkElement Tile(Entry e, bool recent)
     {
-        var ready = e.Own != null && store.StatusOf(e.Own) == Status.UpdateReady; var name = Ui.Words(e.Name, list ? 13.5 : 12.5); var icon = Ui.Icon(e, list ? 30 : 50); var picture = new Grid(); picture.Children.Add(icon);
-        if (ready) picture.Children.Add(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(5.5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -3, -9, 0) }.Colour(Border.BackgroundProperty, Theme.Accent));
-        picture.HorizontalAlignment = name.HorizontalAlignment = HorizontalAlignment.Center; name.VerticalAlignment = VerticalAlignment.Center; if (list) name.HorizontalAlignment = HorizontalAlignment.Left;
-        var b = new Button { Width = list ? 180 : 90, Height = list ? 44 : 100, Padding = list ? new Thickness(7, 0, 6, 0) : new Thickness(2, 0, 2, 0), Content = list ? Ui.Columns("auto *", picture, name.At(12)) : Ui.Stack(picture, name.At(0, 8)) }.Named(ready ? $"{e.Name}, update ready" : e.Name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e); return b;
+        var ready = Ready(e); var name = Ui.Words(e.Name, 12.5); name.HorizontalAlignment = HorizontalAlignment.Center;
+        var b = new Button { Width = 90, Height = 94, Padding = new Thickness(2, 0, 2, 0), Content = Ui.Stack(Marked(Ui.Icon(e, 48), ready, -3, -9), name.At(0, 8)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
     }
-    FrameworkElement Last(Entry e)
-    {
-        var ago = Launcher.Ago(apps.LastOf(e), DateTime.UtcNow); var texts = Ui.Stack(Ui.Words(e.Name, 13.5, bold: true), Ui.Words(ago, 12, Theme.Muted)).At(10); texts.VerticalAlignment = VerticalAlignment.Center;
-        var b = new Button { Height = 46, Padding = new Thickness(6, 0, 34, 0), Content = Ui.Columns("auto *", Ui.Icon(e, 32), texts) }.Named($"{e.Name}, {ago}"); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => Go(e); Right(b, e);
-        var x = new Button { Content = Ui.Line("close", 1.4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 2, 0) }.Named($"Remove {e.Name} from Recent"); x.SetResourceReference(StyleProperty, "Dots"); x.Click += (_, _) => apps.NotRecent(e);
-        return new Grid { Width = 181, Children = { b, x } };
-    }
-    void Right(Button b, Entry e) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e)));
+    void Right(Button b, Entry e, Action? forget) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e), forget, list: "Recent"));
 
-    static readonly (string Name, string Shape, string Folder)[] folders = [("Desktop", "desk", "shell:Desktop"), ("Documents", "doc", "shell:Personal"), ("Downloads", "folder", "shell:Downloads"), ("Pictures", "picture", "shell:My Pictures"), ("Music", "music", "shell:My Music"), ("Videos", "video", "shell:My Video"), ("This PC", "pc", "shell:MyComputerFolder")];
+    static readonly (string Name, string Shape, string Folder)[] folders = [("Desktop", "desk", "shell:Desktop"), ("Documents", "doc", "shell:Personal"), ("Downloads", "folder", "shell:Downloads"), ("Pictures", "picture", "shell:My Pictures"), ("Terminal", "terminal", ""), ("Videos", "video", "shell:My Video"), ("This PC", "pc", "shell:MyComputerFolder")];
     StackPanel Ways()
     {
         Button Way(string name, UIElement art, Action go, string? say = null, UIElement? end = null)
         {
-            var text = Ui.Words(name, 14.5).At(16); text.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Height = 38, Padding = new Thickness(12, 0, 12, 0), Content = Ui.Columns("auto * auto", new Grid { Width = 20, Height = 20, Children = { art } }, text, end) }.Named(say ?? name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => go(); return b;
+            var text = Ui.Words(name, 14.5).At(16); text.VerticalAlignment = VerticalAlignment.Center; var b = new Button { Height = 38, Padding = new Thickness(10, 0, 9, 0), Content = Ui.Columns("auto * auto", new Grid { Width = 20, Height = 20, Children = { art } }, text, end) }.Named(say ?? name); b.SetResourceReference(StyleProperty, "App"); b.Click += (_, _) => go(); return b;
         }
-        var hello = Ui.Heading(Hello(DateTime.Now.Hour), 16).At(0, 50, 0, 8); hello.HorizontalAlignment = HorizontalAlignment.Center; var s = Ui.Stack(hello); s.Margin = new Thickness(14, 0, 14, 12);
-        foreach (var f in folders) s.Children.Add(Way(f.Name, Ui.Line(f.Shape, 1.6), () => { Folder(f.Folder); Leave(); })); s.Children.Add(Ui.Rule().At(8, 7, 8, 8));
+        hello = Ui.Heading(Hello(DateTime.Now.Hour), 15.5).At(0, 48, 0, 8); hello.HorizontalAlignment = HorizontalAlignment.Center; var s = Ui.Stack(hello); s.Margin = new Thickness(12, 0, 12, 12);
+        foreach (var f in folders) s.Children.Add(Way(f.Name, Ui.Line(f.Shape, 1.6), () => { if (f.Folder == "") Terminal(); else Folder(f.Folder); Leave(); })); s.Children.Add(Ui.Rule().At(8, 7, 8, 8));
         if (store.Settings.MenuStore)
         {
             s.Children.Add(Way("Store", Ui.Line("bag", 1.8), () => ToWindow(w => w.Go(Place.Store)))); var n = store.Updates.Count; s.Children.Add(Way("Updates", Ui.Line("updates", 2), () => ToWindow(w => w.Go(Place.Updates)), n > 0 ? $"Updates, {n} ready" : null, n > 0 ? Ui.Count(n) : null));
@@ -148,6 +228,19 @@ sealed class LauncherMenu : Window
         s.Children.Add(Way("Settings", Ui.SettingsArt(), () => ToWindow(w => w.Go(Place.Settings)))); return s;
     }
     public static string Hello(int hour) => hour is >= 5 and < 12 ? "Good morning" : hour is >= 12 and < 18 ? "Good afternoon" : "Good evening";
+    /// <summary>Windows Terminal with the person's own profile, in their folder; PowerShell where it is not installed. Never as administrator.</summary>
+    static void Terminal()
+    {
+#if TEST
+        File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "shown.txt"), "terminal\n");
+#else
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            foreach (var (exe, more) in new[] { ("wt.exe", $"-d \"{home}\""), ("powershell.exe", "") }) try { using (Process.Start(new ProcessStartInfo(exe, more) { UseShellExecute = true, WorkingDirectory = home })) { } return; } catch (System.ComponentModel.Win32Exception e) { Log.Write(e); }
+        });
+#endif
+    }
     static void Folder(string name)
     {
 #if TEST
@@ -167,11 +260,26 @@ sealed class PersonWindow : Window
 
     public PersonWindow()
     {
-        Title = "My Apps person"; Width = Height = 78; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowActivated = false; ShowInTaskbar = false; Topmost = true; IsHitTestVisible = false; Focusable = false; WindowStartupLocation = WindowStartupLocation.Manual; Left = -20000; Top = 0; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        var (name, picture) = Person(); var inner = new Border { CornerRadius = new CornerRadius(34), Margin = new Thickness(3) }; if (picture != null) inner.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
-        else { inner.Background = new SolidColorBrush(Color.FromRgb(0x6A, 0x5B, 0xC2)); inner.Child = new TextBlock { Text = name, FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; }
-        Content = new Border { Width = 74, Height = 74, CornerRadius = new CornerRadius(37), Background = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)), Child = inner };
+        Title = "My Apps person"; Width = Height = 74; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowActivated = false; ShowInTaskbar = false; Topmost = true; IsHitTestVisible = false; Focusable = false; WindowStartupLocation = WindowStartupLocation.Manual; Left = -20000; Top = 0; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+        var (name, picture) = Person(); var inner = new Border { CornerRadius = new CornerRadius(32), Margin = new Thickness(3) }; if (picture != null) inner.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
+        else { inner.Background = new SolidColorBrush(Color.FromRgb(0x72, 0x62, 0xCA)); inner.Child = new TextBlock { Text = name, FontSize = 25, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; }
+        Content = new Border { Width = 70, Height = 70, CornerRadius = new CornerRadius(35), Background = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)), Child = inner };
         SourceInitialized += (_, _) => { var h = new WindowInteropHelper(this).Handle; SetLong(h, -20, (IntPtr)((long)GetLong(h, -20) | 0x08000000 | 0x80 | 0x20)); }; // it never takes the keyboard or a click
+    }
+    /// <summary>The grey person that Windows shows for somebody without a picture. Windows also saves copies of it for an account, in other sizes, so the pictures are compared and not the names.</summary>
+    static IEnumerable<BitmapSource> Defaults()
+    {
+        foreach (var n in new[] { "user.png", "user-192.png", "guest.png" })
+        {
+            var f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\User Account Pictures", n); BitmapImage? i = null;
+            try { if (File.Exists(f)) { i = new BitmapImage(); i.BeginInit(); i.CacheOption = BitmapCacheOption.OnLoad; i.UriSource = new Uri(f); i.EndInit(); } } catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { Log.Write(e); i = null; }
+            if (i != null) yield return i;
+        }
+    }
+    internal static bool Nobody(BitmapSource picture, IEnumerable<BitmapSource> defaults)
+    {
+        const int n = 24; static byte[] Small(BitmapSource s) { var c = new FormatConvertedBitmap(new TransformedBitmap(s, new ScaleTransform((double)n / s.PixelWidth, (double)n / s.PixelHeight)), PixelFormats.Gray8, null, 0); var p = new byte[n * n]; c.CopyPixels(new Int32Rect(0, 0, Math.Min(n, c.PixelWidth), Math.Min(n, c.PixelHeight)), p, n, 0); return p; }
+        var mine = Small(picture); return defaults.Any(d => Small(d).Zip(mine, (a, b) => Math.Abs(a - b)).Average() < 10);
     }
     static (string Letter, BitmapSource? Picture) Person()
     {
@@ -183,7 +291,7 @@ sealed class PersonWindow : Window
         {
             using var me = System.Security.Principal.WindowsIdentity.GetCurrent(); using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64); using var k = root.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{me.User}");
             var file = new[] { "Image192", "Image240", "Image208", "Image96" }.Select(x => k?.GetValue(x) as string).FirstOrDefault(f => f != null && File.Exists(f)); if (file == null) return (letter, null);
-            var i = new BitmapImage(); i.BeginInit(); i.CacheOption = BitmapCacheOption.OnLoad; i.DecodePixelWidth = 192; i.UriSource = new Uri(file); i.EndInit(); i.Freeze(); return (letter, i);
+            var i = new BitmapImage(); i.BeginInit(); i.CacheOption = BitmapCacheOption.OnLoad; i.DecodePixelWidth = 192; i.UriSource = new Uri(file); i.EndInit(); i.Freeze(); return (letter, Nobody(i, Defaults()) ? null : i);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException) { Log.Write(e); return (letter, null); }
 #endif

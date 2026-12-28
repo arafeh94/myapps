@@ -135,7 +135,7 @@ sealed partial class MainWindow
         {
             s.Children.Add(Ui.Heading("Menu on the taskbar", 16).At(4, 22, 0, 10)); s.Children.Add(Card(Choice("Show My Apps in the corner of the taskbar", "One click opens the menu, a second click closes it", v.TaskButton, x => { v.TaskButton = x; v.ApplyStartup(); })));
             ToggleButton Part(string name, bool on, Action<bool> set) { var b = Choice(name, "", on, set, 54); b.Tag = "bare"; return b; }
-            var parts = Ui.Stack(Ui.Words("What the menu shows", 15).At(22, 20, 22, 6), Lines([Part("My apps first", v.MenuMine, x => v.MenuMine = x), Part("Pinned apps", v.MenuPinned, x => v.MenuPinned = x), Part("Recent apps", v.MenuRecent, x => v.MenuRecent = x), Part("Store and updates", v.MenuStore, x => v.MenuStore = x)], 22)).At(0, 0, 0, 10);
+            var parts = Ui.Stack(Ui.Words("What the menu shows", 15).At(22, 20, 22, 6), Lines([Part("My apps first", v.MenuMine, x => v.MenuMine = x), Part("Store and updates", v.MenuStore, x => v.MenuStore = x), Part("Show recent apps in the menu", v.MenuRecent, x => v.MenuRecent = x)], 22)).At(0, 0, 0, 10);
             s.Children.Add(Card(parts));
         }
         s.Children.Add(Ui.Heading("General", 16).At(4, 22, 0, 10));

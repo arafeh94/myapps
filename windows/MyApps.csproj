@@ -10,7 +10,7 @@
     <RootNamespace>MyApps</RootNamespace>
     <AssemblyName>MyApps</AssemblyName>
     <!-- The store reads the version of an installed app from its file: raise this for every release. -->
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
     <Product>My Apps</Product>
     <AssemblyTitle>My Apps</AssemblyTitle>
     <Company>My Apps</Company>
@@ -33,7 +33,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/*.cs" />
-    <Compile Include="test/Hooks.cs;test/GlassHooks.cs;test/LauncherHooks.cs;test/AiHooks.cs" Condition="'$(Configuration)' == 'Test'" />
+    <Compile Include="test/Hooks.cs;test/GlassHooks.cs;test/SpeedHooks.cs;test/LauncherHooks.cs;test/AiHooks.cs" Condition="'$(Configuration)' == 'Test'" />
     <Resource Include="art/icon.ico;art/icon.png;art/tower-dark.png;art/sync.png" />
     <EmbeddedResource Include="art/release.pem" LogicalName="release.pem" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

@@ -225,11 +225,11 @@ sealed class LocalApps
 
     // Pictures are read once and kept while something shows them.
     static readonly Dictionary<string, WeakReference<BitmapSource>> pictures = [];
-    public static async void Show(LocalApp a, Action<BitmapSource> put)
+    public static async void Show(LocalApp a, int pixels, Action<BitmapSource> put)
     {
-        if (a.Icon == "") return; if (pictures.TryGetValue(a.Icon, out var r) && r.TryGetTarget(out var had)) { put(had); return; }
-        var i = await Task.Run(() => { try { var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.UriSource = new Uri(Path.Combine(IconFolder, a.Icon)); b.EndInit(); b.Freeze(); return b; } catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { return null; } });
-        if (i != null) { pictures[a.Icon] = new(i); put(i); }
+        if (a.Icon == "") return; var key = a.Icon + pixels; if (pictures.TryGetValue(key, out var r) && r.TryGetTarget(out var had)) { put(had); return; }
+        var i = await Task.Run(() => { try { var file = new Uri(Path.Combine(IconFolder, a.Icon)); var wide = BitmapFrame.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth; var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; if (wide > pixels) b.DecodePixelWidth = pixels; /* made small here, not again in every picture of the window */ b.UriSource = file; b.EndInit(); b.Freeze(); return b; } catch (Exception e) when (e is IOException or NotSupportedException or UnauthorizedAccessException) { return null; } });
+        if (i != null) { pictures[key] = new(i); put(i); }
     }
 
     /// <summary>Opens it the way the Start menu does. Not on the window's thread: an app can take its time.</summary>

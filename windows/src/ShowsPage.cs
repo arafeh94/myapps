@@ -46,13 +46,16 @@ sealed partial class MainWindow
         var pins = new Tiles(104, 6); foreach (var e in apps.PinnedApps.Where(Free)) pins.Children.Add(PinTile(e)); var note = Ui.Words("Only the apps you pin yourself. New apps are never added here.", 13, Theme.Muted, wrap: true);
         s.Children.Add(Ui.Box(Ui.Stack(pins.Children.Count > 0 ? pins.At(0, 0, 0, 10) : null, note)));
 
-        Head("Recent in the menu"); var away = new StackPanel();
-        foreach (var m in store.Settings.NotRecent)
+        if (store.Settings.MenuRecent)
         {
-            if (away.Children.Count > 0) away.Children.Add(Ui.Rule().At(76, 0, 22)); var app = apps.In(Launcher.Everything).Find(e => e.Keys.Any(k => m.Keys.Contains(k))); var show = Ui.Button("Bring back", "Soft", () => apps.RecentAgain(m), $"Bring {m.Name} back to Recent", 34); show.VerticalAlignment = VerticalAlignment.Center; var name = Ui.Words(m.Name, 15).At(18, 0, 18); name.VerticalAlignment = VerticalAlignment.Center;
-            var row = Ui.Columns("auto * auto", app != null ? Ui.Icon(app, 36) : Ui.Icon(new LocalApp { Name = m.Name }, 36), name, show).At(22, 0, 22); row.Height = 62; away.Children.Add(row);
+            Head("Recent in the menu"); var away = new StackPanel();
+            foreach (var m in store.Settings.NotRecent)
+            {
+                if (away.Children.Count > 0) away.Children.Add(Ui.Rule().At(76, 0, 22)); var app = apps.In(Launcher.Everything).Find(e => e.Keys.Any(k => m.Keys.Contains(k))); var show = Ui.Button("Bring back", "Soft", () => apps.RecentAgain(m), $"Bring {m.Name} back to Recent", 34); show.VerticalAlignment = VerticalAlignment.Center; var name = Ui.Words(m.Name, 15).At(18, 0, 18); name.VerticalAlignment = VerticalAlignment.Center;
+                var row = Ui.Columns("auto * auto", app != null ? Ui.Icon(app, 36) : Ui.Icon(new LocalApp { Name = m.Name }, 36), name, show).At(22, 0, 22); row.Height = 62; away.Children.Add(row);
+            }
+            s.Children.Add(away.Children.Count > 0 ? Ui.Box(away, 0) : Ui.Box(Ui.Words("No app was removed. Games are left out.", 14, Theme.Muted, wrap: true)));
         }
-        s.Children.Add(away.Children.Count > 0 ? Ui.Box(away, 0) : Ui.Box(Ui.Words("No app was removed. Games are left out unless you pin them.", 14, Theme.Muted, wrap: true)));
 
         Head("Often used"); var gone = store.Settings.NotOften; var again = gone.Count == 0 ? null : Ui.Button("Bring back", "Soft", () => apps.OftenAgain(), "Bring back to Often used", 34); if (again != null) again.VerticalAlignment = VerticalAlignment.Center;
         var words = Ui.Words(gone.Count == 0 ? "No app was removed." : "Removed: " + string.Join(", ", gone.Select(m => m.Name)), 14, gone.Count == 0 ? Theme.Muted : Theme.Text, wrap: true); words.VerticalAlignment = VerticalAlignment.Center; s.Children.Add(Ui.Box(Ui.Columns("* auto", words, again?.At(18))));

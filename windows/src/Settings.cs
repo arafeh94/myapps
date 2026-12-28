@@ -52,7 +52,6 @@ sealed class Settings
     /// <summary>The button in the corner of the taskbar, and what its menu shows.</summary>
     [DataMember] public bool TaskButton;
     [DataMember] public bool MenuMine = true;
-    [DataMember] public bool MenuPinned = true;
     [DataMember] public bool MenuStore = true;
     /// <summary>What the person pinned to that menu, as <see cref="Entry.Key"/>. Nothing is ever pinned by itself.</summary>
     [DataMember] public List<string> Pins = [];
@@ -65,8 +64,10 @@ sealed class Settings
     [DataMember] public List<AppMark> NotRecent = [];
     /// <summary>When My Apps opened something itself. Windows notes the others, not these.</summary>
     [DataMember] public List<Opening> Opened = [];
-    /// <summary>What else the menu shows and how: the last opened apps, and lists instead of icons.</summary>
-    [DataMember] public bool MenuRecent = true, MenuList;
+    /// <summary>The last opened apps in the menu: only for who switches it on. 1.7 kept something else as "MenuRecent", on for everybody.</summary>
+    [DataMember(Name = "ShowRecent")] public bool MenuRecent;
+    /// <summary>The menu shows one long list of all apps, not the icons.</summary>
+    [DataMember(Name = "ShowList")] public bool MenuList;
     /// <summary>The key of <see cref="Launcher.Orders"/>, or empty while nobody chose.</summary>
     [DataMember] public string Sort = "";
     /// <summary>Taken out of "Often used" only.</summary>
@@ -82,7 +83,7 @@ sealed class Settings
     [DataMember] public List<AiApp> AiApps = [];
 
     static string FilePath => Path.Combine(Places.Data, "settings.json");
-    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuPinned = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; NotOften = []; NotRecent = []; Opened = []; MenuRecent = true; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
+    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; NotOften = []; NotRecent = []; Opened = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
 
     public static Settings Load()
     {

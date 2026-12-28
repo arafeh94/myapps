@@ -59,7 +59,7 @@ sealed class StoreProgram : Application
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(new Action(() => Shutdown())), null, -1, true);
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = Minute }; timer.Tick += (_, _) => Tick();
         account.DeviceAdded += Added; Exit += (_, _) => { button?.Dispose(); ai.Sleep(); closing.Cancel(); };
-        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); Button(); if (!background) Show(); else Native.GiveBackMemory(); };
+        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); Button(); if (!background) Show(); else Rested(); };
         SessionEnding += (_, _) => Shutdown();
         SystemEvents.PowerModeChanged += (_, e) => { if (e.Mode == PowerModes.StatusChange) return; var sleeps = e.Mode == PowerModes.Suspend; Dispatcher.Invoke(() => { if (sleeps) ai.Sleep(); else ai.Wake(); }); };
     }
@@ -74,16 +74,18 @@ sealed class StoreProgram : Application
 #if TEST
         want &= Environment.GetEnvironmentVariable("MYAPPS_TEST_TASKBAR") == "1"; // it would show on the real taskbar
 #endif
-        if (want == (button != null)) return; if (want) { button = new TaskButton(Menu); apps.Look(); if (store.Apps == null) _ = store.Refresh(); } else { menu?.Leave(); button!.Dispose(); button = null; }
+        if (want == (button != null)) return; if (want)
+        {
+            button = new TaskButton(new Door(() => menu?.IsOpen == true, () => menu?.LostAt, OpenMenu, () => menu?.Leave())); apps.Look(); if (store.Apps == null) _ = store.Refresh();
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => { if (button != null) Menu().Warm(); })); // ready before the first click
+        }
+        else { menu?.End(); menu = null; button!.Dispose(); button = null; }
     }
-    void Menu()
-    {
-        if (menu != null) { menu.Leave(); return; }
-        var m = menu = new LauncherMenu(store, apps, button?.Anchor) { OpenWindow = then => { Show(); then(window!); } }; m.Going += () => { if (menu == m) menu = null; if (button != null && menu == null) button.Open = false; }; m.Closed += (_, _) => { if (menu == null && window == null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); }; button!.Open = true; menu.Show();
-#if !TEST
-        menu.Activate();
-#endif
-    }
+    /// <summary>One menu for as long as the button is there: it is only shown and hidden.</summary>
+    LauncherMenu Menu() { if (menu != null) return menu; menu = new LauncherMenu(store, apps, null) { OpenWindow = then => { Show(); then(window!); } }; menu.Going += () => { if (button != null) button.Open = false; }; return menu; }
+    void OpenMenu() { var m = Menu(); m.At = button?.Anchor; button!.Open = true; m.Open(); }
+    /// <summary>Gives back what is not needed now. With the button there the menu stays ready: brought back from the disk it would open slowly.</summary>
+    void Rested() { if (button == null) Native.GiveBackMemory(); }
 
 #if TEST
     static TimeSpan Minute => TimeSpan.FromSeconds(double.TryParse(Environment.GetEnvironmentVariable("MYAPPS_TEST_MINUTE"), out var s) ? s : 60);
@@ -95,7 +97,7 @@ sealed class StoreProgram : Application
     {
         try { if (window == null && asking == null && answering == 0 && !store.Busy && !Stays) { Shutdown(); return; } // an app started it, and it does not stay
             ai.Tick();
-            await store.Tick(Native.Idle()); Tell(); if (window == null && toast == null) Native.GiveBackMemory(); }
+            await store.Tick(Native.Idle()); Tell(); if (window == null && toast == null) Rested(); }
         catch (Exception e) { Log.Write(e); }
     }
 
@@ -108,7 +110,7 @@ sealed class StoreProgram : Application
             {
                 window = null; while (store.Busy) await Task.Delay(200); // never stops in the middle of putting an app in place
                 if (window != null) return; await Rest();
-                if (window != null) return; if (Stays) _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); else Shutdown();
+                if (window != null) return; if (Stays) _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Rested)); else Shutdown();
             };
             window.Show();
         }

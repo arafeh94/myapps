@@ -26,7 +26,7 @@ abstract class Card : Window
         Title = title; Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); Icon = BitmapFrame.Create(new Uri("pack://application:,,,/art/icon.ico")); TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal); this.Colour(BackgroundProperty, Theme.Background);
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 48, ResizeBorderThickness = default, GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = default, UseAeroCaptionButtons = false });
-        var close = new Button { Content = Ui.Line("close", 1.2), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top }.Named("Close").At(0, 6, 6); close.SetResourceReference(StyleProperty, "Caption"); close.Click += (_, _) => Close(); WindowChrome.SetIsHitTestVisibleInChrome(close, true);
+        var close = new Button { Content = Ui.Line("close", 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top }.Named("Close"); close.SetResourceReference(StyleProperty, "CaptionClose"); close.Click += (_, _) => Close(); WindowChrome.SetIsHitTestVisibleInChrome(close, true);
         var all = new Grid(); all.Children.Add(body); all.Children.Add(close); Content = all;
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(); e.Handled = true; } }; Closed += (_, _) => answer.TrySetResult(false);
         if (left.CanBeCanceled) { var r = left.Register(() => Dispatcher.BeginInvoke(new Action(Close))); Closed += (_, _) => r.Dispose(); }

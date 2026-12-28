@@ -33,10 +33,13 @@ static class Motion
     }
     /// <summary>Everything in a panel, one row after the other. What is far down is not seen, and does not move.</summary>
     public static void Rise(Panel p, int first = 0) { for (var i = 0; On && i < p.Children.Count && i < 40; i++) Rise((FrameworkElement)p.Children[i], 26 + Math.Min(i, 20), Page, Math.Min(first + i * 14, 240)); }
-    /// <summary>Goes away, then <paramref name="done"/>.</summary>
-    public static void Leave(FrameworkElement e, Action done)
+    static TranslateTransform Place(FrameworkElement e) { if (e.RenderTransform is TranslateTransform { IsFrozen: false } t) return t; e.RenderTransform = t = new TranslateTransform(); return t; }
+    /// <summary>At once.</summary>
+    public static void Put(FrameworkElement e, double y, double clear) { var t = Place(e); t.BeginAnimation(TranslateTransform.YProperty, null); e.BeginAnimation(UIElement.OpacityProperty, null); t.Y = y; e.Opacity = clear; }
+    /// <summary>From wherever it is now, also in the middle of another movement, which ends there.</summary>
+    public static void To(FrameworkElement e, double y, double clear, int time, Action? done = null)
     {
-        if (!On) { done(); return; } var t = new TranslateTransform(); e.RenderTransform = t; t.BeginAnimation(TranslateTransform.YProperty, From(0, 10, Leaving, 0, FillBehavior.HoldEnd)); var a = From(e.Opacity, 0, Leaving, 0, FillBehavior.HoldEnd); a.Completed += (_, _) => done(); e.BeginAnimation(UIElement.OpacityProperty, a);
+        if (!On) { Put(e, y, clear); done?.Invoke(); return; } var t = Place(e); var a = From(e.Opacity, clear, time, 0, FillBehavior.HoldEnd); if (done != null) a.Completed += (_, _) => done(); t.BeginAnimation(TranslateTransform.YProperty, From(t.Y, y, time, 0, FillBehavior.HoldEnd)); e.BeginAnimation(UIElement.OpacityProperty, a);
     }
     /// <summary>A card comes up a little under the pointer. It lies in something that stays, or it would run away from a pointer at its lower edge.</summary>
     public static FrameworkElement Lift(FrameworkElement card)

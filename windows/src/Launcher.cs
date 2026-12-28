@@ -91,7 +91,7 @@ sealed class Launcher
     static bool Me(Entry e) => e.Own?.IsStore == true || e.Here is { } h && h.Target.EndsWith(@"\MyApps\MyApps.exe", StringComparison.OrdinalIgnoreCase); // nobody goes back to the menu they are in
     static bool Game(Entry e) => e.Here?.Group == "Games" || e.Own?.Category == "Games";
     public DateTime LastOf(Entry e) { var mine = store.Settings.Opened.Find(o => o.Key == e.Key)?.At ?? default; return e.Here is { } h && h.Last > mine ? h.Last : mine; }
-    public List<Entry> Recent => All.Where(e => LastOf(e) != default && !Me(e) && Shown(e) && !Marked(store.Settings.NotRecent, e) && (!Game(e) || IsPinned(e))).OrderByDescending(LastOf).Take(4).ToList();
+    public List<Entry> Recent => All.Where(e => LastOf(e) != default && !Me(e) && Shown(e) && !Marked(store.Settings.NotRecent, e) && !IsPinned(e) && !Game(e)).OrderByDescending(LastOf).Take(6).ToList();
     public void NotRecent(Entry e) { if (!Marked(store.Settings.NotRecent, e)) store.Settings.NotRecent.Add(Mark(e)); Keep(); }
     public void RecentAgain(AppMark m) { store.Settings.NotRecent.Remove(m); Keep(); }
     void Note(Entry e) { var l = store.Settings.Opened; l.RemoveAll(o => o.Key == e.Key); l.Insert(0, new Opening { Key = e.Key, At = DateTime.UtcNow }); if (l.Count > 20) l.RemoveRange(20, l.Count - 20); Keep(); }

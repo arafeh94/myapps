@@ -12,7 +12,7 @@ namespace MyApps;
 sealed partial class MainWindow
 {
     readonly ScrollViewer home = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
-    readonly Tiles own = new(250, 12), board = new(130, 0, 6), rows = new(250, 12), found = new(250, 12); readonly TextBlock nothing = Ui.Words("", 15, Theme.Muted, wrap: true), hint = Ui.Words("Press the cross to take an app off this list. It stays off.", 14, Theme.Muted, wrap: true), more = Ui.Heading("In the store", 18), rest = Ui.Heading("All apps", 18), count = Ui.Words("", 13.5, Theme.Muted); Grid? restLine; StackPanel? homeBody;
+    readonly Tiles own = new(250, 12), board = new(130, 0, 6), rows = new(250, 12), found = new(250, 12); readonly TextBlock nothing = Ui.Words("", 15, Theme.Muted, wrap: true), hint = Ui.Words("Point at an app to take it off this list. It stays off.", 14, Theme.Muted, wrap: true), more = Ui.Heading("In the store", 18), rest = Ui.Heading("All apps", 18), count = Ui.Words("", 13.5, Theme.Muted); Grid? restLine; StackPanel? homeBody;
     /// <summary>Tiles stay as they are until something about their app changes, so nothing flickers and a long list is quick.</summary>
     readonly Dictionary<string, (string State, FrameworkElement Tile)> tiles = [];
     /// <summary>Room for a card that comes up under the pointer, and the right edge of every page.</summary>
@@ -84,7 +84,7 @@ sealed partial class MainWindow
     {
         var texts = Ui.Stack(Ui.Words(name, 14.5, bold: true), under.At(0, 2)).At(16); texts.VerticalAlignment = VerticalAlignment.Center; var card = new Border { CornerRadius = new CornerRadius(16), Padding = new Thickness(18, 0, remove == null ? 16 : 52, 0), Child = Ui.Columns("auto *", icon, texts) }.Colour(Border.BackgroundProperty, Theme.Card);
         var b = new Button { Height = 92, Content = card }.Named(name); b.SetResourceReference(StyleProperty, "Cover"); b.Click += (_, _) => open(); var g = new Grid { Children = { b } };
-        if (remove != null) { var x = new Button { Content = Ui.Line("close", 1.6), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0), Tag = "filled" }.Named(removeName!); x.SetResourceReference(StyleProperty, "Dots"); x.Click += (_, _) => remove(); g.Children.Add(x); }
+        if (remove != null) { var glow = new Border { CornerRadius = new CornerRadius(16) }.Colour(Border.BackgroundProperty, Theme.Side); g.Children.Add(glow); g.Children.Add(Ui.Off(g, glow, removeName!, remove)); }
         return (Motion.Lift(g), b);
     }
 }

@@ -33,12 +33,12 @@ static class AppMenu
     }
 
     /// <summary>The same choices for the window and for the menu on the taskbar; what only one of them has is null in the other.</summary>
-    public static List<Choice> Of(Store store, Launcher apps, Entry e, Action open, Action<StoreApp> update, Action<StoreApp> ask, Action remove, Action hide, Action? forget = null, Action? details = null)
+    public static List<Choice> Of(Store store, Launcher apps, Entry e, Action open, Action<StoreApp> update, Action<StoreApp> ask, Action remove, Action hide, Action? forget = null, Action? details = null, string list = "Often used")
     {
         var l = new List<Choice> { new("Open", $"Open {e.Name}", open) }; var a = e.Own; var free = a == null || store.WorkOf(a) == null;
         if (a != null && free && store.StatusOf(a) == Status.UpdateReady) l.Add(new("Update", $"Update {e.Name}", () => update(a)));
-        if (a == null || !store.Settings.MenuMine) { var on = apps.IsPinned(e); l.Add(new(on ? "Unpin" : "Pin", $"{(on ? "Unpin" : "Pin")} {e.Name}", () => apps.Pin(e, !on))); } // the menu has their own apps anyway
-        if (forget != null) l.Add(new("Remove from Often used", $"Remove {e.Name} from Often used", forget));
+        if (a == null || !store.Settings.MenuMine) { var on = apps.IsPinned(e); l.Add(new(on ? "Remove from Pinned" : "Add to Pinned", on ? $"Remove {e.Name} from Pinned" : $"Add {e.Name} to Pinned", () => apps.Pin(e, !on))); } // the menu has their own apps anyway
+        if (forget != null) l.Add(new("Remove from " + list, $"Remove {e.Name} from {list}", forget));
         l.Add(new("Hide", $"Hide {e.Name}", hide));
         if (a is { IsPackage: false }) { if (free && store.InstalledOf(a) != null) l.Add(new("Uninstall", $"Uninstall {e.Name}", () => ask(a), red: true)); }
         else if (free && e.Here is { Listed: true }) l.Add(new("Uninstall", $"Uninstall {e.Name}", remove, red: true));

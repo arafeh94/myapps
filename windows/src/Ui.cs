@@ -50,13 +50,24 @@ static class Ui
     static readonly Dictionary<string, Geometry> shapes = new Dictionary<string, string>
     {
         ["find"] = "M12,7 A5.5,5.5 0 1 1 1,7 A5.5,5.5 0 1 1 12,7 M10.5,11 L15,15.5", ["back"] = "M7,0 L0,7 L7,14", ["updates"] = "M8,0 V12 M2,6.5 L8,12.5 L14,6.5 M1,17 H15", ["settings"] = "M0,4 H18 M0,13 H18",
-        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["list"] = "M0,0 H16 M0,6 H16 M0,12 H16", ["desk"] = "M0,0 H16 V16 H0 Z M4,0 V16 M0,11 H16", ["doc"] = "M1,0 H9 L14,5 V17 H1 Z M9,0 V5 H14", ["folder"] = "M0,0 H6 L8,3 H16 V14 H0 Z", ["picture"] = "M0,0 H16 V14 H0 Z M0,12 L5,7 L9,11 L12,9 L16,13", ["music"] = "M5,12 V2 L15,0 V10 M5,12 A2.4,2.4 0 1 1 0.2,12 A2.4,2.4 0 1 1 5,12 M15,10 A2.4,2.4 0 1 1 10.2,10 A2.4,2.4 0 1 1 15,10", ["video"] = "M0,0 H16 V14 H0 Z M5.5,3.5 L11.5,7 L5.5,10.5 Z", ["pc"] = "M0,0 H16 V11 H0 Z M4,15 H12", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
+        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["off"] = "M0,0 L7,7 M7,0 L0,7", ["desk"] = "M0,0 H16 V16 H0 Z M4,0 V16 M0,11 H16", ["doc"] = "M1,0 H9 L14,5 V17 H1 Z M9,0 V5 H14", ["folder"] = "M0,0 H6 L8,3 H16 V14 H0 Z", ["picture"] = "M0,0 H16 V14 H0 Z M0,12 L5,7 L9,11 L12,9 L16,13", ["list"] = "M0,0 H16 M0,6 H16 M0,12 H16", ["terminal"] = "M2.5,0 H15.5 A2.5,2.5 0 0 1 18,2.5 V13.5 A2.5,2.5 0 0 1 15.5,16 H2.5 A2.5,2.5 0 0 1 0,13.5 V2.5 A2.5,2.5 0 0 1 2.5,0 Z M4.5,4.5 L8,8 L4.5,11.5 M9.5,11.5 H13.5", ["video"] = "M0,0 H16 V14 H0 Z M5.5,3.5 L11.5,7 L5.5,10.5 Z", ["pc"] = "M0,0 H16 V11 H0 Z M4,15 H12", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
     }.ToDictionary(x => x.Key, x => Geometry.Parse(x.Value));
     /// <summary>A line drawing in the colour of the text around it.</summary>
     public static Path Line(string shape, double thick = 2.2)
     {
         var p = new Path { Data = shapes[shape], StrokeThickness = thick, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         p.SetBinding(Shape.StrokeProperty, new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self }); return p;
+    }
+
+    /// <summary>
+    /// The button that takes a card off its list. It is seen while the pointer is on the card or the keyboard is in it, and it never moves anything.
+    /// It is always there for a screen reader. A finger has no pointer: it never presses what is not seen, and has the menu of the app instead.
+    /// </summary>
+    public static Button Off(Panel card, Border glow, string name, Action remove)
+    {
+        var x = new Button { Content = Line("off", 1.5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) }.Named(name); x.SetResourceReference(FrameworkElement.StyleProperty, "Off"); x.Click += (_, _) => remove(); var pointed = false;
+        void See() { var yes = pointed || card.IsKeyboardFocusWithin; x.Opacity = glow.Opacity = yes ? 1 : 0; x.IsHitTestVisible = yes; }
+        card.MouseEnter += (_, e) => { pointed = e.StylusDevice == null; See(); }; card.MouseLeave += (_, _) => { pointed = false; See(); }; card.IsKeyboardFocusWithinChanged += (_, _) => See(); glow.IsHitTestVisible = false; See(); return x;
     }
 
     static T Inked<T>(T s) where T : Shape { s.SetBinding(Shape.FillProperty, new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self }); return s; }
@@ -130,13 +141,13 @@ static class Ui
             var s = new FormatConvertedBitmap((BitmapSource)i, PixelFormats.Bgr32, null, 0); var p = new byte[4]; s.CopyPixels(new Int32Rect(1, s.PixelHeight / 2, 1, 1), p, 4, 0); known(edges[a.Banner] = Color.FromRgb(p[2], p[1], p[0]));
         }, () => { if (!had) known(Theme.ColorOf(a)); }); return top;
     }
-    public static Border Icon(StoreApp a, double size) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), 256); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
+    public static Border Icon(StoreApp a, double size) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), Math.Min(256, Monitors.Pixels(size))); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
     /// <summary>The icon of an app from this PC; when it has none, its first letter.</summary>
     public static FrameworkElement Icon(LocalApp a, double size)
     {
         var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .2), VerticalAlignment = VerticalAlignment.Center };
         if (a.Icon == "") { var letter = Words(a.Name.Substring(0, 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture), size * .5, Theme.Muted, true); letter.HorizontalAlignment = HorizontalAlignment.Center; letter.VerticalAlignment = VerticalAlignment.Center; b.Child = letter; return b.Colour(Border.BackgroundProperty, Theme.Selected); }
-        var i = new Image { Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); b.Child = i; LocalApps.Show(a, s => i.Source = s); return b;
+        var i = new Image { Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); b.Child = i; LocalApps.Show(a, Monitors.Pixels(size), s => i.Source = s); return b;
     }
     public static FrameworkElement Icon(Entry e, double size) => e.Own is { } a ? Icon(a, size) : Icon(e.Here!, size);
     public static Image Shot(string path, string name, double height) { var i = new Image { Height = height, Stretch = Stretch.Uniform }.Named(name); RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); Show(path, 900, s => i.Source = s); return i; }
