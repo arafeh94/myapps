@@ -470,6 +470,9 @@ def openpage():
     start(me, "--app", A); wait("hidden: the running copy opens its window on the page", lambda: on() == f"store {A}" and has_window(me)); check("still the same copy", started(me) == first); closed()
     tell("offline"); [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]; start_only("--app", A); check("without a connection it opens as usual", stays("no list") and has_window(me))
     tell("online"); start(me, "--app", A); wait("and on the page when the store is back", is_(f"store {A}")); closed()
+    # The first address is gone: everything comes from the second.
+    [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]; subprocess.Popen([str(me), "--app", A], env={**env, "MYAPPS_TEST_SERVER": "http://127.0.0.1:9", "MYAPPS_TEST_SECOND": env["MYAPPS_TEST_SERVER"]}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wait("with the first address gone the second is used", is_(f"store {A}")); closed()
     check("nothing was installed or started", not alpha.exists() and not beta.exists())
 
 def itself():

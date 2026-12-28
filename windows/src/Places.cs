@@ -9,7 +9,7 @@ static class Places
 {
 #if TEST
     static readonly string Root = Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT") ?? throw new InvalidOperationException("Set MYAPPS_TEST_ROOT");
-    public static readonly string Server = Environment.GetEnvironmentVariable("MYAPPS_TEST_SERVER") ?? "http://127.0.0.1:9";
+    public static readonly string Server = Environment.GetEnvironmentVariable("MYAPPS_TEST_SERVER") ?? "http://127.0.0.1:9", SecondServer = Environment.GetEnvironmentVariable("MYAPPS_TEST_SECOND") ?? Server;
     public static readonly string Cloud = Environment.GetEnvironmentVariable("MYAPPS_TEST_CLOUD") ?? "http://127.0.0.1:9";
     public static readonly string Relay = Environment.GetEnvironmentVariable("MYAPPS_TEST_RELAY") ?? "http://127.0.0.1:9";
     public static readonly string PipeEnd = ".test." + Path.GetFileName(Root);
@@ -19,8 +19,8 @@ static class Places
     public static readonly (RegistryHive, RegistryView)[] UninstallLists = [(RegistryHive.CurrentUser, RegistryView.Default)];
     public static readonly string StartMenu = Path.Combine(Root, "StartMenu");
 #else
-    public const string Server = "https://ocivm0.tail663633.ts.net:10000";
-    public const string Cloud = Server; // accounts and sync, on the same address under /v1
+    public const string Server = "https://apps.ngrol.de", SecondServer = "https://ocivm0.tail663633.ts.net:10000";
+    public const string Cloud = SecondServer; // accounts and sync, under /v1; the SDK uses this address too
     public const string Relay = "http://127.0.0.1:4791"; // on this PC only
     public const string PipeEnd = "";
     public const string RegistryRoot = @"Software\Microsoft\Windows\CurrentVersion";
@@ -31,7 +31,7 @@ static class Places
     public static readonly (RegistryHive, RegistryView)[] UninstallLists = [(RegistryHive.CurrentUser, RegistryView.Default), (RegistryHive.LocalMachine, RegistryView.Registry64), (RegistryHive.LocalMachine, RegistryView.Registry32)];
     public static readonly string StartMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
 #endif
-    public const string ShareLink = "https://is.gd/appstor";
+    public const string ShareLink = "https://apps.ngrol.de";
     public const string StorePackage = "com.arafeh.myapps";
     public static readonly string Programs = Path.Combine(Local, "Programs");
     public static readonly string Home = Path.Combine(Programs, "MyApps");
