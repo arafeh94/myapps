@@ -282,12 +282,13 @@ sealed class LauncherMenu : Window
         });
 #endif
     }
+    /// <summary>By its name and not through explorer.exe, so that it opens at once in the program Windows opens folders with, such as Atlas.</summary>
     static void Folder(string name)
     {
 #if TEST
         File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "shown.txt"), name + "\n");
 #else
-        System.Threading.Tasks.Task.Run(() => { try { using (Process.Start(new ProcessStartInfo("explorer.exe", $"\"{name}\"") { UseShellExecute = false })) { } } catch (System.ComponentModel.Win32Exception e) { Log.Write(e); } });
+        System.Threading.Tasks.Task.Run(() => { try { using (Process.Start(new ProcessStartInfo(name) { UseShellExecute = true })) { } } catch (System.ComponentModel.Win32Exception e) { Log.Write(e); } });
 #endif
     }
 }
