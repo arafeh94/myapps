@@ -4,7 +4,7 @@
   "tagline": "All your own apps in one place",
   "description": "Installs and updates the apps you make, straight from your own server.",
   "category": "Tools",
-  "color": "#2F5E56",
+  "color": "#33276F",
   "windows": {
     "build": "python windows/build.py",
     "exe": "windows/bin/Release/MyApps.exe",
