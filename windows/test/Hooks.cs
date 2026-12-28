@@ -52,6 +52,7 @@ static partial class Hooks
                 case "tick": Drive(async (_, s) => await Ticks(s, text)); break;
                 case "account": Drive(async (a, s) => await AccountPages(a, s, args[3], text)); break;
                 case "shots": Drive(async (a, s) => await Shots(a, s, args[3], text)); break;
+                case "apps": Drive(async (_, _) => { var l = new LocalApps(); var t = System.Diagnostics.Stopwatch.StartNew(); await l.Renew(); text.AppendLine($"{l.Apps!.Count} apps in {t.ElapsedMilliseconds} ms"); foreach (var a in l.Apps) text.AppendLine($"{a.Group}|{a.Name}|{a.Target}|{a.Arguments}|{a.Id}|{a.Version}|{a.Listed}|{a.Used}|{a.Prompt}|{a.Size}|{a.Maker}"); }); break;
                 case "taskbar": Drive(async (_, _) => await OnTaskbar(args[3], text)); break;
                 case "ai-unit": AiUnit(args[3], text); break;
                 case "ai": Drive(async (a, s) => await Ai(a, s, args[3], text)); break;

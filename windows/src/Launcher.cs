@@ -42,7 +42,8 @@ sealed class Launcher
     static bool Same(StoreApp a, LocalApp x) { var p = a.Latest.Proof; return p != null && (p.Mode == InstallMode.Package ? Is(x.Family, p.Family) : x.Target != "" && Is(x.Target, p.Path)); }
 
     public List<string> Groups => new[] { Often, Everything, Mine }.Concat(Sorting.Groups).Where(g => g is Often or Everything || In(g).Count > 0).ToList();
-    public List<Entry> In(string group) => group == Everything ? All : group == Often ? All.Where(e => e.Here?.Used >= 60).OrderByDescending(e => e.Here!.Used).Take(Most).ToList() : All.Where(e => e.Group == group).ToList();
+    public List<Entry> In(string group) => group == Everything ? All.Where(Shown).ToList() : group == Often ? All.Where(e => Shown(e) && e.Here?.Used >= 60).OrderByDescending(e => e.Here!.Used).Take(Most).ToList() : All.Where(e => e.Group == group && Shown(e)).ToList();
+    static bool Shown(Entry e) => e.Own != null || !e.Here!.Prompt;
     public Entry? Find(string key) => All.Find(e => e.Key == key);
 
     /// <summary>All the words somewhere in the name; the person's own apps first, then names that begin with what was typed, then the most used.</summary>
@@ -58,7 +59,7 @@ sealed class Launcher
     List<string> Pins()
     {
         if (store.Settings.Pins is { } p) return p; if (!Ready || store.Apps == null && !store.Offline) return [];
-        store.Settings.Pins = All.Where(e => e.Own == null && e.Here!.Used > 0).OrderByDescending(e => e.Here!.Used).Take(Pinned).Select(e => e.Key).ToList(); store.Settings.Save(); return store.Settings.Pins;
+        store.Settings.Pins = All.Where(e => e.Own == null && Shown(e) && e.Here!.Used > 0).OrderByDescending(e => e.Here!.Used).Take(Pinned).Select(e => e.Key).ToList(); store.Settings.Save(); return store.Settings.Pins;
     }
     public List<Entry> PinnedApps => Pins().Select(Find).Where(e => e != null).Select(e => e!).ToList();
     public bool IsPinned(Entry e) => Pins().Contains(e.Key);
@@ -71,5 +72,5 @@ sealed class Launcher
         if (e.Own != null) { store.Open(e.Own); return; }
         if (!await LocalApps.Open(e.Here!)) { Said?.Invoke($"{e.Name} did not open."); list.Look(0); }
     }
-    public void Remove(Entry e) => Said?.Invoke(!LocalApps.Remove(e.Here!) ? "Windows' list of apps did not open." : e.Here!.Family != "" ? $"Windows asks before it removes {e.Name}." : $"Choose {e.Name} in Windows' list of apps.");
+    public void Remove(Entry e) => Said?.Invoke(!LocalApps.Remove(e.Here!) ? "Windows' list of apps did not open." : e.Here!.Family != "" ? $"Windows asks before it removes {e.Name}." : $"Choose {(e.Here.ListedAs != "" ? e.Here.ListedAs : e.Name)} in Windows' list of apps.");
 }

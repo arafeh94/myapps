@@ -124,7 +124,7 @@ static class Ui
 /// <summary>Equal columns, as many as fit; a row is as high as its highest child.</summary>
 sealed class Tiles(double least, double gap, double down = -1) : Panel
 {
-    (int Count, double Width) Split(double w) { if (double.IsInfinity(w)) w = least; var n = Math.Max(1, (int)((w + gap) / (least + gap))); return (n, (w - gap * (n - 1)) / n); }
+    (int Count, double Width) Split(double w) { if (double.IsInfinity(w)) w = least; var n = Math.Max(1, (int)((w + gap) / (least + gap))); return (n, Math.Max(0, Math.Floor((w - gap * (n - 1)) / n))); } // whole widths, or an edge can fall between two pixels
     double Lay(double width, bool arrange)
     {
         var (n, w) = Split(width); double y = 0;
