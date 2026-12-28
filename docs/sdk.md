@@ -78,7 +78,7 @@ the request to a service. Services are separate and can be added or restarted on
   with a lower limit and says so in its log. A `MEDIUMBLOB` holds 16 MB.
 
 ## How an app asks My Apps on Windows
-- My Apps listens on a pipe that only this Windows user can open (`Broker.cs`). One line of JSON each way: `want` is `key` or `open`.
+- My Apps listens on a pipe that only this Windows user can open (`Broker.cs`). One line of JSON each way: `want` is `key`, `open` or `update`.
 - `{ "v": 1, "want": "open" }` opens My Apps on the account. With `"app": "com.arafeh.retouch"` (after My Apps 1.5) it opens that app's page. The app doesn't have to
   be installed, and any program of this person may ask. An app the store doesn't have shows the store; without a connection the page comes once there is one.
   My Apps up to 1.5 ignores `app` and opens on the account, or on the store when nobody is signed in.
@@ -91,7 +91,10 @@ the request to a service. Services are separate and can be added or restarted on
 - An app in a Windows package (MSIX) gets a new folder with every version. Its release names the package family instead, and My Apps asks Windows
   about the process: the family must be that one, and the program must be the one the release names, in that package's own folder. The family
   alone is not enough, because Windows also gives it to other programs that the app starts, such as WebView2.
-- It doesn't matter how a packaged app was installed. My Apps is never needed to get, update or run it, only to sign in.
+- It doesn't matter how a packaged app was installed: the copy of this person can sign in.
+- `{ "v": 1, "want": "update", "app": "com.arafeh.crew" }` (from My Apps 1.11) updates an app that is on this PC to the newest version in the store. Any program of this
+  person may ask. The answer comes when it is done: `ok` and `version`, or `error` and `message`. An app that updates itself is closed on the way, and started again.
+- An app that would lose work when it is closed creates the event `Local\MyApps.Busy.<package>` and keeps it for that long: a packaged app is then not closed.
 - The SDK does nothing with My Apps until the app calls `SignIn` or `OpenMyApps`, or asks `HasMyApps`.
 - Tried from inside a real package: the pipe, `%LOCALAPPDATA%\Programs\MyApps`, DPAPI, and starting a program, which then runs outside the package.
 - The SDK checks that the program at the other end is the installed My Apps, so nothing else can hand out a key to its own account.

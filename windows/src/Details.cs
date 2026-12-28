@@ -67,7 +67,7 @@ sealed partial class MainWindow
             var b = Ui.Link("Older versions", () => { var show = old.Visibility != Visibility.Visible; older = show ? a.Id : null; old.Visibility = show ? Visibility.Visible : Visibility.Collapsed; }).Named("Older versions").At(0, 12); b.HorizontalAlignment = HorizontalAlignment.Left; news.Children.Add(b); news.Children.Add(old);
         }
         var both = (store.Apps ?? []).Any(x => x.Id == a.Id) && store.PhoneApps.Any(x => x.Id == a.Id);
-        s.Children.Add(Facts(("Version", here != null ? here.Name : r.Name), ("Size", a.IsPackage ? null : Model.Size(r.Size)), ("Works on", both ? "PC, phone" : a.IsPhone ? "Phone" : "PC")));
+        s.Children.Add(Facts(("Version", here != null ? here.Name : r.Name), ("Size", a.OwnPage ? null : Model.Size(r.Size)), ("Works on", both ? "PC, phone" : a.IsPhone ? "Phone" : "PC")));
         if (a.Description != "") s.Children.Add(Ui.Stack(Ui.Heading("About", 18), Ui.Words(a.Description, 15, Theme.Muted, wrap: true).At(0, 6)).At(4, 26));
         if (a.Screenshots.Count > 0)
         {

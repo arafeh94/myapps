@@ -27,8 +27,10 @@ sealed class StoreApp
     public bool IsPhone;
     public Release Latest => Releases[0];
     public bool IsStore => Id == Places.StorePackage;
-    /// <summary>It comes from its own page and updates itself.</summary>
+    /// <summary>It is in a Windows package, so Windows removes it, on its own page.</summary>
     public bool IsPackage => Latest.Proof?.Mode == InstallMode.Package;
+    /// <summary>It comes from its own page and updates itself.</summary>
+    public bool OwnPage => Latest.Proof?.OwnPage == true;
 }
 
 [DataContract]
@@ -56,7 +58,8 @@ sealed class Release
 enum Status { NotInstalled, UpdateReady, UpToDate, NeedsNewerWindows }
 enum Stage { Waiting, Downloading, Installing }
 sealed class Work(Stage stage, int percent = 0) { public readonly Stage Stage = stage; public readonly int Percent = percent; }
-sealed class Installed(int code, string name, long size) { public readonly int Code = code; public readonly string Name = name; public readonly long Size = size; }
+/// <param name="ours">False for a package that came from somewhere else: that place updates it, not the store.</param>
+sealed class Installed(int code, string name, long size, bool ours = true) { public readonly int Code = code; public readonly string Name = name; public readonly long Size = size; public readonly bool Ours = ours; }
 
 static class Model
 {
@@ -69,7 +72,7 @@ static class Model
     }
 
     public static Status StatusOf(StoreApp a, Installed? i, int build) =>
-        i != null && (i.Code >= a.Latest.Code || a.IsPackage) ? Status.UpToDate
+        i != null && (i.Code >= a.Latest.Code || a.OwnPage || !i.Ours) ? Status.UpToDate
         : a.Latest.MinOs > build ? (i == null ? Status.NeedsNewerWindows : Status.UpToDate)
         : i == null ? Status.NotInstalled : Status.UpdateReady;
 

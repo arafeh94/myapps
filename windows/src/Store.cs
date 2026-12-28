@@ -90,9 +90,10 @@ sealed class Store
         if (restructure) Changed?.Invoke(); else Progress?.Invoke(a.Id);
     }
 
-    public async Task Install(StoreApp a)
+    /// <summary>Gives what went wrong, which is also said in the window. Null: it is there, or somebody stopped it.</summary>
+    public async Task<string?> Install(StoreApp a)
     {
-        if (jobs.ContainsKey(a.Id) || a.IsPackage) return;
+        if (jobs.ContainsKey(a.Id) || a.OwnPage) return null;
         var stop = jobs[a.Id] = new CancellationTokenSource(); string? problem = null;
         try
         {
@@ -113,7 +114,7 @@ sealed class Store
         catch (HttpRequestException e) { Log.Write(e); problem = "The download stopped. Check your connection, then try again."; }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or OperationCanceledException) { Log.Write(e); problem = $"{a.Name} was not installed. Try again."; }
         finally { jobs.Remove(a.Id); stop.Dispose(); work.Remove(a.Id); ReadInstalled(); }
-        if (problem != null) Said?.Invoke(problem);
+        if (problem != null) Said?.Invoke(problem); return problem;
     }
 
     /// <summary>The store itself goes last, because it closes to replace itself.</summary>
@@ -124,7 +125,7 @@ sealed class Store
     {
         var r = a.Latest; Directory.CreateDirectory(Places.Downloads);
         var folder = Path.Combine(Places.Downloads, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder);
-        var file = Path.Combine(folder, r.Proof!.Mode switch { InstallMode.Folder => "app.zip", InstallMode.Setup => "Setup.exe", InstallMode.Msi => "Setup.msi", _ => Path.GetFileName(r.Proof.Path) }); var good = false;
+        var file = Path.Combine(folder, r.Proof!.Mode switch { InstallMode.Folder => "app.zip", InstallMode.Setup => "Setup.exe", InstallMode.Msi => "Setup.msi", InstallMode.Package => "app.msix", _ => Path.GetFileName(r.Proof.Path) }); var good = false;
         try
         {
             Set(a, new Work(Stage.Downloading));
@@ -188,8 +189,8 @@ sealed class Store
             lastTry = DateTime.UtcNow; if (!await Refresh()) return;
         }
         if (!Settings.AutoUpdate || idle < TimeSpan.FromMinutes(5) || jobs.Count > 0) return;
-        // Not an app whose window is open, and one try for each version: a second would most likely fail the same way.
-        var now = Updates.Where(a => !tried.Contains(Mark(a)) && a.Latest.Proof!.MayRunAlone && (a.IsStore || !Installing.HasWindow(a.Latest.Proof))).ToList();
+        // Not an app whose window is open, nor a package that runs, and one try for each version: a second would most likely fail the same way.
+        var now = Updates.Where(a => !tried.Contains(Mark(a)) && a.Latest.Proof!.MayRunAlone && PackageApp.Ready(a.Latest.Proof) && (a.IsStore || !Installing.InUse(a.Latest.Proof))).ToList();
         foreach (var a in now) tried.Add(Mark(a));
         await InstallAll(now);
     }
