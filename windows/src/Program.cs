@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -12,6 +13,9 @@ namespace MyApps;
 
 static class Program
 {
+    /// <summary>`--app com.arafeh.karo`: the app whose page is wanted. Any program can write this, so anything that isn't a plain package name counts as not said.</summary>
+    internal static string? PageIn(string[] args) { var i = Array.IndexOf(args, "--app") + 1; return i > 0 && i < args.Length && Regex.IsMatch(args[i], @"\A[A-Za-z0-9._]{1,100}\z") ? args[i] : null; }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -33,12 +37,12 @@ static class Program
 #endif
             return 1;
         }
-        var background = args.Contains("--background");
+        var background = args.Contains("--background"); var page = background ? null : PageIn(args);
         using var one = new Mutex(true, Places.Instance + "One", out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, Places.Instance + "Show"); using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, Places.Instance + "Quit");
-        if (!first) { if (!background) show.Set(); return 0; }
+        if (!first) { if (!background && (page == null || !Broker.OpenPage(page))) show.Set(); return 0; }
         quit.Reset();
-        new StoreProgram(background, show, quit).Run();
+        new StoreProgram(background, show, quit, page).Run();
         return 0;
     }
 }
@@ -48,7 +52,7 @@ sealed class StoreProgram : Application
 {
     readonly Store store; readonly Account account = new(); readonly AiForApps ai; readonly CancellationTokenSource closing = new(); MainWindow? window; Window? toast; readonly Launcher apps; TaskButton? button; LauncherMenu? menu; Card? asking; int answering;
 
-    public StoreProgram(bool background, EventWaitHandle show, EventWaitHandle quit)
+    public StoreProgram(bool background, EventWaitHandle show, EventWaitHandle quit, string? page)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         DispatcherUnhandledException += (_, e) => { Log.Write(e.Exception); e.Handled = true; };
@@ -59,7 +63,7 @@ sealed class StoreProgram : Application
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(new Action(() => Shutdown())), null, -1, true);
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = Minute }; timer.Tick += (_, _) => Tick();
         account.DeviceAdded += Added; Exit += (_, _) => { button?.Dispose(); ai.Sleep(); closing.Cancel(); };
-        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); Button(); if (!background) Show(); else Rested(); };
+        Startup += (_, _) => { new Broker(Answer).Start(closing.Token); account.Listen(); ai.Start(); timer.Start(); Button(); if (!background) Show(); else Rested(); if (page != null) window!.GoApp(page, true); };
         SessionEnding += (_, _) => Shutdown();
         SystemEvents.PowerModeChanged += (_, e) => { if (e.Mode == PowerModes.StatusChange) return; var sleeps = e.Mode == PowerModes.Suspend; Dispatcher.Invoke(() => { if (sleeps) ai.Sleep(); else ai.Wake(); }); };
     }
@@ -146,7 +150,7 @@ sealed class StoreProgram : Application
     /// <summary>What other apps on this PC may ask. Only the store's own copy of an app is believed to be that app.</summary>
     async Task<Dictionary<string, object>> Answer(string want, string package, Dictionary<string, object> ask, Caller who, CancellationToken left)
     {
-        if (want == "open") { Show(); if (package != "") window!.GoApp(package); else if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
+        if (want == "open") { Show(); if (package != "") window!.GoApp(package, ask.TryGetValue("else", out var other) && other as string == "home"); else if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
         var forAi = want is "ai-state" or "ai-allow" or "ai-ask"; if (want != "key" && !forAi) throw new Refusal("not-understood", "My Apps does not know that yet. Update it, then try again.");
         if (store.Apps?.Any(a => a.Id == package) != true && !await store.Refresh()) throw new Refusal("offline", "Can't reach My Apps. Check your connection, then try again.");
         var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.IsStore || !who.Is(app.Latest.Proof!)) { Log.Write($"{who.Program} {who.Family} says it is {package}"); throw new Refusal("unknown-app", app?.Latest.Proof!.Mode == InstallMode.Package ? $"My Apps does not know this copy of {app.Name}." : "My Apps does not know this app. Install it from My Apps."); }
