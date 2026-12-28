@@ -32,8 +32,10 @@ sealed class LauncherMenu : Window
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetLong(IntPtr w, int which);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetLong(IntPtr w, int which, IntPtr to);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr w, int what, ref int value, int size);
-    /// <summary>As large as the icons on the taskbar, in both views.</summary>
+    /// <summary>As large as the icons on the taskbar: the rows of the long list.</summary>
     internal const double TaskbarIcon = 24;
+    /// <summary>In the grid, as large as in Windows' Start.</summary>
+    internal const double StartIcon = 32;
     const double Wide = 490, Column = 288, Low = 68, Over = 36;
     readonly Store store; readonly Launcher apps; readonly TextBox search; readonly StackPanel body = new() { Margin = new Thickness(9, 22, 9, 12) }; readonly ContentControl side = new() { IsTabStop = false }; readonly ScrollViewer scroll, letters; readonly LongList rows = new(270) { Margin = new Thickness(9, 12, 0, 6) }; readonly Grid all = new(), left = new(); readonly Border right; readonly PersonWindow face; readonly Slide slide; (int X, int Up, int Down, int FaceX, int FaceUp) place; IntPtr self, other;
     bool open, leaving, moving, stale = true, waiting, ended; int turn; string? drawn, ways, listed; TextBlock? hello; List<(string? Letter, Entry? App)> items = []; readonly List<(Button Tile, Entry App, bool Ready)> last = [];
@@ -56,7 +58,7 @@ sealed class LauncherMenu : Window
         ScrollViewer Pane(object? content) { var p = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }; p.SetResourceReference(StyleProperty, "Pane"); return p; }
         search = MainWindow.Field("Search apps", out var box, 20, 40); search.TextChanged += (_, _) => Draw(); scroll = Pane(body); letters = Pane(null); letters.Visibility = rows.Visibility = Visibility.Collapsed; rows.SetResourceReference(StyleProperty, "Pane"); rows.Above += () => search.Focus(); foreach (var e in new UIElement[] { scroll, rows, letters }) left.Children.Add(e);
         all.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Column) }); all.ColumnDefinitions.Add(new ColumnDefinition()); all.RowDefinitions.Add(new RowDefinition()); all.RowDefinitions.Add(new RowDefinition { Height = new GridLength(Low) });
-        right = new Border { Child = Pane(side) }.Colour(Border.BackgroundProperty, Theme.Side); all.Children.Add(left); all.Children.Add(right.Cell(1)); all.Children.Add(new Border { Child = Foot(box) }.Colour(Border.BackgroundProperty, Theme.Foot).Cell(0, 1, 2)); Content = all; face = new PersonWindow(); slide = new Slide(Move); SourceInitialized += (_, _) => self = Behind(this); face.SourceInitialized += (_, _) => other = Behind(face);
+        right = new Border { Child = Pane(side) }.Colour(Border.BackgroundProperty, Theme.Side); all.Children.Add(left); all.Children.Add(right.Cell(1)); all.Children.Add(new Border { Child = Foot(box) }.Colour(Border.BackgroundProperty, Theme.Foot).Cell(0, 1, 2)); Content = all; face = new PersonWindow(); slide = new Slide(Move); SourceInitialized += (_, _) => self = Behind(this, () => other); face.SourceInitialized += (_, _) => other = Behind(face, () => IntPtr.Zero);
         SizeChanged += (_, _) => Stand(); Deactivated += (_, _) =>
         {
 #if TEST
@@ -97,13 +99,13 @@ sealed class LauncherMenu : Window
     void Drawn(Action then) { var n = 0; void Frame(object? o, EventArgs e) { if (++n < 2) return; CompositionTarget.Rendering -= Frame; then(); } CompositionTarget.Rendering += Frame; InvalidateVisual(); }
     /// <summary>Windows draws it, and nobody sees it.</summary>
     void Unseen(bool on) { var v = on ? 1 : 0; foreach (var w in new[] { self, other }) DwmSetWindowAttribute(w, 13, ref v, 4); }
-    /// <summary>Under the taskbar for good, also when Windows brings the window to the front. Without the effect that Windows shows for new windows, and not in Alt + Tab.</summary>
-    static IntPtr Behind(Window w)
+    /// <summary>Under the taskbar for good, and the menu under the picture of the person that stands on its edge, also when Windows brings the window to the front. Without the effect that Windows shows for new windows, and not in Alt + Tab.</summary>
+    static IntPtr Behind(Window w, Func<IntPtr> above)
     {
         var h = new WindowInteropHelper(w).Handle; var off = 1; DwmSetWindowAttribute(h, 3, ref off, 4); SetLong(h, -20, (IntPtr)((long)GetLong(h, -20) | 0x80));
         HwndSource.FromHwnd(h).AddHook((IntPtr _, int m, IntPtr _, IntPtr l, ref bool _) =>
         {
-            if (m == 0x46 && (Marshal.ReadInt32(l, 32) & 4) == 0 && FindWindow("Shell_TrayWnd", null) is var bar && bar != IntPtr.Zero) Marshal.WriteIntPtr(l, 8, bar); return IntPtr.Zero; // WM_WINDOWPOSCHANGING: what it stands behind
+            if (m == 0x46 && (Marshal.ReadInt32(l, 32) & 4) == 0 && FindWindow("Shell_TrayWnd", null) is var bar && bar != IntPtr.Zero) Marshal.WriteIntPtr(l, 8, above() is var a && a != IntPtr.Zero ? a : bar); return IntPtr.Zero; // WM_WINDOWPOSCHANGING: what it stands behind
         });
         return h;
     }
@@ -230,7 +232,7 @@ sealed class LauncherMenu : Window
     void Back() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (open && !IsKeyboardFocusWithin) search.Focus(); }));
 
     WrapPanel Board(IEnumerable<Entry> l, bool last = false) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; /* whole pixels at 175% make three tiles a little wider than 270 */ foreach (var e in l) t.Children.Add(Tile(e, last)); return t; }
-    FrameworkElement Sign(Entry e) => Ui.Icon(e, TaskbarIcon, VisualTreeHelper.GetDpi(this).DpiScaleX);
+    FrameworkElement Sign(Entry e, double size = TaskbarIcon) => Ui.Icon(e, size, VisualTreeHelper.GetDpi(this).DpiScaleX);
     /// <summary>On a screen with another scale the icons are made again for its pixels.</summary>
     protected override void OnDpiChanged(DpiScale was, DpiScale now) { base.OnDpiChanged(was, now); drawn = listed = null; Stand(); Stale(); }
     bool Ready(Entry e) => e.Own != null && store.StatusOf(e.Own) == Status.UpdateReady;
@@ -238,7 +240,7 @@ sealed class LauncherMenu : Window
     FrameworkElement Tile(Entry e, bool recent)
     {
         var ready = Ready(e); var name = Ui.Words(e.Name, 12); name.HorizontalAlignment = HorizontalAlignment.Center;
-        var b = new Button { Width = 90, Height = 64, Padding = new Thickness(1, 10, 1, 0), Content = Ui.Stack(Marked(Sign(e), ready), name.At(0, 5)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "Tile"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
+        var b = new Button { Width = 90, Height = 72, Padding = new Thickness(1, 10, 1, 0), Content = Ui.Stack(Marked(Sign(e, StartIcon), ready), name.At(0, 5)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "Tile"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
     }
     void Right(Button b, Entry e, Action? forget) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e), forget, list: "Recent"));
 

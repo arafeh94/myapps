@@ -87,10 +87,19 @@ static partial class Hooks
         }
         TaskButton.OtherBar = null; text.AppendLine("ok the button goes and comes with the taskbar");
 
+        await MenuOrder(s, list, text);
+    }
+    /// <summary>On the real taskbar, with the windows far beside the screen: --test order out.txt runs it alone.</summary>
+    static async Task MenuOrder(Store s, Launcher list, StringBuilder text)
+    {
+        static IntPtr Of(Window w) => new WindowInteropHelper(w).Handle;
         // Under the taskbar, whatever Windows or somebody else wants. It is far beside the screen here.
         var bar = FindWindow("Shell_TrayWnd", null); if (bar == IntPtr.Zero) { text.AppendLine("ok the menu stays under the taskbar (no taskbar here)"); return; }
         var m = new LauncherMenu(s, list, null); m.Open(); await Task.Delay(400); var mine = Of(m); bool Under() { for (var w = GetWindow(bar, 2); w != IntPtr.Zero; w = GetWindow(w, 2)) if (w == mine) return true; return false; }
-        foreach (var to in new[] { (IntPtr)(-1), IntPtr.Zero }) { PutWindow(mine, to, 0, 0, 0, 0, 0x13); Is(Under(), true, $"after it was put on top ({to})"); }
+        // The circle stands on the edge of the menu: the taskbar, then the circle, then the menu.
+        var person = Of(m.OwnedWindows.Cast<Window>().Single()); string Order() { var o = ""; for (var w = GetWindow(bar, 2); w != IntPtr.Zero; w = GetWindow(w, 2)) o += w == person ? "circle " : w == mine ? "menu " : ""; return o.Trim(); }
+        Is(Order(), "circle menu", "open"); m.Leave(); await Task.Delay(400); m.Open(); await Task.Delay(400); Is(Order(), "circle menu", "open again");
+        foreach (var to in new[] { (IntPtr)(-1), IntPtr.Zero }) { PutWindow(mine, to, 0, 0, 0, 0, 0x13); Is(Under(), true, $"after it was put on top ({to})"); Is(Order(), "circle menu", $"the circle too ({to})"); PutWindow(person, to, 0, 0, 0, 0, 0x13); Is(Order(), "circle menu", $"the circle on top ({to})"); }
         m.Leave(); await Task.Delay(100); m.End(); text.AppendLine("ok the menu stays under the taskbar");
     }
 }

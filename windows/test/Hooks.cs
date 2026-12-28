@@ -51,6 +51,7 @@ static partial class Hooks
             {
                 case "unit": Unit(args[3], text); break;
                 case "launcher-unit": LauncherUnit(args[3], text); GlassUnit(text); break;
+                case "order": Drive(async (_, s) => { await MenuOrder(s, new Launcher(s, new LocalApps()), text); }); break;
                 case "speed": Drive(async (a, s) => await Speed(a, s, text)); break;
                 case "recent": Drive(async (a, s) => await RecentPages(a, s, text)); break;
                 case "launcher": Drive(async (a, s) => await LauncherPages(a, s, text)); break;
