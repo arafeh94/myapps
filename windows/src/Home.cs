@@ -12,7 +12,7 @@ namespace MyApps;
 sealed partial class MainWindow
 {
     readonly ScrollViewer home = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
-    readonly Tiles own = new(250, 12), board = new(130, 0, 6), rows = new(250, 12), found = new(250, 12); readonly TextBlock nothing = Ui.Words("", 15, Theme.Muted, wrap: true), hint = Ui.Words("Point at an app to take it off this list. It stays off.", 14, Theme.Muted, wrap: true), more = Ui.Heading("In the store", 18), rest = Ui.Heading("All apps", 18), count = Ui.Words("", 13.5, Theme.Muted); Grid? restLine; StackPanel? homeBody;
+    readonly Tiles own = new(250, 12), board = new(130, 0, 6), rows = new(250, 12), found = new(250, 12); readonly TextBlock nothing = Ui.Words("", 15, Theme.Muted, wrap: true), hint = Ui.Words("Point at an app to take it off this list. It stays off.", 14, Theme.Muted, wrap: true), more = Ui.Heading("In the store", 18), rest = Ui.Heading("All apps", 18), count = Ui.Words("", 13.5, Theme.Muted); Grid? restLine; StackPanel? homeBody; List<Entry> ownShown = [];
     /// <summary>Tiles stay as they are until something about their app changes, so nothing flickers and a long list is quick.</summary>
     readonly Dictionary<string, (string State, FrameworkElement Tile)> tiles = [];
     /// <summary>Room for a card that comes up under the pointer, and the right edge of every page.</summary>
@@ -23,7 +23,7 @@ sealed partial class MainWindow
     {
         void See(UIElement e, bool yes) => e.Visibility = yes ? Visibility.Visible : Visibility.Collapsed; var list = place == Place.Home && openApp == null; aside.Text = ""; commands.Content = null;
         title.Text = place switch { Place.Store => "Store", Place.Updates => "Updates", Place.Settings => aiPage != null ? "AI for apps" : choosing ? "What shows" : "Settings", Place.Account => "Account", _ => Searching ? "Search" : group == Launcher.Everything ? "Apps" : group };
-        See(head, openApp == null && (place != Place.Store || store.Apps == null || store.Offline)); See(line, list); See(field, list); var sorted = list && !Searching && group != Launcher.Often; See(sort, sorted); if (sorted) { var o = apps.Order; sort.Show(o.Key, o.Name); sort.Named("Sort, " + o.Name); }
+        See(head, openApp == null && (place != Place.Store || store.Apps == null || store.Offline)); See(line, list); See(field, list); var sorted = list && !Searching && group != Launcher.Often && !(group == Launcher.Mine && apps.HasOrder); See(sort, sorted); if (sorted) { var o = apps.Order; sort.Show(o.Key, o.Name); sort.Named("Sort, " + o.Name); }
         if (place == Place.Updates && openApp == null)
         {
             var waiting = store.Updates.Where(a => store.WorkOf(a) == null).ToList(); var check = Ui.Button(store.Loading ? "Checking" : "Check now", "Soft", () => _ = store.Refresh(), "Check now", 38); check.IsEnabled = !store.Loading;
@@ -34,7 +34,7 @@ sealed partial class MainWindow
 
     void DrawHome(bool fresh)
     {
-        if (homeBody == null) { count.VerticalAlignment = VerticalAlignment.Center; restLine = Ui.Columns("* auto", rest, count.At(12, 0, 4)); homeBody = Ui.Stack(nothing.At(4, 6), hint.At(4, 0, 0, 14), own.At(0, 0, 0, 22), restLine.At(4, 0, 0, 10), board, rows, more.At(4, 26, 0, 12), found); homeBody.Margin = inside; home.Content = homeBody; home.SetResourceReference(StyleProperty, "Over"); }
+        if (homeBody == null) { count.VerticalAlignment = VerticalAlignment.Center; restLine = Ui.Columns("* auto", rest, count.At(12, 0, 4)); homeBody = Ui.Stack(nothing.At(4, 6), hint.At(4, 0, 0, 14), own.At(0, 0, 0, 22), restLine.At(4, 0, 0, 10), board, rows, more.At(4, 26, 0, 12), found); homeBody.Margin = inside; home.Content = homeBody; home.SetResourceReference(StyleProperty, "Over"); _ = new Shuffle(own, (from, to) => { var e = ownShown[from]; ownShown.RemoveAt(from); ownShown.Insert(to, e); apps.Move(false, ownShown, e); }, Held, () => !Searching); }
         var words = search.Text.Trim(); var here = Searching ? apps.Search(words) : apps.Sorted(group); var there = Searching ? InStore(words) : []; var often = !Searching && group == Launcher.Often;
         void See(UIElement e, bool yes) => e.Visibility = yes ? Visibility.Visible : Visibility.Collapsed; var mine = often ? [] : here.Where(e => e.Own != null).ToList(); var others = often ? [] : here.Where(e => e.Own == null).ToList();
         var waiting = !apps.Ready && here.Count == 0; See(more, there.Count > 0); See(found, there.Count > 0); See(hint, often && here.Count > 0); See(own, mine.Count > 0); See(restLine!, mine.Count > 0 && others.Count > 0); See(rows, often); See(board, !often || waiting); count.Text = Many(others.Count);
@@ -43,7 +43,7 @@ sealed partial class MainWindow
             See(nothing, false); if (board.Children.Count == 0 || board.Children[0] is not Border) { board.Children.Clear(); for (var i = 0; i < 24; i++) board.Children.Add(Ui.Waiting(78).At(12, 8, 12, 16)); board.Named("Loading"); } return;
         }
         nothing.Text = Searching ? $"No app matches \"{words}\"." : often ? "Apps you use show here." : "No apps here."; See(nothing, here.Count + there.Count == 0);
-        Fill(own, mine.Select(e => Tile(e, false))); Fill(board, others.Select(e => Tile(e, false))); Fill(rows, often ? here.Select(e => Tile(e, true)) : []); Fill(found, there.Select(StoreTile)); if (fresh) home.ScrollToTop();
+        ownShown = mine; Fill(own, mine.Select(e => Tile(e, false))); Fill(board, others.Select(e => Tile(e, false))); Fill(rows, often ? here.Select(e => Tile(e, true)) : []); Fill(found, there.Select(StoreTile)); if (fresh) home.ScrollToTop();
         foreach (var gone in tiles.Keys.Where(k => apps.Find(k.StartsWith(InOften, StringComparison.Ordinal) ? k.Substring(InOften.Length) : k) == null).ToList()) tiles.Remove(gone);
     }
     void RiseHome() { foreach (var p in new[] { own, rows, board }) if (p.Visibility == Visibility.Visible) Motion.Rise(p, p == board && own.Visibility == Visibility.Visible ? 60 : 0); }

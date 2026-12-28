@@ -40,6 +40,14 @@ static class Motion
         void To(double y) { if (On) t.BeginAnimation(TranslateTransform.YProperty, From(t.Y, y, Lifting, 0, FillBehavior.HoldEnd)); else { t.BeginAnimation(TranslateTransform.YProperty, null); t.Y = 0; } }
         still.MouseEnter += (_, _) => To(-10); still.MouseLeave += (_, _) => To(0); return still;
     }
+    /// <summary>How far something is seen from where it lies.</summary>
+    public static Vector Of(FrameworkElement e) => e.RenderTransform is TranslateTransform t ? new Vector(t.X, t.Y) : default;
+    /// <summary>Goes to a place beside the one where it lies, from where it is seen now or from <paramref name="from"/>.</summary>
+    public static void Shift(FrameworkElement e, Vector to, Vector? from = null, bool now = false)
+    {
+        var at = from ?? Of(e); if (at == to && Of(e) == to) return; if (e.RenderTransform is not TranslateTransform { IsFrozen: false } t) e.RenderTransform = t = new TranslateTransform(); t.BeginAnimation(TranslateTransform.XProperty, null); t.BeginAnimation(TranslateTransform.YProperty, null); t.X = to.X; t.Y = to.Y;
+        if (now || !On || at == to) return; t.BeginAnimation(TranslateTransform.XProperty, From(at.X, to.X, Lifting)); t.BeginAnimation(TranslateTransform.YProperty, From(at.Y, to.Y, Lifting));
+    }
     /// <summary>A picture grows out of the place where it was.</summary>
     public static void Grow(FrameworkElement e, Rect was, Rect now)
     {

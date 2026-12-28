@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 
 namespace MyApps;
 
@@ -43,7 +44,7 @@ sealed partial class MainWindow
 
         var mine = store.Settings.MenuMine; bool Free(Entry e) => !mine || e.Own == null; // the menu has their own apps anyway
         Head("Pinned in the menu", "Pin an app", () => Choose("Pin an app", "Pin", apps.In(Launcher.Everything).Where(e => Free(e) && !apps.IsPinned(e)).ToList(), e => apps.Pin(e, true)));
-        var pins = new Tiles(104, 6); foreach (var e in apps.PinnedApps.Where(Free)) pins.Children.Add(PinTile(e)); var note = Ui.Words("Only the apps you pin yourself. New apps are never added here.", 13, Theme.Muted, wrap: true);
+        var pins = new Tiles(104, 6); var pinned = apps.PinnedApps.Where(Free).ToList(); foreach (var e in pinned) pins.Children.Add(PinTile(e)); _ = new Shuffle(pins, (from, to) => { var e = pinned[from]; pinned.RemoveAt(from); pinned.Insert(to, e); putting = true; apps.Move(true, pinned, e); putting = false; }, Held); var note = Ui.Words("Only the apps you pin yourself. New apps are never added here.", 13, Theme.Muted, wrap: true);
         s.Children.Add(Ui.Box(Ui.Stack(pins.Children.Count > 0 ? pins.At(0, 0, 0, 10) : null, note)));
 
         if (store.Settings.MenuRecent)
@@ -66,7 +67,7 @@ sealed partial class MainWindow
     {
         var icon = Ui.Icon(e, 36); icon.HorizontalAlignment = HorizontalAlignment.Center; var name = Ui.Words(e.Name, 12.5).At(4, 6, 4); name.HorizontalAlignment = HorizontalAlignment.Center;
         var x = new Button { Content = Ui.Line("close", 1.4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top }.Named("Unpin " + e.Name); x.SetResourceReference(StyleProperty, "Dots"); x.Click += (_, _) => apps.Pin(e, false);
-        var g = new Grid(); g.Children.Add(Ui.Stack(icon, name).At(0, 8, 0, 4)); g.Children.Add(x); return g;
+        var g = new Grid { Background = Brushes.Transparent }; g.Children.Add(Ui.Stack(icon, name).At(0, 8, 0, 4)); g.Children.Add(x); return g;
     }
 
     /// <summary>One app out of a list, with a search.</summary>

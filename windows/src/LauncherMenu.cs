@@ -38,7 +38,7 @@ sealed class LauncherMenu : Window
     internal const double StartIcon = 32;
     const double Wide = 490, Column = 288, Low = 68, Over = 36;
     readonly Store store; readonly Launcher apps; readonly TextBox search; readonly StackPanel body = new() { Margin = new Thickness(9, 22, 9, 12) }; readonly ContentControl side = new() { IsTabStop = false }; readonly ScrollViewer scroll, letters; readonly LongList rows = new(270) { Margin = new Thickness(9, 12, 0, 6) }; readonly Grid all = new(), left = new(); readonly Border right; readonly PersonWindow face; readonly Slide slide; (int X, int Up, int Down, int FaceX, int FaceUp) place; IntPtr self, other;
-    bool open, leaving, moving, stale = true, waiting, ended; int turn; string? drawn, ways, listed; TextBlock? hello; List<(string? Letter, Entry? App)> items = []; readonly List<(Button Tile, Entry App, bool Ready)> last = [];
+    bool open, leaving, moving, stale = true, waiting, ended, putting; int turn; string? drawn, ways, listed; TextBlock? hello; List<(string? Letter, Entry? App)> items = []; readonly List<(Button Tile, Entry App, bool Ready)> last = [];
     /// <summary>Set by the program: opens the window at a place.</summary>
     public Action<Action<MainWindow>> OpenWindow = _ => { };
     /// <summary>It starts to go away, and it is away.</summary>
@@ -91,7 +91,7 @@ sealed class LauncherMenu : Window
     }
     public void Leave()
     {
-        if (!open) return; open = moving = false; leaving = true; IsHitTestVisible = false; var mine = ++turn; Going?.Invoke(); void Away() { if (turn != mine) return; leaving = false; Rest(); Hidden?.Invoke(); } if (Slides) slide.Go(false, Away); else Away();
+        if (!open) return; Shuffle.Stop(this); open = moving = false; leaving = true; IsHitTestVisible = false; var mine = ++turn; Going?.Invoke(); void Away() { if (turn != mine) return; leaving = false; Rest(); Hidden?.Invoke(); } if (Slides) slide.Go(false, Away); else Away();
     }
     /// <summary>With another screen under the taskbar it would come up through that one.</summary>
     bool Slides => Motion.On && (At is not { } a || !Monitors.Shows(place.X, place.Down + 80));
@@ -114,10 +114,10 @@ sealed class LauncherMenu : Window
         var y = (int)Math.Round(place.Down + (place.Up - place.Down) * up); var all = BeginDeferWindowPos(2); void To(IntPtr w, int x, int top) { if (all != IntPtr.Zero && w != IntPtr.Zero) all = DeferWindowPos(all, w, IntPtr.Zero, x, top, 0, 0, 0x215); }
         To(self, place.X, y); To(other, place.FaceX, y + place.FaceUp); if (all != IntPtr.Zero) EndDeferWindowPos(all); // both in one picture
     }
-    /// <summary>Something changed. Open, it shows at once; hidden, when there is time; while it moves, right after.</summary>
+    /// <summary>Something changed. Open, it shows at once; hidden, when there is time; while it moves or an app is held, right after.</summary>
     void Stale()
     {
-        stale = true; if (ended || moving || leaving) return; if (open) { Draw(); return; } if (waiting || !IsLoaded) return; waiting = true;
+        stale = true; if (ended || moving || leaving || putting) return; if (open) { Draw(); return; } if (waiting || !IsLoaded) return; waiting = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { waiting = false; if (stale && !open && !ended) { Draw(); } }));
     }
 
@@ -134,7 +134,7 @@ sealed class LauncherMenu : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
-        if (e.OriginalSource is TextBox t && t != search) return; // a new name for an app
+        if (Shuffle.Takes(this, e)) return; if (e.OriginalSource is TextBox t && t != search) return; // a new name for an app
         if (e.Key == Key.Escape) { if (letters.IsVisible) Choose(false); else if (search.Text != "") search.Text = ""; else Leave(); e.Handled = true; }
         else if (e.Key == Key.Enter && search.IsKeyboardFocused) { if (search.Text.Trim() != "" && apps.Search(search.Text).FirstOrDefault() is { } a) Go(a); e.Handled = true; }
         else if (e.Key == Key.Down && search.IsKeyboardFocused) { if (rows.IsVisible) rows.To(items.FindIndex(i => i.App != null), false, true); else body.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); e.Handled = true; }
@@ -152,13 +152,13 @@ sealed class LauncherMenu : Window
     FrameworkElement Head(string text, Action<MainWindow>? to)
     {
         var h = Ui.Heading(text, 14); if (to == null) return h.At(15, 0, 0, 4);
-        var b = Ui.Plain(Ui.Row(h, Ui.Line("more", 1.8).At(9, 2)), text, () => ToWindow(to)).At(15, 0, 0, 4); b.HorizontalAlignment = HorizontalAlignment.Left; return b.Colour(ForegroundProperty, Theme.Text);
+        var b = Ui.Plain(h, text, () => ToWindow(to)).At(15, 0, 0, 4); b.HorizontalAlignment = HorizontalAlignment.Left; return b;
     }
     // What is shown, as text: when it is the same as before, nothing is drawn again.
     string Of(IEnumerable<Entry> l) => string.Join("|", l.Select(e => $"{e.Key} {e.Name} {(e.Own is { } a ? $"{store.StatusOf(a)} {a.Latest.Code} {a.Icon}" : e.Here!.Icon)}"));
     void Draw()
     {
-        if (ended) return; stale = false; var words = search.Text.Trim(); var v = store.Settings; var list = v.MenuList;
+        if (ended) return; stale = true; if (Shuffle.In(this)) return; /* when the app is let go */ stale = false; var words = search.Text.Trim(); var v = store.Settings; var list = v.MenuList;
         var w = $"{v.MenuStore} {store.Updates.Count}"; if (w != ways) { ways = w; side.Content = Ways(); }
         if (words == "" || !list) Icons(words);
         if (list) List(words); if (!list || words != "") letters.Visibility = Visibility.Collapsed;
@@ -172,18 +172,26 @@ sealed class LauncherMenu : Window
         {
             var l = apps.Search(words).Take(16).ToList(); if (!New(ref drawn, $"search {words} {Of(l)}")) return; Back(); last.Clear(); body.Children.Clear(); Section(l.Count == 0 ? None(words).At(15, 0, 6) : Board(l)); return;
         }
-        var mine = v.MenuMine ? apps.In(Launcher.Mine) : []; var pinned = apps.PinnedApps.Where(e => !v.MenuMine || e.Own == null).ToList(); var recent = v.MenuRecent ? apps.Recent : [];
-        if (!New(ref drawn, $"{Of(mine)}\n{apps.PinsReady} {v.Pins.Count} {Of(pinned)}\n{Of(recent)}")) return; Back(); last.Clear(); body.Children.Clear();
-        if (mine.Count > 0) { Section(Head(Launcher.Mine, w => w.GoGroup(Launcher.Mine))); Section(Board(mine)); Gap(); }
+        var (mine, pinned, recent, all) = Sections(); if (!New(ref drawn, all)) return; Back(); last.Clear(); body.Children.Clear();
+        if (mine.Count > 0) { Section(Head(Launcher.Mine, w => w.GoGroup(Launcher.Mine))); Section(Movable(mine, false)); Gap(); }
         Section(Head("Pinned", w => w.GoShows()));
         if (!apps.PinsReady) { var t = new WrapPanel { Margin = new Thickness(0, 0, -6, 0) }; for (var i = 0; i < v.Pins.Count; i++) t.Children.Add(Ui.Waiting(78, 52).At(6, 6, 6, 6)); Section(t); }
-        else if (pinned.Count > 0) Section(Board(pinned));
+        else if (pinned.Count > 0) Section(Movable(pinned, true));
         else
         {
             var b = new Button { Content = "All apps", Width = 132, Height = 38, HorizontalAlignment = HorizontalAlignment.Center }.Named("All apps").At(0, 12, 0, 12); b.SetResourceReference(StyleProperty, "Wide"); b.Click += (_, _) => ToWindow(w => w.GoGroup(Launcher.Everything));
             var hint = Ui.Words("Right click an app there\nand choose Pin.", 13, Theme.Muted); hint.TextAlignment = TextAlignment.Center; hint.HorizontalAlignment = HorizontalAlignment.Center; Section(Ui.Stack(b, hint));
         }
         if (recent.Count > 0) { Gap(); Section(Head("Recent", null)); Section(Board(recent, true)); Now(); }
+    }
+    (List<Entry> Mine, List<Entry> Pinned, List<Entry> Recent, string All) Sections()
+    {
+        var v = store.Settings; var mine = v.MenuMine ? apps.In(Launcher.Mine) : []; var pinned = apps.PinnedApps.Where(e => !v.MenuMine || e.Own == null).ToList(); var recent = v.MenuRecent ? apps.Recent : []; return (mine, pinned, recent, $"{Of(mine)}\n{apps.PinsReady} {v.Pins.Count} {Of(pinned)}\n{Of(recent)}");
+    }
+    /// <summary>A section whose apps can change places. The tiles are there already when the new order is kept, so it is not drawn again.</summary>
+    WrapPanel Movable(List<Entry> l, bool pins)
+    {
+        var t = Board(l); _ = new Shuffle(t, (from, to) => { var same = drawn == Sections().All; var e = l[from]; l.RemoveAt(from); l.Insert(to, e); putting = true; apps.Move(pins, l, e); putting = false; if (same) drawn = Sections().All; }, () => { if (stale) Draw(); }); return t;
     }
     static bool New(ref string? was, string now) { if (was == now) return false; was = now; return true; }
     static TextBlock None(string words) => Ui.Words($"No app matches \"{words}\".", 14.5, Theme.Muted, wrap: true);

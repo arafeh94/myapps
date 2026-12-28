@@ -107,8 +107,8 @@ sealed partial class MainWindow : Window
 
     void Keys(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && e.OriginalSource is TextBox { Parent: Panel } t && t != search && AutomationProperties.GetName(t).StartsWith("New name", StringComparison.Ordinal)) return;
-        var alt = Keyboard.Modifiers == ModifierKeys.Alt && e.Key == Key.System && e.SystemKey == Key.Left;
+        if (Shuffle.Takes(this, e)) return; if (e.Key == Key.Escape && e.OriginalSource is TextBox { Parent: Panel } t && t != search && AutomationProperties.GetName(t).StartsWith("New name", StringComparison.Ordinal)) return;
+        var alt = Keyboard.Modifiers == ModifierKeys.Alt && e.Key == Key.System && e.SystemKey == Key.Left && !Shuffle.Has(e.OriginalSource);
         if (e.Key == Key.Escape && top.Children.Count > 1) { Dismiss(); e.Handled = true; }
         else if (top.Children.Count > 1) { }
         else if (e.Key == Key.Escape && search.Text != "") { search.Text = ""; e.Handled = true; }
@@ -155,8 +155,11 @@ sealed partial class MainWindow : Window
     }
 
     void Draw() => Draw(false);
+    /// <summary>Changed while an app is held, so it is drawn when the app is let go; and changed by the page itself, which shows it already.</summary>
+    bool later, putting; void Held() { if (!later) return; later = false; Draw(); }
     void Draw(bool fresh)
     {
+        if (putting) return; if (fresh) Shuffle.Stop(this); else if (Shuffle.In(this)) { later = true; return; }
         // The same page again keeps its place and the keyboard's; another page starts at the top.
         var key = openApp ?? $"{place} {group} {aiPage != null} {choosing} {store.Apps == null}"; if (openApp == null && Searching) key = "search"; var other = key != shownPage && !quiet; shownPage = key; var offset = fresh || quiet || other ? 0 : scroll?.VerticalOffset ?? 0; var focused = work.IsKeyboardFocusWithin && Keyboard.FocusedElement is DependencyObject f ? AutomationProperties.GetName(f) : null;
         live.Clear(); Notice(); if (place == Place.Account && !account.SignedIn) place = Place.Home; if (place != Place.Settings) CloseAi(); if (place is Place.Settings or Place.Account || Current() == null && Here() == null) openApp = null;

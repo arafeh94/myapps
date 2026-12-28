@@ -57,6 +57,8 @@ sealed class Settings
     [DataMember] public bool MenuStore = true;
     /// <summary>What the person pinned to that menu, as <see cref="Entry.Key"/>. Nothing is ever pinned by itself.</summary>
     [DataMember] public List<string> Pins = [];
+    /// <summary>The person's own apps in the order they gave them, as <see cref="Entry.Key"/>. Empty while they never moved one: then it is by name.</summary>
+    [DataMember] public List<string> MineOrder = [];
     /// <summary>1.6 pinned the most used apps by itself and did not note which. Pins from a file without this are left out, once.</summary>
     [DataMember] public bool PinsChosen = true;
     /// <summary>What does not show on this PC: single apps, and whole groups with everything that comes into them later.</summary>
@@ -87,11 +89,11 @@ sealed class Settings
     [DataMember] public List<AiApp> AiApps = [];
 
     static string FilePath => Path.Combine(Places.Data, "settings.json");
-    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; Names = []; NotOften = []; NotRecent = []; Opened = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
+    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuStore = true; Told = []; Pins = []; MineOrder = []; Hidden = []; HiddenGroups = []; Names = []; NotOften = []; NotRecent = []; Opened = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
 
     public static Settings Load()
     {
-        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; v.Pins ??= []; v.Hidden ??= []; v.HiddenGroups ??= []; v.NotOften ??= []; v.NotRecent ??= []; v.Opened ??= []; v.Sort ??= ""; if (!v.PinsChosen) { v.Pins = []; v.PinsChosen = true; } return v; }
+        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; v.Pins ??= []; v.MineOrder ??= []; v.Hidden ??= []; v.HiddenGroups ??= []; v.NotOften ??= []; v.NotRecent ??= []; v.Opened ??= []; v.Sort ??= ""; if (!v.PinsChosen) { v.Pins = []; v.PinsChosen = true; } return v; }
         catch (Exception e) when (e is IOException or SerializationException or UnauthorizedAccessException) { return new Settings(); }
     }
 

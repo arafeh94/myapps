@@ -47,16 +47,20 @@ sealed class Launcher
     static bool Same(StoreApp a, LocalApp x) { var p = a.Latest.Proof; return p != null && (p.Mode == InstallMode.Package ? Is(x.Family, p.Family) : x.Target != "" && Is(x.Target, p.Path)); }
 
     public List<string> Groups => new[] { Often, Everything, Mine }.Concat(Sorting.Groups).Where(g => g is Often or Everything || In(g).Count > 0).ToList();
-    public List<Entry> In(string group) => group == Everything ? All.Where(Shown).ToList() : group == Often ? All.Where(e => !Setup(e) && e.Here?.Used >= 60).OrderByDescending(e => e.Here!.Used).Take(Most).Where(e => Shown(e) && !Marked(store.Settings.NotOften, e)).ToList() /* the next app never takes a free place */ : All.Where(e => e.Group == group && Shown(e)).ToList();
+    public List<Entry> In(string group) => group == Everything ? All.Where(Shown).ToList() : group == Often ? All.Where(e => !Setup(e) && e.Here?.Used >= 60).OrderByDescending(e => e.Here!.Used).Take(Most).Where(e => Shown(e) && !Marked(store.Settings.NotOften, e)).ToList() /* the next app never takes a free place */ : Arranged(All.Where(e => e.Group == group && Shown(e)));
+    /// <summary>Their own apps as they put them; one without a place yet comes after those, by name.</summary>
+    List<Entry> Arranged(IEnumerable<Entry> l) => l.OrderBy(e => store.Settings.MineOrder.IndexOf(e.Key) is >= 0 and var i ? i : int.MaxValue).ToList();
+    public bool HasOrder => store.Settings.MineOrder.Count > 0;
     /// <summary>How the window sorts its lists. The first one is what everybody has who never chose: put another one first to change that.</summary>
     public static readonly Option[] Orders = [new("most", "Most used"), new("least", "Least used"), new("az", "A to Z"), new("za", "Z to A")];
     public Option Order => Orders.FirstOrDefault(o => o.Key == store.Settings.Sort) ?? Orders[0];
     public void SortBy(string key) { store.Settings.Sort = key; Keep(); }
-    /// <summary>A group in the order the person picked; equal ones, such as all that were never used, go from A to Z. "Often used" has its own order.</summary>
+    /// <summary>A group in the order the person picked; equal ones, such as all that were never used, go from A to Z. "Often used" has its own order, and so have their own apps as soon as one was moved.</summary>
     public List<Entry> Sorted(string group)
     {
         var l = In(group); if (group == Often) return l; long Used(Entry e) => e.Here?.Used ?? 0;
-        return Order.Key switch { "least" => l.OrderBy(Used).ToList(), "most" => l.OrderByDescending(Used).ToList(), "za" => l.AsEnumerable().Reverse().ToList(), _ => l }; // these keep the A to Z of the list
+        l = Order.Key switch { "least" => l.OrderBy(Used).ToList(), "most" => l.OrderByDescending(Used).ToList(), "za" => l.AsEnumerable().Reverse().ToList(), _ => l }; // these keep the A to Z of the list
+        return HasOrder ? Arranged(l.Where(e => e.Own != null)).Concat(l.Where(e => e.Own == null)).ToList() : l; // their own apps are as they put them, here and in the menu
     }
     static bool Setup(Entry e) => e.Own == null && e.Here!.Prompt;
     bool Shown(Entry e) => !Setup(e) && !IsHidden(e);
@@ -116,6 +120,14 @@ sealed class Launcher
     public bool PinsReady => store.Settings.Pins.Count == 0 || Ready;
     public bool IsPinned(Entry e) => store.Settings.Pins.Contains(e.Key);
     public void Pin(Entry e, bool on) { store.Settings.Pins.Remove(e.Key); if (on) store.Settings.Pins.Add(e.Key); Keep(); }
+
+    /// <summary>An app was put somewhere else among the pinned ones or among their own. What is not shown now, such as a hidden app, keeps its place too.</summary>
+    /// <param name="shown">All that are shown there, as they are now.</param>
+    public void Move(bool pin, List<Entry> shown, Entry e)
+    {
+        var l = pin ? store.Settings.Pins : store.Settings.MineOrder; l.AddRange(shown.Select(x => x.Key).Where(k => !l.Contains(k)).ToList()); l.Remove(e.Key); var at = shown.IndexOf(e);
+        l.Insert(at > 0 ? l.IndexOf(shown[at - 1].Key) + 1 : shown.Count > 1 ? l.IndexOf(shown[1].Key) : 0, e.Key); Keep();
+    }
 
     /// <summary>One click opens. The second click of a double click does not open it twice.</summary>
     public async void Open(Entry e)

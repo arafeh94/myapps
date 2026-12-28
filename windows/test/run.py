@@ -24,9 +24,9 @@ SDK = Path(os.environ.get("MYAPPS_SDK") or Path.home() / "Projects/myapps-sdk") 
 
 # The groups: what they are about, their parts, and the screens that --shots draws for them.
 GROUPS = {
-    "menu": ("the menu next to Start", ["rules", "menu"], ["menu"]),
+    "menu": ("the menu next to Start", ["rules", "menu", "move"], ["menu"]),
     "taskbar": ("the button on the taskbar", ["rules", "bar"], []),
-    "launcher": ("the window with every app: pins, search, order, hiding", ["rules", "launcher"], ["launcher"]),
+    "launcher": ("the window with every app: pins, search, order, hiding", ["rules", "launcher", "move"], ["launcher"]),
     "store": ("the list, signatures, quiet updates, apps in a Windows package", ["unit", "copy", "quiet", "package"], ["store"]),
     "install": ("every way an app is installed, updated and removed", ["copy", "close", "quiet", "folder", "zips", "setup", "uninstall"], ["ring"]),
     "account": ("the account screens, and apps that sign in through My Apps", ["account", "signin"], []),
@@ -36,12 +36,13 @@ GROUPS = {
     "look": ("colours, and with --shots every screen", ["rules"], ["launcher", "store", "settings", "menu", "ring"]),
 }
 # Longest first, so that nothing long is left for the end.
-PARTS = ["links", "account", "signin", "folder", "menu", "close", "setup", "zips", "copy", "itself", "quiet", "launcher", "package", "uninstall", "bar", "unit", "rules"]
+PARTS = ["links", "account", "signin", "folder", "menu", "close", "setup", "zips", "copy", "itself", "quiet", "launcher", "package", "uninstall", "bar", "move", "unit", "rules"]
 SCREENS = ["launcher", "store", "ring", "settings", "menu"]
 
 # --changed: which groups a file belongs to. A file that is not here means everything.
 FILES = [
     (r"windows/src/(LauncherMenu|Slide|LongList)\.cs|windows/test/(GlassHooks|SpeedHooks|ReelHooks)\.cs", "menu"),
+    (r"windows/src/Shuffle\.cs", "menu launcher"),
     (r"windows/src/(TaskButton|TaskIcon|Door)\.cs", "taskbar menu"),
     (r"windows/test/BarHooks\.cs", "taskbar menu"),
     (r"windows/src/Monitors\.cs", "taskbar menu launcher"),
@@ -377,11 +378,16 @@ def launcher():
     # Every app of the PC, pins and the menu. The list is made up, and what would be opened is only written down.
     three_apps()
     (root / "start.txt").write_text("\n".join([f"alpha|Alpha one|{alpha}||", r"word|Word|C:\W\word.exe|||900", r"chrome|Chrome|C:\C\chrome.exe|||300", r"Paint_mapw9x6gtp3hc!App|Paint|||C:\Program Files\WindowsApps\Paint_1.2.0.0_x64__mapw9x6gtp3hc", r"zorb|Zorb|C:\Z\zorb.exe||", r"prompt|Prompt for X|C:\Windows\System32\cmd.exe|/k x.bat|", r"un|Uninstall Zorb|C:\Z\unins000.exe||"]))
-    t = store("launcher"); check("one click, pins, hiding, details, search and the menu", t.count("ok ") == 12 and "keyboard True" in t, t)
+    t = store("launcher"); check("one click, pins, hiding, details, search and the menu", t.count("ok ") == 13 and "keyboard True" in t, t)
 
 def menu():
     three_apps()
     t = store("recent"); check("the last opened apps, removed for good, without games, and nobody waits for a movement", t.count("ok ") == 14 and "keys True" in t and "list True" in t, t)
+
+def move():
+    three_apps()
+    (root / "start.txt").write_text("\n".join([rf"{n.lower()}|{n}|C:\{n}\{n}.exe|||{900 - i}" for i, n in enumerate(["Word", "Chrome", "Paint", "Zorb", "Notes", "Excel", "Fox"])]))
+    t = store("move"); check("apps put in another order: dragged, with the keys, kept, and an old settings file", t.count("ok ") == 8 and "keys True" in t, t)
 
 def bar():
     # A part of "menu" too: only without that one is it a check of its own.
