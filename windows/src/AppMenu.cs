@@ -51,7 +51,7 @@ static class AppMenu
     {
         var l = new List<Choice> { new("Open", $"Open {e.Name}", open) }; var a = e.Own; var free = a == null || store.WorkOf(a) == null;
         if (a != null && free && store.StatusOf(a) == Status.UpdateReady) l.Add(new("Update", $"Update {e.Name}", () => update(a)));
-        if (a == null || !store.Settings.MenuMine) { var on = apps.IsPinned(e); l.Add(new(on ? "Remove from Pinned" : "Add to Pinned", on ? $"Remove {e.Name} from Pinned" : $"Add {e.Name} to Pinned", () => apps.Pin(e, !on))); } // the menu has their own apps anyway
+        if (a == null || !store.Settings.MenuMine) { var on = apps.IsPinned(e); l.Add(new(on ? "Unpin" : "Pin", on ? $"Unpin {e.Name}" : $"Pin {e.Name}", () => apps.Pin(e, !on))); } // the menu has their own apps anyway
         if (forget != null) l.Add(new("Remove from " + list, $"Remove {e.Name} from {list}", forget));
         l.Add(new("Rename", $"Rename {e.Name}", rename));
         l.Add(new("Hide", $"Hide {e.Name}", hide));

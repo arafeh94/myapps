@@ -181,7 +181,7 @@ sealed class LauncherMenu : Window
         else
         {
             var b = new Button { Content = "All apps", Width = 132, Height = 38, HorizontalAlignment = HorizontalAlignment.Center }.Named("All apps").At(0, 12, 0, 12); b.SetResourceReference(StyleProperty, "Wide"); b.Click += (_, _) => ToWindow(w => w.GoGroup(Launcher.Everything));
-            var hint = Ui.Words("Right click an app there\nand choose Add to Pinned.", 13, Theme.Muted); hint.TextAlignment = TextAlignment.Center; hint.HorizontalAlignment = HorizontalAlignment.Center; Section(Ui.Stack(b, hint));
+            var hint = Ui.Words("Right click an app there\nand choose Pin.", 13, Theme.Muted); hint.TextAlignment = TextAlignment.Center; hint.HorizontalAlignment = HorizontalAlignment.Center; Section(Ui.Stack(b, hint));
         }
         if (recent.Count > 0) { Gap(); Section(Head("Recent", null)); Section(Board(recent, true)); Now(); }
     }
