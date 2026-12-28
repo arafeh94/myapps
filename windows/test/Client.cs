@@ -9,6 +9,7 @@ static class Client {
             string said;
             try {
                 if (a[2] == "open") { c.OpenMyApps().Wait(); said = "opened"; }
+                else if (a[2].StartsWith("page ")) { c.OpenMyApps(a[2].Substring(5)).Wait(); said = "opened"; }
                 else {
                     c.Start(); var stop = new CancellationTokenSource(); if (a[2] == "stop") stop.CancelAfter(4000); c.SignIn(stop.Token).Wait(); c.Save("one", "1");
                     for (var i = 0; i < 200 && (c.Status != CloudStatus.UpToDate || c.NotSent > 0); i++) Thread.Sleep(50); said = c.Name + " " + c.Email + " " + c.Status + " " + c.NotSent;

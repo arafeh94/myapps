@@ -79,6 +79,10 @@ the request to a service. Services are separate and can be added or restarted on
 
 ## How an app asks My Apps on Windows
 - My Apps listens on a pipe that only this Windows user can open (`Broker.cs`). One line of JSON each way: `want` is `key` or `open`.
+- `{ "v": 1, "want": "open" }` opens My Apps on the account. With `"app": "com.arafeh.retouch"` (after My Apps 1.5) it opens that app's page. The app doesn't have to
+  be installed, and any program of this person may ask. An app the store doesn't have shows the store; without a connection the page comes once there is one.
+  My Apps up to 1.5 ignores `app` and opens on the account, or on the store when nobody is signed in.
+- Without My Apps on the PC, the SDK opens the website: `/`, or `/app/<package>`. For an app it doesn't have, that page says so and links to all apps.
 - My Apps looks up which program is asking. It must be the installed copy of that store app, at the path in the signed release. A change of
   `path` in a release therefore changes who may ask.
 - An app in a Windows package (MSIX) gets a new folder with every version. Its release names the package family instead, and My Apps asks Windows

@@ -126,7 +126,7 @@ sealed class StoreProgram : Application
     /// <summary>What other apps on this PC may ask. Only the store's own copy of an app is believed to be that app.</summary>
     async Task<Dictionary<string, object>> Answer(string want, string package, Dictionary<string, object> ask, Caller who, CancellationToken left)
     {
-        if (want == "open") { Show(); if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
+        if (want == "open") { Show(); if (package != "") window!.GoApp(package); else if (account.SignedIn) window!.GoAccount(); return new() { ["ok"] = true }; }
         var forAi = want is "ai-state" or "ai-allow" or "ai-ask"; if (want != "key" && !forAi) throw new Refusal("not-understood", "My Apps does not know that yet. Update it, then try again.");
         if (store.Apps?.Any(a => a.Id == package) != true && !await store.Refresh()) throw new Refusal("offline", "Can't reach My Apps. Check your connection, then try again.");
         var app = store.Apps!.Find(a => a.Id == package); if (app == null || app.IsStore || !who.Is(app.Latest.Proof!)) { Log.Write($"{who.Program} {who.Family} says it is {package}"); throw new Refusal("unknown-app", app?.Latest.Proof!.Mode == InstallMode.Package ? $"My Apps does not know this copy of {app.Name}." : "My Apps does not know this app. Install it from My Apps."); }

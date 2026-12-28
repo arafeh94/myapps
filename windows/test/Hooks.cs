@@ -26,6 +26,8 @@ namespace MyApps;
 /// </summary>
 static partial class Hooks
 {
+    /// <summary>What the window shows, for run.py: page.txt in the test's folder.</summary>
+    public static string Page { set => File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "page.txt"), value); }
     public static Action<string>? Browser = url => _ = At("browser", url);
     static string Person => File.ReadAllLines(PlayFile)[0]; static string PlayFile => Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "play.txt");
     static async Task At(string what, string? url = null, string? who = null) { using var c = new System.Net.Http.HttpClient(); (await c.GetAsync($"{Environment.GetEnvironmentVariable("MYAPPS_TEST_CLOUD_CONTROL")}/{what}?who={who ?? Person}&url={Uri.EscapeDataString(url ?? "")}")).EnsureSuccessStatusCode(); }

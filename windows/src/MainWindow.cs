@@ -23,7 +23,7 @@ sealed partial class MainWindow : Window
     readonly RadioButton[] places; readonly Border badge; readonly TextBlock badgeText;
     readonly Border message; readonly TextBlock messageText; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
-    Place place; string? openApp; string category = "All"; double homeScroll; ScrollViewer? scroll; IInputElement? before;
+    Place place; string? openApp; string category = "All"; double homeScroll; ScrollViewer? scroll; IInputElement? before; string? wanted;
 
     public MainWindow(Store store, Account account, AiForApps ai)
     {
@@ -36,7 +36,7 @@ sealed partial class MainWindow : Window
         search = new TextBox { BorderThickness = default, Background = Brushes.Transparent, FontSize = 15, VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null, MaxLength = 80 }.Named("Search apps");
         search.Colour(ForegroundProperty, Theme.Text).Colour(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, Theme.Text);
         var hint = Ui.Words("Search apps", 15, Theme.Muted).At(3); hint.VerticalAlignment = VerticalAlignment.Center; hint.IsHitTestVisible = false;
-        search.TextChanged += (_, _) => { hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Collapsed; if (search.IsKeyboardFocusWithin || search.Text != "") { openApp = null; place = Place.Apps; places![0].IsChecked = true; homeScroll = 0; Draw(); } };
+        search.TextChanged += (_, _) => { hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Collapsed; if (search.IsKeyboardFocusWithin || search.Text != "") { openApp = wanted = null; place = Place.Apps; places![0].IsChecked = true; homeScroll = 0; Draw(); } };
         var find = Ui.Line("find"); System.Windows.Documents.TextElement.SetForeground(find, null); find.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, Theme.Muted);
         var field = new Grid(); field.Children.Add(search); field.Children.Add(hint);
         var box = new Border { Height = 42, CornerRadius = new CornerRadius(21), Padding = new Thickness(18, 0, 16, 0), MaxWidth = 500, BorderThickness = new Thickness(2), Child = Ui.Columns("auto *", find.At(0, 0, 10), field) }.Colour(Border.BackgroundProperty, Theme.Card);
@@ -72,8 +72,8 @@ sealed partial class MainWindow : Window
             maximise.Content = Ui.Line(big ? "restore" : "max", 1.2); maximise.Named(big ? "Restore" : "Maximise");
         };
         PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); };
-        store.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; Theme.Changed += Draw;
-        Closed += (_, _) => { store.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
+        store.Changed += Arrive; store.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; Theme.Changed += Draw;
+        Closed += (_, _) => { store.Changed -= Arrive; store.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
         Draw();
 #if TEST
         Hooks.Hide(this);
@@ -115,8 +115,15 @@ sealed partial class MainWindow : Window
         else if (e.Key == Key.F5) { _ = store.Refresh(); e.Handled = true; }
     }
 
-    internal void Go(Place to) { place = to; openApp = null; CloseAi(); homeScroll = 0; places[(int)to].IsChecked = true; if (search.Text != "") search.Text = ""; Draw(true); }
-    internal void OpenApp(StoreApp a) { homeScroll = scroll?.VerticalOffset ?? 0; openApp = (a.IsPhone ? "phone " : "pc ") + a.Id; Draw(true); }
+    internal void Go(Place to) { place = to; openApp = wanted = null; CloseAi(); homeScroll = 0; places[(int)to].IsChecked = true; if (search.Text != "") search.Text = ""; Draw(true); }
+    internal void OpenApp(StoreApp a) { wanted = null; homeScroll = scroll?.VerticalOffset ?? 0; openApp = (a.IsPhone ? "phone " : "pc ") + a.Id; Draw(true); }
+    /// <summary>For another program: the page of this app. When the list is not here yet, or older than the app, the page opens as soon as the list comes. An app that the store doesn't have shows the store.</summary>
+    internal void GoApp(string id) { Dismiss(); Go(Place.Apps); wanted = id; _ = store.Refresh(); Arrive(); }
+    void Arrive()
+    {
+        if (wanted == null) return; var a = store.Apps?.Find(x => x.Id == wanted) ?? store.PhoneApps.Find(x => x.Id == wanted);
+        if (a != null) OpenApp(a); else if (!store.Loading && !store.Offline) wanted = null;
+    }
     void Back() { openApp = null; Draw(true); scroll?.ScrollToVerticalOffset(homeScroll); }
 
     StoreApp? Current() => openApp == null ? null : (openApp[1] == 'h' ? store.PhoneApps : store.Apps ?? []).Find(a => openApp.EndsWith(" " + a.Id, StringComparison.Ordinal));
@@ -143,6 +150,9 @@ sealed partial class MainWindow : Window
         UIElement body = aiPage != null ? aiPage : place == Place.Account ? AccountPage() : place == Place.Settings ? SettingsPage() : store.Offline && !store.Loading && store.Apps == null || store.Offline && !store.Loading && place == Place.Apps && openApp == null ? OfflinePage() : store.Apps == null ? WaitingPage() : a != null ? AppPage(a) : place == Place.Updates ? UpdatesPage() : AppsPage();
         scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, Focusable = false }; scroll.SetResourceReference(StyleProperty, "Over"); page.Content = scroll;
         if (offset > 0) { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
+#if TEST
+        Hooks.Page = openApp ?? (store.Apps == null ? "no list" : place.ToString());
+#endif
         if (!string.IsNullOrEmpty(focused)) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Find(page, focused!)?.Focus()));
     }
     static Control? Find(DependencyObject o, string name)
