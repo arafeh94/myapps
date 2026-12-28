@@ -143,9 +143,9 @@ static class Shortcut
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
     }
 
-    public static void Create(string name, string exe)
+    public static void Create(string name, string exe, string? icon = null)
     {
-        var link = (IShellLink)new ShellLink(); link.SetPath(exe); link.SetWorkingDirectory(Path.GetDirectoryName(exe)!);
+        var link = (IShellLink)new ShellLink(); link.SetPath(exe); link.SetWorkingDirectory(Path.GetDirectoryName(exe)!); if (icon != null) link.SetIconLocation(icon, 0);
         Directory.CreateDirectory(Places.StartMenu);
         var clean = string.Concat(name.Split(Path.GetInvalidFileNameChars())).Trim(' ', '.');
         ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(Path.Combine(Places.StartMenu, (clean == "" ? Path.GetFileNameWithoutExtension(exe) : clean) + ".lnk"), true);

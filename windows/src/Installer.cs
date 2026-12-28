@@ -28,11 +28,17 @@ static class Installer
             for (var i = 0; ; i++)
                 try { File.Delete(Places.Exe); File.Move(next, Places.Exe); break; }
                 catch (Exception e) when (i < 30 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(100); }
-            Shortcut.Create("My Apps", Places.Exe); Register(); Settings.Load().ApplyStartup();
+            Shortcut.Create("My Apps", Places.Exe, Picture()); Register(); Settings.Load().ApplyStartup();
         }
         using (Process.Start(new ProcessStartInfo(Places.Exe, args.Contains("--background") ? "--background" : "") { UseShellExecute = false, WorkingDirectory = Places.Home })) { }
     }
 
+    /// <summary>The taskbar keeps the picture of a program that it has seen, also after the program has another one. It is asked for by its file, so another picture needs a file with another name.</summary>
+    static string? Picture()
+    {
+        var file = Path.Combine(Places.Home, "tiles.ico"); try { using var from = Assembly.GetExecutingAssembly().GetManifestResourceStream("tiles.ico")!; using var to = File.Create(file); from.CopyTo(to); return file; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write(e); return File.Exists(file) ? file : null; }
+    }
     static void Register()
     {
         var v = Installing.Read(Places.Exe); using var k = Registry.CurrentUser.CreateSubKey(Places.UninstallKey + @"\MyApps");
