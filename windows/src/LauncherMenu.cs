@@ -79,7 +79,7 @@ sealed class LauncherMenu : Window
     public void Open()
     {
         if (open || ended) return; Warm(); open = true; var mine = ++turn; var back = leaving; leaving = false; moving = true; IsHitTestVisible = true; LostAt = null;
-        if (!back) { if (stale) Draw(); Now(); Fit(); Stand(); Unseen(true); slide.Put(Slides ? 0 : 1); Show(); face.Show(); }
+        if (!back) { if (stale) Draw(); Now(); Fit(); Stand(); Unseen(true); slide.Put(Slides ? 0 : 1); face.Greet(); Show(); face.Show(); }
 #if !TEST
         Activate();
 #endif
@@ -238,7 +238,7 @@ sealed class LauncherMenu : Window
     FrameworkElement Tile(Entry e, bool recent)
     {
         var ready = Ready(e); var name = Ui.Words(e.Name, 12); name.HorizontalAlignment = HorizontalAlignment.Center;
-        var b = new Button { Width = 90, Height = 64, Padding = new Thickness(5, 10, 5, 0), Content = Ui.Stack(Marked(Sign(e), ready), name.At(0, 5)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "Tile"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
+        var b = new Button { Width = 90, Height = 64, Padding = new Thickness(1, 10, 1, 0), Content = Ui.Stack(Marked(Sign(e), ready), name.At(0, 5)) }.Named(e.Name + (ready ? ", update ready" : "")); b.SetResourceReference(StyleProperty, "Tile"); b.Click += (_, _) => Go(e); Right(b, e, recent ? () => apps.NotRecent(e) : null); if (recent) last.Add((b, e, ready)); return b;
     }
     void Right(Button b, Entry e, Action? forget) => AppMenu.On(b, e.Name, () => AppMenu.Of(store, apps, e, () => Go(e), a => ToWindow(w => { w.Go(Place.Updates); _ = store.Install(a); }), a => ToWindow(w => w.AskUninstall(a)), () => { apps.Remove(e); Leave(); }, () => apps.Hide(e), forget, list: "Recent"));
 
@@ -297,11 +297,16 @@ sealed class PersonWindow : Window
     /// <summary>The first letter of the first name that there is.</summary>
     internal static string Letter(params string[] names) => names.Select(n => n.Trim()).FirstOrDefault(n => n != "") is { } n ? n.Substring(0, char.IsSurrogatePair(n, 0) ? 2 : 1).ToUpper(System.Globalization.CultureInfo.CurrentCulture) : "";
 
+    readonly TextBlock? letter; readonly string own = "";
+    /// <summary>The first letter of the name in the My Apps account, while signed in: the same as in the title bar. Windows may know another name.</summary>
+    public static Func<string?>? Account;
+    public void Greet() { if (letter != null) letter.Text = Account?.Invoke() is { Length: > 0 } a ? a : own; }
+
     public PersonWindow()
     {
         Title = "My Apps person"; Width = Height = 74; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true; Background = Brushes.Transparent; ShowActivated = false; ShowInTaskbar = false; Topmost = true; IsHitTestVisible = false; Focusable = false; WindowStartupLocation = WindowStartupLocation.Manual; Left = -20000; Top = 0; FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         var (name, picture) = Person(); var inner = new Border { CornerRadius = new CornerRadius(32), Margin = new Thickness(3) }; if (picture != null) inner.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
-        else { inner.Background = new SolidColorBrush(Color.FromRgb(0x72, 0x62, 0xCA)); inner.Child = new TextBlock { Text = name, FontSize = 25, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; }
+        else { inner.Background = new SolidColorBrush(Color.FromRgb(0x72, 0x62, 0xCA)); inner.Child = letter = new TextBlock { Text = own = name, FontSize = 25, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; }
         Content = new Border { Width = 70, Height = 70, CornerRadius = new CornerRadius(35), Background = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)), Child = inner };
         SourceInitialized += (_, _) => { var h = new WindowInteropHelper(this).Handle; SetLong(h, -20, (IntPtr)((long)GetLong(h, -20) | 0x08000000 | 0x80 | 0x20)); }; // it never takes the keyboard or a click
     }

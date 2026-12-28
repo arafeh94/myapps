@@ -82,7 +82,7 @@ sealed class StoreProgram : Application
         else { menu?.End(); menu = null; button!.Dispose(); button = null; }
     }
     /// <summary>One menu for as long as the button is there: it is only shown and hidden.</summary>
-    LauncherMenu Menu() { if (menu != null) return menu; menu = new LauncherMenu(store, apps, null) { OpenWindow = then => { Show(); then(window!); } }; menu.Going += () => { if (button != null) button.Open = false; }; return menu; }
+    LauncherMenu Menu() { if (menu != null) return menu; PersonWindow.Account = () => account.SignedIn ? account.Initial : null; menu = new LauncherMenu(store, apps, null) { OpenWindow = then => { Show(); then(window!); } }; menu.Going += () => { if (button != null) button.Open = false; }; return menu; }
     void OpenMenu() { var m = Menu(); m.At = button?.Anchor; button!.Open = true; m.Open(); }
     /// <summary>Gives back what is not needed now. With the button there the menu stays ready: brought back from the disk it would open slowly.</summary>
     void Rested() { if (button == null) Native.GiveBackMemory(); }
