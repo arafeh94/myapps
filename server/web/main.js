@@ -46,7 +46,7 @@ async function load() {
     await Promise.all(Object.keys(PLATFORMS).map(async p => {
       const r = await fetch(`/api/apps?platform=${p}`); if (!r.ok) throw new Error(r.status);
       for (const a of (await r.json()).apps) {
-        for (const r of a.releases) r.page = /^get=(https:\/\/\S+)$/m.exec(r.signed?.includes('\ninstall=package\n') ? r.signed : '')?.[1] ?? (r.signed?.includes('\ninstall=package\n') ? '/get' : undefined); // it comes from its own page, or only My Apps can install it
+        for (const r of a.releases) r.page = /^get=(https:\/\/\S+)$/m.exec(r.signed?.includes('\ninstall=package\n') ? r.signed : '')?.[1] ?? (r.signed?.includes('\ninstall=package\n') ? `/get?app=${a.package}` : undefined); // it comes from its own page, or only My Apps can install it
         const old = all.get(a.package) || { ...a, on: {}, shots: {} }; old.on[p] = a.releases; old.shots[p] = a.screenshots; all.set(a.package, old);
       }
     }));
@@ -70,9 +70,11 @@ function filters() {
     h('div', { class: 'plats desk', role: 'group', 'aria-label': 'Works on' }, Object.entries(PLATFORMS).map(([p, n]) => press('platform', p, icon(p), n)))));
 }
 
+/** The app someone wanted when they came to the page with the store: the store opens on it. */
+const wanted = () => location.pathname === '/get' && apps?.find(a => a.package === new URLSearchParams(location.search).get('app') && has(a).includes('windows'));
 function getButton(p, cls = '') {
   const store = apps?.find(a => a.package === STORE), r = store && last(store, p);
-  return r ? link(`/get/${p}`, { class: `pill ${cls}` }, `Download for ${PLATFORMS[p]}`) : h('span', { class: 'pill off' }, `${PLATFORMS[p]}: coming soon`);
+  return r ? link(`/get/${p}${p === 'windows' && wanted() ? `/${wanted().package}` : ''}`, { class: `pill ${cls}` }, `Download for ${PLATFORMS[p]}`) : h('span', { class: 'pill off' }, `${PLATFORMS[p]}: coming soon`);
 }
 function hero() {
   const r = last(apps.find(a => a.package === STORE) || { on: {} }, here || 'android');
@@ -117,8 +119,8 @@ function getPage() {
   const store = apps.find(a => a.package === STORE) || { on: {} };
   const way = (p, art, steps) => { const r = last(store, p); return h('section', { class: 'way' }, h('div', { class: 'art' }, art), h('div', { class: 'in' }, h('h2', {}, icon(p), PLATFORMS[p], h('span', {}, r ? size(r.size) : '')), h('ol', { class: 'steps' }, steps.map(s => h('li', {}, s))), getButton(p))); };
   const ways = { android: way('android', phone ? h('div', { class: 'tower' }) : code('/get/android', ''), [phone ? 'Tap Download' : 'Scan the code with your phone', 'Open the file when it has downloaded', 'Allow your browser to install apps, if asked']),
-    windows: way('windows', h('img', { src: '/web/laptop.svg', alt: '', width: 300, height: 268 }), ['Download the installer on that PC', 'Open it. If Windows warns you, choose More info', 'Choose Run anyway. My Apps opens by itself']) };
-  return h('div', { class: 'wide get' }, h('h1', {}, 'Get My Apps'), h('p', { class: 'muted' }, 'Free for anyone. No account needed.'), h('div', { class: 'pair' }, ways.android, ways.windows), h('p', { class: 'muted' }, 'After this, My Apps updates itself.'), h('div', { class: 'end' }));
+    windows: way('windows', h('img', { src: '/web/laptop.svg', alt: '', width: 300, height: 268 }), ['Download the installer on that PC', 'Open it. If Windows warns you, choose More info', wanted() ? `Choose Run anyway. My Apps opens on ${wanted().name}` : 'Choose Run anyway. My Apps opens by itself']) };
+  return h('div', { class: 'wide get' }, h('h1', {}, 'Get My Apps'), h('p', { class: 'muted' }, wanted() ? `${wanted().name} installs from My Apps. Free, no account needed.` : 'Free for anyone. No account needed.'), h('div', { class: 'pair' }, ways.android, ways.windows), h('p', { class: 'muted' }, 'After this, My Apps updates itself.'), h('div', { class: 'end' }));
 }
 
 const say = (title, text, ...more) => h('div', { class: 'empty' }, h('div', { class: 'tower gone' }), h('h2', {}, title), h('p', { class: 'muted' }, text), ...more);
@@ -142,7 +144,7 @@ function draw() {
 function go(path) { history.pushState(null, '', path); draw(); scrollTo(0, 0); }
 document.addEventListener('click', e => {
   const l = e.target.closest?.('a'); if (!l || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || l.origin !== location.origin) return;
-  if (l.pathname === '/' || l.pathname === '/get' || l.pathname.startsWith('/app/')) { e.preventDefault(); if (l.pathname === '/') chosen.search = ''; go(l.pathname); main.focus({ preventScroll: true }); }
+  if (l.pathname === '/' || l.pathname === '/get' || l.pathname.startsWith('/app/')) { e.preventDefault(); if (l.pathname === '/') chosen.search = ''; go(l.pathname + (l.pathname === '/get' ? l.search : '')); main.focus({ preventScroll: true }); }
 });
 addEventListener('popstate', draw);
 draw(); load();

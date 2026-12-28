@@ -30,7 +30,7 @@ static class Installer
                 catch (Exception e) when (i < 30 && e is (IOException or UnauthorizedAccessException)) { Thread.Sleep(100); }
             Shortcut.Create("My Apps", Places.Exe, Picture()); Register(); Settings.Load().ApplyStartup();
         }
-        using (Process.Start(new ProcessStartInfo(Places.Exe, args.Contains("--background") ? "--background" : Program.PageIn(args) is { } page ? "--app " + page : "") { UseShellExecute = false, WorkingDirectory = Places.Home })) { }
+        using (Process.Start(new ProcessStartInfo(Places.Exe, args.Contains("--background") ? "--background" : (Program.PageIn(args) ?? Program.PageOf(Me)) is { } page ? "--app " + page : "") { UseShellExecute = false, WorkingDirectory = Places.Home })) { }
     }
 
     /// <summary>The taskbar keeps the picture of a program that it has seen, also after the program has another one. It is asked for by its file, so another picture needs a file with another name.</summary>

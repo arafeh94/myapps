@@ -54,12 +54,12 @@ export function createApp({ db, filesDir, log = console.error, cacheMs = 0 }) {
     }))).filter(Boolean);
   }
 
-  async function sendFile(req, res, p, name) {
-    need(PACKAGE.test(p) && FILE.test(name), 'Not found', 404);
+  async function sendFile(req, res, p, name, wanted) {
+    need(PACKAGE.test(p) && FILE.test(name) && (!wanted || PACKAGE.test(wanted)), 'Not found', 404);
     let info; try { info = await stat(file(p, name)); } catch { throw new Refused(404, 'Not found'); }
     const ext = name.split('.').pop(), picture = ext === 'png';
     res.writeHead(200, { 'content-type': TYPES[ext] || 'application/octet-stream', 'content-length': info.size,
-      'cache-control': 'public, max-age=31536000, immutable', ...(!picture && { 'content-disposition': `attachment; filename="${p}-${name}"` }) });
+      'cache-control': 'public, max-age=31536000, immutable', ...(!picture && { 'content-disposition': `attachment; filename="${wanted ? `MyApps-for-${wanted}.${ext}` : `${p}-${name}`}"` }) });
     if (req.method === 'HEAD') return res.end();
     await pipeline(createReadStream(file(p, name)), res);
   }
@@ -82,10 +82,11 @@ export function createApp({ db, filesDir, log = console.error, cacheMs = 0 }) {
       if (get && url.pathname === '/api/apps') return json(200, { apps: await cachedApps(platformOf(url.searchParams.get('platform'))) });
       if (get && (['/', '/get'].includes(url.pathname) || (parts[0] === 'app' && parts.length === 2 && PACKAGE.test(parts[1])))) return await sendWeb(req, res, 'index.html');
       if (get && parts[0] === 'web' && parts.length === 2 && WEB_FILE.test(parts[1])) return await sendWeb(req, res, parts[1]);
-      if (get && parts[0] === 'files' && parts.length === 3) return await sendFile(req, res, parts[1], parts[2]);
-      if (get && parts[0] === 'get' && parts.length === 2) { // /get/android: the link a new device opens once
+      if (get && parts[0] === 'files' && parts.length === 3) return await sendFile(req, res, parts[1], parts[2], url.searchParams.get('for'));
+      // /get/android: the link a new device opens once. /get/windows/com.arafeh.crew: the store, which then opens on that app's page: Windows' installer reads it from its own file name.
+      if (get && parts[0] === 'get' && (parts.length === 2 || (parts.length === 3 && parts[1] === 'windows' && PACKAGE.test(parts[2])))) {
         const last = await db.latest(STORE_PACKAGE, platformOf(parts[1])); need(last, 'My Apps is not published yet', 404);
-        res.writeHead(302, { location: `/files/${STORE_PACKAGE}/${last.file}` }); return res.end();
+        res.writeHead(302, { location: `/files/${STORE_PACKAGE}/${last.file}${parts[2] ? `?for=${parts[2]}` : ''}` }); return res.end();
       }
       throw new Refused(404, 'Not found');
     } catch (e) {

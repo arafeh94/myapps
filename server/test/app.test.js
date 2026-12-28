@@ -96,6 +96,12 @@ test('visitors can only read', async () => {
       assert.equal((await fetch(base + p, { method, body: '{}', redirect: 'manual' })).status, 404, `${method} ${p}`);
 });
 
+test('a download of the store can carry the app that is wanted', async () => {
+  const f = `${base}/files/${P}/icon.png`;
+  for (const bad of ['a%22b', '..%2fx', 'crew']) assert.equal((await fetch(`${f}?for=${bad}`)).status, 404, bad);
+  for (const u of ['/get/windows/x', '/get/windows/com.arafeh.crew/x', '/get/android/com.arafeh.crew']) assert.equal((await fetch(base + u, { redirect: 'manual' })).status, 404, u);
+});
+
 test('the web version is served, and only its own files', async () => {
   for (const p of ['/', '/get', `/app/${P}`]) { const r = await fetch(base + p); assert.equal(r.status, 200, p); assert.match(r.headers.get('content-type'), /text\/html/); assert.match(r.headers.get('content-security-policy'), /script-src 'self'/); }
   for (const f of ['main.js', 'style.css', 'qrcode.mjs', 'inter.woff2', 'tower-light.svg', 'tower-dark.svg', 'laptop.svg', 'stack.svg', 'icon.png']) assert.equal((await fetch(`${base}/web/${f}`)).status, 200, f);

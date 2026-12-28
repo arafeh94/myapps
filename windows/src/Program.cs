@@ -15,6 +15,8 @@ static class Program
 {
     /// <summary>`--app com.arafeh.karo`: the app whose page is wanted. Any program can write this, so anything that isn't a plain package name counts as not said.</summary>
     internal static string? PageIn(string[] args) { var i = Array.IndexOf(args, "--app") + 1; return i > 0 && i < args.Length && Regex.IsMatch(args[i], @"\A[A-Za-z0-9._]{1,100}\z") ? args[i] : null; }
+    /// <summary>"MyApps-for-com.arafeh.crew (1).exe": the website names the download after the app that someone wanted. The number is the browser's.</summary>
+    internal static string? PageOf(string file) => Regex.Match(Path.GetFileName(file), @"-for-([A-Za-z0-9._]{1,100}?) ?(\(\d+\))?\.exe\z", RegexOptions.IgnoreCase) is { Success: true } m ? m.Groups[1].Value : null;
 
     [STAThread]
     static int Main(string[] args)
