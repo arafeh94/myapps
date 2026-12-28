@@ -39,6 +39,8 @@ sealed class LocalApp
     [DataMember] public string ListedAs = "";
     /// <summary>How long it was in front, in seconds, as Windows counts it.</summary>
     [DataMember] public long Used;
+    /// <summary>When it was opened last, as Windows notes it, or the first day there is.</summary>
+    [DataMember] public DateTime Last;
     /// <summary>A command window with something set up, such as the many prompts of Visual Studio. The search finds it; the lists leave it out.</summary>
     public bool Prompt => Arguments != "" && Regex.IsMatch(Target, @"\\(cmd|powershell|pwsh)\.exe$", RegexOptions.IgnoreCase);
     /// <summary>The file with its icon, or empty.</summary>
@@ -91,8 +93,9 @@ static class Sorting
     static string Whole(string path) { foreach (var (id, folder) in known) if (path.StartsWith(id, StringComparison.OrdinalIgnoreCase)) return folder + path.Substring(id.Length); return path; }
 
     /// <param name="used">Seconds in front, by the name or program Windows wrote down.</param>
-    public static List<LocalApp> Sort(IEnumerable<StartItem> items, IReadOnlyDictionary<string, long> used, IReadOnlyList<ListedApp> listed)
+    public static List<LocalApp> Sort(IEnumerable<StartItem> items, IReadOnlyDictionary<string, long> used, IReadOnlyList<ListedApp> listed, IReadOnlyDictionary<string, DateTime>? opened = null)
     {
+        var last = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase); foreach (var u in opened ?? new Dictionary<string, DateTime>()) { var k = Whole(u.Key); if (!last.TryGetValue(k, out var t) || u.Value > t) last[k] = u.Value; }
         var times = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase); foreach (var u in used) { var k = Whole(u.Key); times[k] = (times.TryGetValue(k, out var t) ? t : 0) + u.Value; }
         var all = new List<LocalApp>(); var apps = items.Where(IsApp).ToList();
         // A page that a browser shows as an app is not the browser, and must never lead to removing it.
@@ -100,9 +103,9 @@ static class Sorting
         foreach (var i in apps)
         {
             // With arguments it is another door into a program, and the time belongs to the program's own entry.
-            long time = 0; if (!times.TryGetValue(Whole(i.Id), out time) && i.Arguments == "" && i.Target != "") times.TryGetValue(i.Target, out time);
+            long time = 0; if (!times.TryGetValue(Whole(i.Id), out time) && i.Arguments == "" && i.Target != "") times.TryGetValue(i.Target, out time); if (!last.TryGetValue(Whole(i.Id), out var when) && i.Arguments == "" && i.Target != "") last.TryGetValue(i.Target, out when);
             var on = i.Folder != "" ? null : listed.FirstOrDefault(l => Fits(l, i)); if (on != null && Borrows(i, on)) on = null; var package = i.Folder.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) >= 0;
-            all.Add(new LocalApp { Id = i.Id, Name = Regex.Replace(i.Name.Trim(), @"\s+", " "), Target = i.Target, Arguments = i.Arguments, Folder = i.Folder, Group = GroupOf(i), Used = time, Listed = on != null || package, ListedAs = on?.Name ?? "", Size = on?.Size ?? 0, Version = on?.Version ?? (package ? PackageVersion(i.Folder) : "") });
+            all.Add(new LocalApp { Id = i.Id, Name = Regex.Replace(i.Name.Trim(), @"\s+", " "), Target = i.Target, Arguments = i.Arguments, Folder = i.Folder, Group = GroupOf(i), Used = time, Last = when, Listed = on != null || package, ListedAs = on?.Name ?? "", Size = on?.Size ?? 0, Version = on?.Version ?? (package ? PackageVersion(i.Folder) : "") });
         }
         // The same name twice looks like a mistake: the one that is used stays.
         return all.GroupBy(a => a.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).GroupBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.OrderByDescending(a => a.Used).ThenBy(a => a.Arguments.Length).First()).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -137,7 +140,7 @@ sealed class LocalApps
     {
         try { using var s = File.OpenRead(FilePath); Apps = (List<LocalApp>)new DataContractJsonSerializer(typeof(List<LocalApp>)).ReadObject(s); shown = Mark(Apps); } catch (Exception e) when (e is IOException or SerializationException or UnauthorizedAccessException or InvalidCastException) { }
     }
-    static string Mark(List<LocalApp> l) => string.Join("\n", l.Select(a => $"{a.Id}|{a.Name}|{a.Group}|{a.Version}|{a.Icon}|{a.Listed}|{a.ListedAs}|{a.Used / 600}"));
+    static string Mark(List<LocalApp> l) => string.Join("\n", l.Select(a => $"{a.Id}|{a.Name}|{a.Group}|{a.Version}|{a.Icon}|{a.Listed}|{a.ListedAs}|{a.Used / 600}|{a.Last.Ticks / TimeSpan.TicksPerMinute}"));
 
     /// <summary>Looks again, when the last look is not from just now.</summary>
     public void Look(double seconds = 10) { if (looking) again = true; else if (DateTime.UtcNow - looked > TimeSpan.FromSeconds(seconds)) _ = Renew(); }
@@ -171,7 +174,7 @@ sealed class LocalApps
 #if TEST
         // A test must not depend on this PC, and must not open anything of it.
         var given = Path.Combine(Environment.GetEnvironmentVariable("MYAPPS_TEST_ROOT")!, "start.txt"); var real = Environment.GetEnvironmentVariable("MYAPPS_TEST_APPS") == "real";
-        if (!real) return File.Exists(given) ? Sorting.Sort(File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 5).Select(l => new StartItem(l[0], l[1], l[2], l[3], l[4])), File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 6).ToDictionary(l => l[0], l => long.Parse(l[5])), Listed()) : [];
+        if (!real) return File.Exists(given) ? Sorting.Sort(File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 5).Select(l => new StartItem(l[0], l[1], l[2], l[3], l[4])), File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 6).ToDictionary(l => l[0], l => long.Parse("0" + l[5])), Listed(), File.ReadAllLines(given).Select(l => l.Split('|')).Where(l => l.Length >= 7).ToDictionary(l => l[0], l => DateTime.UtcNow.AddMinutes(-int.Parse(l[6])))) : [];
 #endif
         var items = new List<StartItem>(); var from = new Dictionary<string, IShellItem2>(StringComparer.OrdinalIgnoreCase);
         foreach (var i in Items())
@@ -179,7 +182,7 @@ sealed class LocalApps
             var id = Say(i, idKey) ?? ""; var parsing = Name(i, 0x80018001) ?? ""; if (parsing != "") id = parsing;
             items.Add(new StartItem(id, Name(i, 0) ?? "", Say(i, targetKey) ?? "", Say(i, argumentsKey) ?? "", Say(i, folderKey) ?? "")); from[id] = i;
         }
-        var list = Sorting.Sort(items, Used(), Listed()); Directory.CreateDirectory(IconFolder);
+        var list = Sorting.Sort(items, Used(out var opened), Listed(), opened); Directory.CreateDirectory(IconFolder);
         foreach (var a in list)
         {
             var file = a.Target.Length > 3 && a.Target[1] == ':' && File.Exists(a.Target); var stamp = file ? File.GetLastWriteTimeUtc(a.Target).Ticks.ToString() : a.Folder;
@@ -192,14 +195,16 @@ sealed class LocalApps
     }
     static bool Sorts(string target) => target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Windows counts for every app how long it was in front, whoever opened it. It stays on this PC.</summary>
-    static Dictionary<string, long> Used()
+    /// <summary>Windows counts for every app how long it was in front and when it was opened last, whoever opened it. It stays on this PC.</summary>
+    static Dictionary<string, long> Used(out Dictionary<string, DateTime> opened)
     {
+        opened = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var d = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count"); if (k == null) return d;
         foreach (var n in k.GetValueNames()) if (k.GetValue(n) is byte[] { Length: >= 16 } b)
         {
-            var name = string.Concat(n.Select(c => c is >= 'a' and <= 'z' ? (char)((c - 'a' + 13) % 26 + 'a') : c is >= 'A' and <= 'Z' ? (char)((c - 'A' + 13) % 26 + 'A') : c)); var t = BitConverter.ToInt32(b, 12) / 1000; if (t > 0 && !name.StartsWith("UEME", StringComparison.Ordinal)) d[name] = t;
+            var name = string.Concat(n.Select(c => c is >= 'a' and <= 'z' ? (char)((c - 'a' + 13) % 26 + 'a') : c is >= 'A' and <= 'Z' ? (char)((c - 'A' + 13) % 26 + 'A') : c)); var t = BitConverter.ToInt32(b, 12) / 1000; if (name.StartsWith("UEME", StringComparison.Ordinal)) continue; if (t > 0) d[name] = t;
+            if (b.Length >= 68 && BitConverter.ToInt64(b, 60) is > 0 and var at && at < DateTime.UtcNow.ToFileTimeUtc()) opened[name] = DateTime.FromFileTimeUtc(at);
         }
         return d;
     }

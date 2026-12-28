@@ -36,13 +36,20 @@ sealed class AppMark
 }
 
 [DataContract]
+sealed class Opening
+{
+    [DataMember] public string Key = "";
+    [DataMember] public DateTime At;
+}
+
+[DataContract]
 sealed class Settings
 {
     [DataMember] public bool AutoUpdate = true;
     [DataMember] public bool StartWithWindows = true;
     [DataMember] public bool Tell;
     [DataMember] public DateTime CheckedAt;
-    /// <summary>The button next to Start, and what its menu shows.</summary>
+    /// <summary>The button in the corner of the taskbar, and what its menu shows.</summary>
     [DataMember] public bool TaskButton;
     [DataMember] public bool MenuMine = true;
     [DataMember] public bool MenuPinned = true;
@@ -54,6 +61,12 @@ sealed class Settings
     /// <summary>What does not show on this PC: single apps, and whole groups with everything that comes into them later.</summary>
     [DataMember] public List<AppMark> Hidden = [];
     [DataMember] public List<string> HiddenGroups = [];
+    /// <summary>Taken out of "Recent" for good, also when it is used again.</summary>
+    [DataMember] public List<AppMark> NotRecent = [];
+    /// <summary>When My Apps opened something itself. Windows notes the others, not these.</summary>
+    [DataMember] public List<Opening> Opened = [];
+    /// <summary>What else the menu shows and how: the last opened apps, and lists instead of icons.</summary>
+    [DataMember] public bool MenuRecent = true, MenuList;
     /// <summary>The key of <see cref="Launcher.Orders"/>, or empty while nobody chose.</summary>
     [DataMember] public string Sort = "";
     /// <summary>Taken out of "Often used" only.</summary>
@@ -69,11 +82,11 @@ sealed class Settings
     [DataMember] public List<AiApp> AiApps = [];
 
     static string FilePath => Path.Combine(Places.Data, "settings.json");
-    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuPinned = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; NotOften = []; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
+    [OnDeserializing] void Defaults(StreamingContext c) { AutoUpdate = StartWithWindows = MenuMine = MenuPinned = MenuStore = true; Told = []; Pins = []; Hidden = []; HiddenGroups = []; NotOften = []; NotRecent = []; Opened = []; MenuRecent = true; Sort = ""; AiModel = ""; AiLimit = 200; AiApps = []; }
 
     public static Settings Load()
     {
-        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; v.Pins ??= []; v.Hidden ??= []; v.HiddenGroups ??= []; v.NotOften ??= []; v.Sort ??= ""; if (!v.PinsChosen) { v.Pins = []; v.PinsChosen = true; } return v; }
+        try { using var s = File.OpenRead(FilePath); var v = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(s); v.Told ??= []; v.AiModel ??= ""; v.AiApps ??= []; v.Pins ??= []; v.Hidden ??= []; v.HiddenGroups ??= []; v.NotOften ??= []; v.NotRecent ??= []; v.Opened ??= []; v.Sort ??= ""; if (!v.PinsChosen) { v.Pins = []; v.PinsChosen = true; } return v; }
         catch (Exception e) when (e is IOException or SerializationException or UnauthorizedAccessException) { return new Settings(); }
     }
 
@@ -89,7 +102,7 @@ sealed class Settings
         Saved?.Invoke();
     }
 
-    /// <summary>With the button next to Start too, or it would be gone after every restart.</summary>
+    /// <summary>With the button on the taskbar too, or it would be gone after every restart.</summary>
     public void ApplyStartup()
     {
         using var run = Registry.CurrentUser.CreateSubKey(Places.RunKey);

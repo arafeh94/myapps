@@ -37,7 +37,7 @@ static class Ui
         var g = new Grid(); foreach (var w in widths.Split(' ')) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w == "*" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         for (var i = 0; i < children.Length; i++) if (children[i] != null) g.Children.Add(children[i]!.Cell(i)); return g;
     }
-    public static Border Box(UIElement child, double padding = 18) => new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(padding), BorderThickness = new Thickness(1), Child = child }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Line);
+    public static Border Box(UIElement child, double padding = 18) => new Border { CornerRadius = new CornerRadius(16), Padding = new Thickness(padding), Child = child }.Colour(Border.BackgroundProperty, Theme.Card);
     public static Rectangle Rule() => new Rectangle { Height = 1, SnapsToDevicePixels = true }.Colour(Shape.FillProperty, Theme.Line);
 
     public static Button Button(string text, string style, Action click, string? name = null, double height = 0)
@@ -50,13 +50,30 @@ static class Ui
     static readonly Dictionary<string, Geometry> shapes = new Dictionary<string, string>
     {
         ["find"] = "M12,7 A5.5,5.5 0 1 1 1,7 A5.5,5.5 0 1 1 12,7 M10.5,11 L15,15.5", ["back"] = "M7,0 L0,7 L7,14", ["updates"] = "M8,0 V12 M2,6.5 L8,12.5 L14,6.5 M1,17 H15", ["settings"] = "M0,4 H18 M0,13 H18",
-        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
+        ["min"] = "M0,0 H10", ["max"] = "M0,0 H10 V10 H0 Z", ["restore"] = "M0,2.5 H7.5 V10 H0 Z M2.5,2.5 V0 H10 V7.5 H7.5", ["close"] = "M0,0 L10,10 M10,0 L0,10", ["more"] = "M0,0 L6,6 L0,12", ["down"] = "M0,0 L5,5 L10,0", ["up"] = "M0,5 L5,0 L10,5", ["chosen"] = "M0,5 L5,10 L14,0", ["bag"] = "M1,6 H17 V18 H1 Z M5.5,6 V4 A3.5,3.5 0 0 1 12.5,4 V6", ["list"] = "M0,0 H16 M0,6 H16 M0,12 H16", ["desk"] = "M0,0 H16 V16 H0 Z M4,0 V16 M0,11 H16", ["doc"] = "M1,0 H9 L14,5 V17 H1 Z M9,0 V5 H14", ["folder"] = "M0,0 H6 L8,3 H16 V14 H0 Z", ["picture"] = "M0,0 H16 V14 H0 Z M0,12 L5,7 L9,11 L12,9 L16,13", ["music"] = "M5,12 V2 L15,0 V10 M5,12 A2.4,2.4 0 1 1 0.2,12 A2.4,2.4 0 1 1 5,12 M15,10 A2.4,2.4 0 1 1 10.2,10 A2.4,2.4 0 1 1 15,10", ["video"] = "M0,0 H16 V14 H0 Z M5.5,3.5 L11.5,7 L5.5,10.5 Z", ["pc"] = "M0,0 H16 V11 H0 Z M4,15 H12", ["tick"] = "M0,3.5 L3.5,7 L9.5,0",
     }.ToDictionary(x => x.Key, x => Geometry.Parse(x.Value));
     /// <summary>A line drawing in the colour of the text around it.</summary>
     public static Path Line(string shape, double thick = 2.2)
     {
         var p = new Path { Data = shapes[shape], StrokeThickness = thick, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         p.SetBinding(Shape.StrokeProperty, new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self }); return p;
+    }
+
+    static T Inked<T>(T s) where T : Shape { s.SetBinding(Shape.FillProperty, new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self }); return s; }
+    /// <summary>Four small tiles: the apps.</summary>
+    public static UIElement AppsArt(double size)
+    {
+        var g = new Grid { Width = size, Height = size }; var one = Math.Round(size * .43); foreach (var (x, y) in new[] { (0, 0), (1, 0), (0, 1), (1, 1) }) g.Children.Add(Inked(new Rectangle { Width = one, Height = one, RadiusX = 2, RadiusY = 2, HorizontalAlignment = x == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right, VerticalAlignment = y == 0 ? VerticalAlignment.Top : VerticalAlignment.Bottom })); return g;
+    }
+    public static UIElement SettingsArt()
+    {
+        var c = new Canvas { Width = 18, Height = 17 }; c.Children.Add(Line("settings", 2)); foreach (var (y, x) in new[] { (4, 9), (13, 3) }) { var k = Inked(new Ellipse { Width = 7, Height = 7 }); Canvas.SetLeft(k, x); Canvas.SetTop(k, y - 3.5); c.Children.Add(k); } return c;
+    }
+    /// <summary>A number in a round mark.</summary>
+    public static Border Count(int n)
+    {
+        var t = Words(n > 99 ? "99" : n.ToString(), 11, Theme.OnAccent, true); t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center;
+        return new Border { MinWidth = 18, Height = 18, CornerRadius = new CornerRadius(9), Padding = new Thickness(4, 0, 4, 1), VerticalAlignment = VerticalAlignment.Center, Child = t }.Colour(Border.BackgroundProperty, Theme.Alert);
     }
 
     public static Border Tick()
@@ -100,6 +117,19 @@ static class Ui
         Border? back = null; var top = new Border { CornerRadius = round }; Show(path, width, i => { var b = new ImageBrush(i) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality); top.Background = b; back!.Background = null; }, () => back!.Background = behind);
         back = new Border { CornerRadius = round, Background = behind, Child = top, SnapsToDevicePixels = true }; return back;
     }
+    static readonly Dictionary<string, Color> edges = [];
+    /// <summary>
+    /// The picture of an app without its frame: it lies on its own colour, which goes on over the whole card. <paramref name="known"/> gets that colour, at once when the picture was there before.
+    /// </summary>
+    public static Border Art(StoreApp a, AlignmentX side, Action<Color> known)
+    {
+        var top = new Border { IsHitTestVisible = false }; if (a.Banner == null) { known(Theme.ColorOf(a)); return top; } var had = edges.TryGetValue(a.Banner, out var c); if (had) known(c);
+        Show(a.Banner, 1000, i =>
+        {
+            var b = new ImageBrush(i) { Stretch = Stretch.Uniform, AlignmentX = side }; RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality); top.Background = b; if (had) return;
+            var s = new FormatConvertedBitmap((BitmapSource)i, PixelFormats.Bgr32, null, 0); var p = new byte[4]; s.CopyPixels(new Int32Rect(1, s.PixelHeight / 2, 1, 1), p, 4, 0); known(edges[a.Banner] = Color.FromRgb(p[2], p[1], p[0]));
+        }, () => { if (!had) known(Theme.ColorOf(a)); }); return top;
+    }
     public static Border Icon(StoreApp a, double size) { var b = Picture(a.Icon, new SolidColorBrush(Theme.ColorOf(a)), new CornerRadius(size * .21), 256); b.Width = b.Height = size; b.VerticalAlignment = VerticalAlignment.Center; return b; }
     /// <summary>The icon of an app from this PC; when it has none, its first letter.</summary>
     public static FrameworkElement Icon(LocalApp a, double size)
@@ -122,9 +152,9 @@ static class Ui
 }
 
 /// <summary>Equal columns, as many as fit; a row is as high as its highest child.</summary>
-sealed class Tiles(double least, double gap, double down = -1) : Panel
+sealed class Tiles(double least, double gap, double down = -1, int most = int.MaxValue) : Panel
 {
-    (int Count, double Width) Split(double w) { if (double.IsInfinity(w)) w = least; var n = Math.Max(1, (int)((w + gap) / (least + gap))); return (n, Math.Max(0, Math.Floor((w - gap * (n - 1)) / n))); } // whole widths, or an edge can fall between two pixels
+    (int Count, double Width) Split(double w) { if (double.IsInfinity(w)) w = least; var n = Math.Max(1, Math.Min(most, (int)((w + gap) / (least + gap)))); return (n, Math.Max(0, Math.Floor((w - gap * (n - 1)) / n))); } // whole widths, or an edge can fall between two pixels
     double Lay(double width, bool arrange)
     {
         var (n, w) = Split(width); double y = 0;

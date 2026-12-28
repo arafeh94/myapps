@@ -98,6 +98,14 @@ try:
     server = subprocess.Popen(["node", str(HERE / "server.mjs"), str(work)], stdout=subprocess.PIPE, text=True); at = json.loads(server.stdout.readline())
     env["MYAPPS_TEST_SERVER"], env["MYAPPS_TEST_CONTROL"] = at["server"], at["control"]
 
+    # Two wallpapers, a dark and a light one; the blur stands in for the one Windows makes on a real screen.
+    from PIL import ImageFilter; walls = work / "walls"; walls.mkdir(); env["MYAPPS_TEST_WALLS"] = str(walls)
+    for name, own, top, low in (("dark", "01 Lavender night.png", (43, 29, 87), (150, 120, 170)), ("light", "04 Sage morning.png", (250, 246, 235), (150, 190, 225))):
+        p = Path.home() / "Designs/calm-wallpapers/png" / own
+        if p.exists(): i = Image.open(p).convert("RGB").resize((1600, 900), Image.LANCZOS)
+        else: i = Image.new("RGB", (1, 2)); i.putpixel((0, 0), top); i.putpixel((0, 1), low); i = i.resize((1600, 900), Image.BICUBIC)
+        i.save(walls / f"{name}.png"); i.filter(ImageFilter.GaussianBlur(46)).save(walls / f"{name}-blur.png")
+
     codes = work / "codes"; codes.mkdir(); t = store("unit", codes); check("unit tests", t.count("ok") == 5, t); print("  ", [l for l in t.splitlines() if "packages" in l][0])
     if (jsqr := os.environ.get("JSQR")): # the folder of the npm package jsqr
         print(run(["node", HERE / "read-codes.cjs", jsqr, codes]).strip()); passed += 1
@@ -196,9 +204,10 @@ try:
     t = store("tick"); check("no updates while someone is at the PC", f"busy {B},{S}" in t, t); check("no updates when switched off", f"off {B},{S}" in t, t); check("updates while nobody is there, but not an open app", f"idle {B}\n" in t and "said" not in t, t)
 
     # Every app of the PC, pins and the menu. The list is made up, and what would be opened is only written down.
-    t = store("launcher-unit", work); check("which entries are apps, and where the button goes", t.count("ok ") == 2, t)
+    t = store("launcher-unit", work); check("which entries are apps, and where the button goes", t.count("ok ") == 6, t); print("  ", [l for l in t.splitlines() if "contrast" in l][0])
     (root / "start.txt").write_text("\n".join([f"alpha|Alpha one|{alpha}||", r"word|Word|C:\W\word.exe|||900", r"chrome|Chrome|C:\C\chrome.exe|||300", r"Paint_mapw9x6gtp3hc!App|Paint|||C:\Program Files\WindowsApps\Paint_1.2.0.0_x64__mapw9x6gtp3hc", r"zorb|Zorb|C:\Z\zorb.exe||", r"prompt|Prompt for X|C:\Windows\System32\cmd.exe|/k x.bat|", r"un|Uninstall Zorb|C:\Z\unins000.exe||"]))
     t = store("launcher"); check("one click, pins, hiding, details, search and the menu", t.count("ok ") == 12 and "keyboard True" in t, t); (root / "shown.txt").unlink()
+    kept = (root / "start.txt").read_text(); t = store("recent"); check("the last opened apps, removed for good, without games, and nobody waits for a movement", t.count("ok ") == 8, t); (root / "start.txt").write_text(kept); (root / "shown.txt").unlink(); (root / "Local/MyApps/settings.json").unlink(missing_ok=True)
 
     # Uninstall
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY + r"\Run") as k: winreg.SetValueEx(k, "Alpha", 0, 1, f'"{alpha}" --background'); winreg.SetValueEx(k, "Other", 0, 1, '"C:\\Other\\Other.exe"')
@@ -258,6 +267,10 @@ try:
     ask(clip, "open"); wait("without an app it is the account, as before", lambda: on() == "Account"); signal("Quit"); wait("closed", lambda: not started(me)); here.unlink(); tell("offline")
     ask(clip, f"page {X}"); wait("without a connection the last list still has it", lambda: on() == f"store {X}"); signal("Quit"); wait("closed once more", lambda: not started(me)); here.unlink(); [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]
     ask(clip, f"page {X}"); wait("without a connection it says so", lambda: on() == "no list"); time.sleep(1); tell("online"); ask(clip, f"page {X}"); wait("and the page comes with the connection", lambda: on() == f"store {X}"); tell("drop", p=X)
+    # ClipVault opens the page of Retouch, a folder app that is not here: from closed, from the launcher, and from another app's page
+    R = "com.arafeh.retouch"; d = work / "retouch"; d.mkdir(); shutil.copy(sample("Retouch", "1.0.0"), d); (d / "lib").mkdir(); (d / "lib/a.dll").write_text("x"); publish(R, "Retouch", d, "folder", "Retouch/Retouch.exe"); signal("Quit"); wait("closed before the link to Retouch", lambda: not started(me)); here.unlink(missing_ok=True)
+    ask(clip, f"page {R}"); wait("the link to Retouch opens its page while My Apps is closed", lambda: on() == f"store {R}"); signal("Quit"); wait("closed again", lambda: not started(me)); here.unlink(); subprocess.Popen([str(me)], env=env); wait("the launcher shows", lambda: on() == "Home"); ask(clip, f"page {R}"); wait("the link opens its page from the launcher", lambda: on() == f"store {R}")
+    ask(clip, f"page {S}"); wait("another page", lambda: on() == f"store {S}"); ask(clip, f"page {R}"); wait("and from another page", lambda: on() == f"store {R}"); tell("drop", p=R)
     first = started(me); do("uninstall", C); tell("drop", p=C)
 
     start(newer, "--background"); wait("a newer download replaces it", lambda: value(r"\Uninstall\MyApps", "DisplayVersion") == "1.1" and me.read_bytes() == newer.read_bytes() and started(me) and started(me) != first)

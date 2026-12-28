@@ -87,6 +87,21 @@ sealed class Launcher
         return All.Where(e => !IsHidden(e) && Has(e)).OrderBy(e => e.Own == null).ThenBy(e => !Begins(e.Name)).ThenByDescending(e => e.Here?.Used ?? 0).ToList();
     }
 
+    // The last opened apps are for the menu. What was removed stays away, and games never come by themselves: other people see this screen.
+    static bool Me(Entry e) => e.Own?.IsStore == true || e.Here is { } h && h.Target.EndsWith(@"\MyApps\MyApps.exe", StringComparison.OrdinalIgnoreCase); // nobody goes back to the menu they are in
+    static bool Game(Entry e) => e.Here?.Group == "Games" || e.Own?.Category == "Games";
+    public DateTime LastOf(Entry e) { var mine = store.Settings.Opened.Find(o => o.Key == e.Key)?.At ?? default; return e.Here is { } h && h.Last > mine ? h.Last : mine; }
+    public List<Entry> Recent => All.Where(e => LastOf(e) != default && !Me(e) && Shown(e) && !Marked(store.Settings.NotRecent, e) && (!Game(e) || IsPinned(e))).OrderByDescending(LastOf).Take(4).ToList();
+    public void NotRecent(Entry e) { if (!Marked(store.Settings.NotRecent, e)) store.Settings.NotRecent.Add(Mark(e)); Keep(); }
+    public void RecentAgain(AppMark m) { store.Settings.NotRecent.Remove(m); Keep(); }
+    void Note(Entry e) { var l = store.Settings.Opened; l.RemoveAll(o => o.Key == e.Key); l.Insert(0, new Opening { Key = e.Key, At = DateTime.UtcNow }); if (l.Count > 20) l.RemoveRange(20, l.Count - 20); Keep(); }
+    /// <summary>How long ago, in a few words.</summary>
+    public static string Ago(DateTime at, DateTime now)
+    {
+        var gone = now - at; var days = (now.ToLocalTime().Date - at.ToLocalTime().Date).Days; if (gone < TimeSpan.FromMinutes(1)) return "Just now"; if (gone < TimeSpan.FromHours(1)) return $"{(int)gone.TotalMinutes} min ago";
+        if (days == 0 || gone < TimeSpan.FromHours(4)) return (int)gone.TotalHours == 1 ? "1 hour ago" : $"{(int)gone.TotalHours} hours ago"; return days == 1 ? "Yesterday" : days < 14 ? $"{days} days ago" : Model.Day(at);
+    }
+
     // Pins are for the menu, stay on this PC, and are only ever made by the person.
     public List<Entry> PinnedApps => store.Settings.Pins.Select(Find).Where(e => e != null && !IsHidden(e)).Select(e => e!).ToList();
     /// <summary>False while the pinned apps are still to be found.</summary>
@@ -98,8 +113,8 @@ sealed class Launcher
     public async void Open(Entry e)
     {
         if (opened.TryGetValue(e.Key, out var t) && DateTime.UtcNow - t < TimeSpan.FromMilliseconds(900)) return; opened[e.Key] = DateTime.UtcNow;
-        if (e.Own != null) { store.Open(e.Own); return; }
-        if (!await LocalApps.Open(e.Here!)) { Said?.Invoke($"{e.Name} did not open."); list.Look(0); }
+        if (e.Own != null) { store.Open(e.Own); Note(e); return; }
+        var open = LocalApps.Open(e.Here!); Note(e); if (!await open) { Said?.Invoke($"{e.Name} did not open."); list.Look(0); }
     }
     public void Remove(Entry e) => Said?.Invoke(!LocalApps.Remove(e.Here!) ? "Windows' list of apps did not open." : e.Here!.Family != "" ? $"Windows asks before it removes {e.Name}." : $"Choose {(e.Here.ListedAs != "" ? e.Here.ListedAs : e.Name)} in Windows' list of apps.");
 }

@@ -128,7 +128,7 @@ static partial class Hooks
     {
         const string C = "com.arafeh.clipvault", F = "com.stackfall.game", X = "com.arafeh.crew";
         Is(await s.Refresh(), true, "the lists"); await AiRules(s, text); var v = s.Settings;
-        async Task Shot(FrameworkElement e, string name) { foreach (var dark in new[] { false, true }) { Theme.Use(dark); await Task.Delay(350); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(e, Path.Combine(folder, name + (dark ? "-dark" : "-light") + ".png")); } Theme.Use(false); foreach (var c in All(e).OfType<ButtonBase>().Where(c => c.Focusable && c.IsVisible && string.IsNullOrEmpty(AutomationProperties.GetName(c)) && c.Name == "")) throw new Exception($"{name}: a button without a name"); await Task.Delay(50); }
+        async Task Shot(FrameworkElement e, string name) { foreach (var dark in new[] { false, true }) { Wall(dark); await Task.Delay(350); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(e, Path.Combine(folder, name + (dark ? "-dark" : "-light") + ".png")); } Wall(false); foreach (var c in All(e).OfType<ButtonBase>().Where(c => c.Focusable && c.IsVisible && string.IsNullOrEmpty(AutomationProperties.GetName(c)) && c.Name == "")) throw new Exception($"{name}: a button without a name"); await Task.Delay(50); }
         bool See(DependencyObject w, string t) => All(w).OfType<TextBlock>().Any(b => b.Text == t && b.IsVisible); string Said(DependencyObject w) => string.Join(" | ", All(w).OfType<TextBlock>().Where(b => b.IsVisible).Select(b => b.Text));
         async Task Seen(DependencyObject w, string t) { try { await Until(t, () => See(w, t)); } catch (Exception e) { throw new Exception(e.Message + "\n" + Said(w)); } }
 

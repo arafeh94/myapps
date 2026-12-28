@@ -15,10 +15,9 @@ using Microsoft.Win32;
 namespace MyApps;
 
 /// <summary>
-/// The My Apps button next to Start. Windows has no way to put a button there, so this is a small window of our own that lies over an
+/// The My Apps button in the corner of the taskbar. Windows has no way to put a button there, so this is a small window of our own that lies over an
 /// empty place of the taskbar and follows it. Nothing of Windows is changed: it only asks, as a screen reader does, where the buttons
-/// are. With Start in the middle it stands left of Start, where nothing else is. With Start at the left there is no room beside it, so
-/// it stands after the last app. When there is no room at all, or the taskbar is hidden or covered, it is not there.
+/// are. It stands in the left corner. When Start, Widgets or apps are there, it stands beside them. When there is no room at all, or the taskbar is hidden or covered, it is not there.
 /// </summary>
 sealed class TaskButton : IDisposable
 {
@@ -46,10 +45,8 @@ sealed class TaskButton : IDisposable
     internal static Rect? Place(Rect bar, Rect start, IReadOnlyList<Rect> taken, double end, double width)
     {
         if (start.IsEmpty || bar.IsEmpty || start.Width < 1) return null;
-        bool Free(Rect r) => r.Left >= bar.Left && r.Right <= end && !taken.Concat([start]).Any(t => !t.IsEmpty && t.Left < r.Right - 1 && t.Right > r.Left + 1);
-        var beside = new Rect(start.Left - width, bar.Top, width, bar.Height); if (Free(beside)) return beside;
-        var last = taken.Where(t => !t.IsEmpty && t.Left < end).Select(t => t.Right).DefaultIfEmpty(start.Right).Max(); var after = new Rect(Math.Max(last, start.Right), bar.Top, width, bar.Height);
-        return after.Right <= end - width / 2 ? after : null; // a little air before the clock, or the next app would jump over it
+        var x = bar.Left; foreach (var t in taken.Concat([start]).Where(t => !t.IsEmpty && t.Left < end).OrderBy(t => t.Left)) if (t.Left < x + width - 1 && t.Right > x + 1) x = t.Right; // beside what Windows has in the corner, never over it
+        return x + width <= end - (x > bar.Left ? width / 2 : 0) ? new Rect(x, bar.Top, width, bar.Height) : null; // a little air before the clock, or the next app would jump over it
     }
 
     readonly Dispatcher ui = Dispatcher.CurrentDispatcher; readonly Action click; readonly AutoResetEvent wake = new(false); readonly Thread watch; readonly Happened hear; readonly IntPtr hook;
@@ -57,8 +54,8 @@ sealed class TaskButton : IDisposable
 
     /// <summary>The place of the button on the screen in pixels, or null while it is not there.</summary>
     public Rect? Where => now;
-    /// <summary>The middle of Start or the button, and the top of the taskbar: where the menu belongs.</summary>
-    public (double Middle, double Top)? Anchor { get; private set; }
+    /// <summary>The left of the button and the top of the taskbar: where the menu belongs.</summary>
+    public (double Left, double Top)? Anchor { get; private set; }
 
     public TaskButton(Action click)
     {
@@ -70,7 +67,7 @@ sealed class TaskButton : IDisposable
         all.MouseEnter += (_, _) => { over = true; Paint(); }; all.MouseLeave += (_, _) => { over = down = false; Paint(); };
         all.MouseLeftButtonDown += (_, _) => { down = true; Paint(); }; all.MouseLeftButtonUp += (_, _) => { if (!down) return; down = false; Paint(); this.click(); };
         window.SourceInitialized += (_, _) => { mine = new WindowInteropHelper(window).Handle; SetLong(mine, -20, (IntPtr)((long)GetLong(mine, -20) | 0x08000000 | 0x80)); }; // it never takes the keyboard, and is not in Alt + Tab
-        window.Show(); Paint(); SystemEvents.UserPreferenceChanged += Repaint;
+        window.Show(); Paint(); Theme.Changed += Paint; SystemEvents.UserPreferenceChanged += Repaint;
         hear = (_, _, _, _, _, _, _) => wake.Set(); hook = SetWinEventHook(3, 3, IntPtr.Zero, hear, 0, 0, 0); // another window came to the front: the taskbar may be over us now
         watch = new Thread(Watch) { IsBackground = true, Name = "Taskbar" }; watch.Start();
     }
@@ -82,12 +79,12 @@ sealed class TaskButton : IDisposable
     void Paint()
     {
         var light = LightBar; var strength = down ? .5 : open || over ? 1 : 0; back.Background = new SolidColorBrush(Color.FromArgb((byte)((light ? 0xB0 : 0x18) * strength), 255, 255, 255));
-        line.Background = open ? new SolidColorBrush(light ? Color.FromRgb(0x0F, 0x6C, 0xBD) : Color.FromRgb(0x60, 0xCD, 0xFF)) : null;
+        line.Background = open ? new SolidColorBrush(light ? Color.FromRgb(0x0F, 0x6C, 0xBD) : Theme.Of(Theme.Accent)) : null;
     }
 
     public void Dispose()
     {
-        stopped = true; wake.Set(); UnhookWinEvent(hook); SystemEvents.UserPreferenceChanged -= Repaint; window.Close(); GC.KeepAlive(hear);
+        stopped = true; wake.Set(); UnhookWinEvent(hook); SystemEvents.UserPreferenceChanged -= Repaint; Theme.Changed -= Paint; window.Close(); GC.KeepAlive(hear);
     }
 
     // From here on in its own thread: a taskbar that answers slowly must not hold up the window.
@@ -101,7 +98,7 @@ sealed class TaskButton : IDisposable
         while (!stopped)
         {
             Rect? to = null; try { to = Look(); } catch (Exception e) { start = null; if (e.Message != problem) Log.Write(problem = e.Message); } // Explorer started again, or is busy. Nothing here may stop the app.
-            var a = to is { } p ? (startAt.Left + startAt.Width / 2, p.Top) : ((double, double)?)null;
+            var a = to is { } p ? (p.Left, p.Top) : ((double, double)?)null;
             if (to != shown || a != anchor) { shown = to; anchor = a; ui.BeginInvoke(DispatcherPriority.Send, new Action(() => Put(to, a))); }
             else if (to is { } r && RootAt(r.Left + r.Width / 2, r.Top + r.Height / 2) is var at && at != mine && at == bar) ui.BeginInvoke(DispatcherPriority.Send, new Action(() => { if (!stopped) SetWindowPos(mine, (IntPtr)(-1), 0, 0, 0, 0, 0x13); }));
             wake.WaitOne(100);

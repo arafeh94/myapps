@@ -67,7 +67,7 @@ sealed class StoreProgram : Application
     /// <summary>Without a window. While apps may ask the AI somebody has to answer them, also when My Apps doesn't start with Windows.</summary>
     bool Stays => store.Settings.StartWithWindows || ai.On || button != null;
 
-    /// <summary>The button next to Start comes and goes with its switch in Settings.</summary>
+    /// <summary>The button in the corner comes and goes with its switch in Settings.</summary>
     void Button()
     {
         var want = store.Settings.TaskButton && TaskButton.Possible;
@@ -79,7 +79,7 @@ sealed class StoreProgram : Application
     void Menu()
     {
         if (menu != null) { menu.Leave(); return; }
-        menu = new LauncherMenu(store, apps, button?.Anchor) { OpenWindow = then => { Show(); then(window!); } }; menu.Closed += (_, _) => { menu = null; if (button != null) button.Open = false; if (window == null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); }; button!.Open = true; menu.Show();
+        var m = menu = new LauncherMenu(store, apps, button?.Anchor) { OpenWindow = then => { Show(); then(window!); } }; m.Going += () => { if (menu == m) menu = null; if (button != null && menu == null) button.Open = false; }; m.Closed += (_, _) => { if (menu == null && window == null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Native.GiveBackMemory)); }; button!.Open = true; menu.Show();
 #if !TEST
         menu.Activate();
 #endif

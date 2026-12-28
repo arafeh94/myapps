@@ -32,7 +32,7 @@ static class AppMenu
         };
     }
 
-    /// <summary>The same choices for the window and for the menu next to Start; what only one of them has is null in the other.</summary>
+    /// <summary>The same choices for the window and for the menu on the taskbar; what only one of them has is null in the other.</summary>
     public static List<Choice> Of(Store store, Launcher apps, Entry e, Action open, Action<StoreApp> update, Action<StoreApp> ask, Action remove, Action hide, Action? forget = null, Action? details = null)
     {
         var l = new List<Choice> { new("Open", $"Open {e.Name}", open) }; var a = e.Own; var free = a == null || store.WorkOf(a) == null;

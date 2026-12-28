@@ -49,15 +49,15 @@ sealed partial class MainWindow
         var list = new StackPanel(); KeyboardNavigation.SetDirectionalNavigation(list, KeyboardNavigationMode.Cycle); Button? first = null;
         foreach (var o in p.Options())
         {
-            var on = o.Key == p.Chosen; var colour = on ? Theme.OnTonal : Theme.Text; var words = Ui.Stack(Ui.Words(o.Name, 15, colour, true), o.Note == "" ? null : Ui.Words(o.Note, 13, on ? Theme.OnTonal : Theme.Muted).At(0, 1)); words.VerticalAlignment = VerticalAlignment.Center;
-            var b = new Button { Content = Ui.Columns("* auto", words, on ? Ui.Line("chosen").At(12) : null), Height = o.Note == "" ? 44 : 56, Tag = on ? "chosen" : null }.Named(o.Note == "" ? o.Name : $"{o.Name}, {o.Note}"); AutomationProperties.SetItemStatus(b, on ? "Chosen" : "");
+            var on = o.Key == p.Chosen; var colour = on ? Theme.OnTonal : Theme.Text; var words = Ui.Stack(Ui.Words(o.Name, 14.5, colour, on), o.Note == "" ? null : Ui.Words(o.Note, 13, on ? Theme.OnTonal : Theme.Muted).At(0, 1)); words.VerticalAlignment = VerticalAlignment.Center;
+            var b = new Button { Content = Ui.Columns("* auto", words, on ? Ui.Line("chosen", 2).Colour(System.Windows.Shapes.Shape.StrokeProperty, Theme.Accent).At(12) : null), Height = o.Note == "" ? 44 : 56, Tag = on ? "chosen" : null }.Named(o.Note == "" ? o.Name : $"{o.Name}, {o.Note}"); AutomationProperties.SetItemStatus(b, on ? "Chosen" : "");
             b.SetResourceReference(StyleProperty, "Option"); b.Click += (_, _) => { Dismiss(); if (!on) p.Picked(o); }; list.Children.Add(b); if (on || first == null) first = b;
         }
         if (first == null) return;
         var notes = list.Children.Cast<Button>().Any(b => b.Height > 44); var at = p.TransformToAncestor(top).TransformBounds(new Rect(p.RenderSize)); var full = list.Children.Cast<Button>().Sum(b => b.Height) + 14; double under = top.ActualHeight - at.Bottom - 19, over = at.Top - 19; var down = full <= under || under >= Math.Min(200, over);
         var scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = list, Focusable = false }; scroller.SetResourceReference(StyleProperty, "Over");
         var width = notes ? 280d : p.Options().Any(o => o.Name.Length > 8) ? 240 : Math.Max(160, at.Width); var height = Math.Min(full, Math.Min(340, down ? under : over)); if (height >= full) scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        var card = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(6), Child = scroller, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(Math.Max(8, at.Right - width), down ? at.Bottom + 7 : at.Top - 7 - height, 0, 0) }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Edge);
+        var card = new Border { Width = width, Height = height, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(6), Child = scroller, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(Math.Max(8, at.Right - width), down ? at.Bottom + 7 : at.Top - 7 - height, 0, 0) }.Colour(Border.BackgroundProperty, Theme.Popup).Colour(Border.BorderBrushProperty, Theme.Edge);
         Over(card, Brushes.Transparent, first, false); p.IsOpen = true; SizeChangedEventHandler moved = (_, _) => Dismiss(); top.SizeChanged += moved; dismissed = () => { top.SizeChanged -= moved; p.IsOpen = false; };
     }
 
@@ -72,8 +72,8 @@ sealed partial class MainWindow
 
         public AiView(MainWindow window)
         {
-            this.window = window; ai = window.ai; Margin = new Thickness(24, 20, 20, 24);
-            var back = Ui.Plain(Ui.Row(Ui.Line("back", 2.4), Ui.Words("Settings", 15, Theme.Accent, true).At(10)), "Back to Settings", () => window.Go(Place.Settings)).At(2, 4); back.HorizontalAlignment = HorizontalAlignment.Left; Children.Add(back); Children.Add(Ui.Heading("AI for apps", 28).At(0, 8, 0, 12));
+            this.window = window; ai = window.ai; Margin = new Thickness(0, 0, 28, 28);
+            var back = Ui.Plain(Ui.Row(Ui.Line("back", 2.4), Ui.Words("Settings", 15, Theme.Accent, true).At(10)), "Back to Settings", () => window.Go(Place.Settings)).At(2, 4); back.HorizontalAlignment = HorizontalAlignment.Left; Children.Add(back.At(2, 4, 0, 16));
             on = Switch("Let apps ask your AI", Ui.Stack(Ui.Words("Let apps ask your AI", 16, bold: true), Ui.Words("It only answers. It can't open your files or change anything.", 14, Theme.Muted, wrap: true)), 76, 22); Turned(on, yes => { ai.Turn(yes); if (yes) _ = ai.LoadPcs(); }); Children.Add(Ui.Box(on, 0));
 
             // Something is missing: one card says what, and has the button for it.
