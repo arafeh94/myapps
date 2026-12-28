@@ -218,10 +218,10 @@ sealed class LauncherMenu : Window
     {
         if (hello != null) hello.Text = Hello(DateTime.Now.Hour); foreach (var (b, e, ready) in last) b.Named(e.Name + (ready ? ", update ready" : "") + ", " + Launcher.Ago(apps.LastOf(e), DateTime.UtcNow));
     }
-    /// <summary>As high as the higher side needs, and the same in both views.</summary>
+    /// <summary>A fifth higher than the higher side needs, so there is room for more pins, and the same in both views.</summary>
     void Fit()
     {
-        body.Measure(new Size(Column, double.PositiveInfinity)); side.Measure(new Size(Wide - Column, double.PositiveInfinity)); var high = Math.Min(Math.Max(320, Room - 24 - Over), Math.Ceiling(Math.Max(body.DesiredSize.Height, side.DesiredSize.Height)) + Low); if (high != Height) Height = high;
+        body.Measure(new Size(Column, double.PositiveInfinity)); side.Measure(new Size(Wide - Column, double.PositiveInfinity)); var high = Math.Min(Math.Max(320, Room - 24 - Over), Math.Ceiling((Math.Max(body.DesiredSize.Height, side.DesiredSize.Height) + Low) * 1.2)); if (high != Height) Height = high;
     }
     /// <summary>How high the free part of the screen is. When more is in the menu, its left side scrolls.</summary>
 #if TEST
