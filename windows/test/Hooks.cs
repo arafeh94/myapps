@@ -60,7 +60,8 @@ static partial class Hooks
                 case "do": Drive(async (_, s) => await Do(s, args[3], args[4], text)); break;
                 case "tick": Drive(async (_, s) => await Ticks(s, text)); break;
                 case "account": Drive(async (a, s) => await AccountPages(a, s, args[3], text)); break;
-                case "shots": Drive(async (a, s) => await Shots(a, s, args[3], text)); break;
+                case "bar": Drive(async (_, s) => await BarUnit(s, new Launcher(s, new LocalApps()), text)); break;
+                case "shots": Drive(async (a, s) => await Shots(a, s, args[3], args[4], text)); break;
                 case "apps": Drive(async (_, _) => { var l = new LocalApps(); var t = System.Diagnostics.Stopwatch.StartNew(); await l.Renew(); text.AppendLine($"{l.Apps!.Count} apps in {t.ElapsedMilliseconds} ms"); foreach (var a in l.Apps) text.AppendLine($"{a.Group}|{a.Name}|{a.Target}|{a.Arguments}|{a.Id}|{a.Version}|{a.Listed}|{a.Used}|{a.Prompt}|{a.Size}|{a.Maker}"); }); break;
                 case "taskbar": Drive(async (_, s) => await OnTaskbar(s, args[3], text)); break;
                 case "edges": Drive(async (_, s) => await Edges(s, args[3], text)); break;
@@ -204,24 +205,38 @@ static partial class Hooks
     static async Task To(DependencyObject w, string name) { await Press(w, "Apps"); await Press(w, name); }
     static async Task Details(DependencyObject w, string app) { if (All(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == "Back")) await Press(w, "Back"); await Pick(await Right(w, app), "Details of " + app); }
 
-    static async Task Shots(Application app, Store s, string folder, StringBuilder text)
+    /// <summary>The screens of one part of the program: launcher, store, settings, menu or ring. run.py starts one of these for each, side by side.</summary>
+    static async Task Shots(Application app, Store s, string folder, string which, StringBuilder text)
     {
         var me = new Account(); var w = new MainWindow(s, me, new AiForApps(s, me, new RelayLink())); w.Show(); var view = (FrameworkElement)w; var names = new HashSet<string>();
         async Task Shot(string name) { await Task.Delay(350); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); Save(view, Path.Combine(folder, name + ".png")); foreach (var c in All(w).OfType<Control>().Where(c => c.Focusable && c.IsVisible && c is ButtonBase or TextBox && string.IsNullOrEmpty(AutomationProperties.GetName(c)))) names.Add($"{name}: {c}"); }
         string Starts(string with) => All(w).OfType<RadioButton>().Select(AutomationProperties.GetName).First(n => n.StartsWith(with));
-        Wall(false); await Slow(true); var loading = s.Refresh(); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded); Save(view, Path.Combine(folder, "loading-home.png")); await Press(w, "Store"); Save(view, Path.Combine(folder, "loading-light.png")); await loading; await Slow(false); await Task.Delay(2500); w.Width = 1600; w.Height = 900;
-        foreach (var dark in new[] { false, true })
+        bool launcher = which == "launcher", store = which == "store", settings = which == "settings", ring = which == "ring"; if (!(launcher || store || settings || ring || which == "menu")) throw new ArgumentException(which);
+        Wall(false); await Slow(true); var loading = s.Refresh(); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded); if (store) Save(view, Path.Combine(folder, "loading-home.png")); await Press(w, "Store"); if (store) Save(view, Path.Combine(folder, "loading-light.png")); await loading; await Slow(false); await Task.Delay(2500); w.Width = 1600; w.Height = 900;
+        if (!ring) foreach (var dark in new[] { false, true })
         {
-            var t = dark ? "-dark" : "-light"; Wall(dark); await To(w, Starts("All apps")); await Shot("home" + t); await Details(w, "ClipVault"); await Shot("details" + t); await Press(w, "Uninstall ClipVault"); await Shot("uninstall" + t); await Press(w, "Keep"); await Press(w, "Back");
+            var t = dark ? "-dark" : "-light"; Wall(dark); if (launcher)
+            {
+            await To(w, Starts("All apps")); await Shot("home" + t); await Details(w, "ClipVault"); await Shot("details" + t); await Press(w, "Uninstall ClipVault"); await Shot("uninstall" + t); await Press(w, "Keep"); await Press(w, "Back");
             var local = w.Apps.Sorted(Launcher.Everything).First(e => e.Own == null && e.Here!.Listed).Name; foreach (var n in new[] { "ClipVault", local }) { var m = await Right(w, n); await Task.Delay(300); Save((FrameworkElement)VisualTreeHelper.GetChild(m, 0), Path.Combine(folder, $"right-{(n == local ? "other" : "own")}{t}.png"), 2); m.IsOpen = false; } await Press(w, "Sort, " + w.Apps.Order.Name); await Shot("sort" + t); await Press(w, w.Apps.Order.Name); await Details(w, local); await Shot("details-other" + t); await Press(w, "Back"); await To(w, Starts("My apps")); await Shot("group" + t);
-            await Press(w, "Store"); await Shot("store" + t); await Press(w, "ClipVault"); await Shot("store-app" + t); await Press(w, "Older versions"); await Shot("store-older" + t); await Press(w, "Back"); await Press(w, "Stackfall"); await Shot("phone-app" + t); await Press(w, "Back"); await Press(w, "Get on phone"); await Shot("scan" + t); await Press(w, "Close");
-            await To(w, Starts("Updates")); await Shot("updates" + t); await Press(w, "Settings"); await Shot("settings" + t);
-            { var x = All(w).OfType<Button>().First(b => AutomationProperties.GetName(b) == "Close"); var key = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null); x.SetValue(key, true); await Task.Delay(300); foreach (var z in new[] { 1, 1.5, 1.75 }) Corner(w, z, Path.Combine(folder, $"corner-{z * 100:0}{t}.png")); x.ClearValue(key); } await To(w, Starts("Often used")); var used = w.Apps.In(Launcher.Often); Pointer(CardOf(w, $"Remove {used[1].Name} from Often used"), true); await Shot("often" + t); Pointer(CardOf(w, $"Remove {used[1].Name} from Often used"), false); await Press(w, $"Remove {used[1].Name} from Often used"); await Shot("often-removed" + t);
+            }
+            if (store) { await Press(w, "Store"); await Shot("store" + t); await Press(w, "ClipVault"); await Shot("store-app" + t); await Press(w, "Older versions"); await Shot("store-older" + t); await Press(w, "Back"); await Press(w, "Stackfall"); await Shot("phone-app" + t); await Press(w, "Back"); await Press(w, "Get on phone"); await Shot("scan" + t); await Press(w, "Close");
+            await To(w, Starts("Updates")); await Shot("updates" + t); }
+            if (settings) { await Press(w, "Settings"); await Shot("settings" + t); var x = All(w).OfType<Button>().First(b => AutomationProperties.GetName(b) == "Close"); var key = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null); x.SetValue(key, true); await Task.Delay(300); foreach (var z in new[] { 1, 1.5, 1.75 }) Corner(w, z, Path.Combine(folder, $"corner-{z * 100:0}{t}.png")); x.ClearValue(key); }
+            if (launcher)
+            {
+            await To(w, Starts("Often used")); var used = w.Apps.In(Launcher.Often); Pointer(CardOf(w, $"Remove {used[1].Name} from Often used"), true); await Shot("often" + t); Pointer(CardOf(w, $"Remove {used[1].Name} from Often used"), false); await Press(w, $"Remove {used[1].Name} from Often used"); await Shot("often-removed" + t);
             await Press(w, "Settings"); await Press(w, "What shows"); await Shot("shows-empty" + t); await Press(w, "Show Games"); foreach (var e in used.Skip(2).Where(e => e.Own == null).Take(2)) w.Apps.Hide(e); foreach (var e in w.Apps.In("Code").Take(3)) w.Apps.Pin(e, true); await Shot("shows" + t); All(w).OfType<ScrollViewer>().First(v => v.ScrollableHeight > 0 && All(v).OfType<ButtonBase>().Any(b => AutomationProperties.GetName(b) == "Show Games")).ScrollToBottom(); await Shot("shows-end" + t); await Press(w, "Hide an app"); await Shot("choose" + t); await Press(w, "Cancel"); await To(w, Starts("All apps")); await Shot("home-hidden" + t);
-            s.Settings.Hidden.Clear(); s.Settings.HiddenGroups.Clear(); w.Apps.OftenAgain();
-            var menu = new LauncherMenu(s, w.Apps, null); async Task Seen(string name) { await Task.Delay(400); Scene(menu, Path.Combine(folder, $"{name}{t}.png")); } menu.Open(); await Seen("menu"); { var m = await Right(menu, AutomationProperties.GetName(All(menu).OfType<Button>().Last(b => b.IsVisible && b.Width == 90))); await Task.Delay(300); Save((FrameworkElement)VisualTreeHelper.GetChild(m, 0), Path.Combine(folder, $"menu-right{t}.png"), 2); m.IsOpen = false; } var pins = s.Settings.Pins; s.Settings.Pins = []; s.Settings.Save(); await Seen("menu-empty"); s.Settings.Pins = pins; s.Settings.MenuRecent = true; s.Settings.Save(); await Seen("menu-recent"); s.Settings.MenuRecent = false; s.Settings.Save(); await Press(menu, "List"); await Seen("menu-list"); await Press(menu, All(menu).OfType<Button>().Select(AutomationProperties.GetName).First(n => n.EndsWith(", choose a letter"))); await Seen("menu-letters"); await Press(menu, "Icons"); All(menu).OfType<TextBox>().First().Text = "c"; await Seen("menu-search"); menu.Leave(); menu.End();
-            var toast = new Toast(s.Apps!.First(a => a.Name == "ClipVault"), () => { }); toast.Show(); await Task.Delay(300); Save(toast, Path.Combine(folder, $"message{t}.png")); toast.Close();
+            s.Settings.Hidden.Clear(); s.Settings.HiddenGroups.Clear(); w.Apps.OftenAgain(); await Until("the message is gone", () => !All(w).OfType<Button>().Any(b => b.IsVisible && AutomationProperties.GetName(b) == "Undo"));
+            }
+            if (which == "menu")
+            {
+            foreach (var e in w.Apps.In("Code").Take(3)) w.Apps.Pin(e, true); var menu = new LauncherMenu(s, w.Apps, null); async Task Seen(string name) { await Task.Delay(400); Scene(menu, Path.Combine(folder, $"{name}{t}.png")); } menu.Open(); await Seen("menu"); { var m = await Right(menu, AutomationProperties.GetName(All(menu).OfType<Button>().Last(b => b.IsVisible && b.Width == 90))); await Task.Delay(300); Save((FrameworkElement)VisualTreeHelper.GetChild(m, 0), Path.Combine(folder, $"menu-right{t}.png"), 2); m.IsOpen = false; } var pins = s.Settings.Pins; s.Settings.Pins = []; s.Settings.Save(); await Seen("menu-empty"); s.Settings.Pins = pins; s.Settings.MenuRecent = true; s.Settings.Save(); await Seen("menu-recent"); s.Settings.MenuRecent = false; s.Settings.Save(); await Press(menu, "List"); await Seen("menu-list"); await Press(menu, All(menu).OfType<Button>().Select(AutomationProperties.GetName).First(n => n.EndsWith(", choose a letter"))); await Seen("menu-letters"); await Press(menu, "Icons"); All(menu).OfType<TextBox>().First().Text = "c"; await Seen("menu-search"); menu.Leave(); menu.End();
+            }
+            if (store) { var toast = new Toast(s.Apps!.First(a => a.Name == "ClipVault"), () => { }); toast.Show(); await Task.Delay(300); Save(toast, Path.Combine(folder, $"message{t}.png")); toast.Close(); }
         }
+        if (settings)
+        {
         // The places on the left: each one selected, with the pointer over another one.
         var tabs = All(w).OfType<RadioButton>().Where(r => r.GroupName == "places" && AutomationProperties.GetName(r) is var n && (n is "Store" or "Settings" || n.StartsWith("Updates"))).ToArray(); var over = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
         foreach (var dark in new[] { false, true }) for (var i = 0; i < 3; i++)
@@ -235,11 +250,17 @@ static partial class Hooks
         var source = PresentationSource.FromVisual(w)!; Keyboard.Focus(nav); text.AppendLine($"focused {nav.IsKeyboardFocused}"); Is(Ring(), 0d, "no outline after a click");
         w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Tab) { RoutedEvent = Keyboard.PreviewKeyDownEvent }); if (nav.IsKeyboardFocused) Is(Ring(), 1d, "an outline with the keyboard"); await Shot("keyboard");
         w.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = Mouse.PreviewMouseDownEvent }); Is(Ring(), 0d, "and gone with the next click"); text.AppendLine("ok the outline is only for the keyboard");
+        }
         Wall(false);
+        if (launcher)
+        {
         w.Width = 740; w.Height = 520; await To(w, Starts("All apps")); await Shot("small-home"); await Details(w, "ClipVault"); await Shot("small-app"); await Press(w, "Store"); await Shot("small-store"); await Press(w, "Settings"); await Shot("small-settings"); w.Width = 1120; w.Height = 760;
         var box = All(w).OfType<TextBox>().First(); box.Text = "c"; await Shot("search"); box.Text = "stack"; await Shot("search-store"); box.Text = "zzz"; await Shot("search-none"); box.Text = "";
+        }
+        if (ring)
+        {
         // While it downloads: the test server sends slowly now.
-        await Slow(true); await Press(w, "Updates, " + s.Updates.Count + " ready"); await Shot("ring-0"); var clip = s.Apps!.First(a => a.Name == "ClipVault");
+        w.Width = 1120; w.Height = 760; await Slow(true); await Press(w, "Updates, " + s.Updates.Count + " ready"); await Shot("ring-0"); var clip = s.Apps!.First(a => a.Name == "ClipVault");
         async Task Frames(string name, int n) { for (var i = 1; i <= n; i++) { await Task.Delay(45); await app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render); Save(view, Path.Combine(folder, $"{name}-{i}.png")); } }
         async Task Stop() { await Press(w, "Stop ClipVault"); await Until("stopped", () => s.WorkOf(clip) == null); Is(s.StatusOf(clip), Status.UpdateReady, "still an update"); }
         async Task Again(string shot) { await Task.Delay(400); await Press(w, "Update ClipVault"); await Task.Delay(600); await Shot(shot); await Stop(); }
@@ -247,6 +268,7 @@ static partial class Hooks
         Wall(true); await Again("updating-dark"); Wall(false); await Press(w, "Store"); await Again("updating-store"); await To(w, Starts("All apps")); await Details(w, "ClipVault"); await Again("updating-app"); await Task.Delay(400);
         await Press(w, "Update ClipVault"); await Frames("ring-app", 8); await Until("installed", () => s.WorkOf(clip) == null); await Frames("ring-done", 7); Is(s.StatusOf(clip), Status.UpToDate, "updated"); await Shot("updated"); text.AppendLine("ok the ring"); while (s.Updates.Any(a => s.WorkOf(a) != null)) await Task.Delay(50); await Slow(false); w.Say("Close ClipVault, then try again."); await Shot("message-below");
         text.AppendLine("offline"); await Control("offline"); await s.Refresh(); await Shot("home-offline"); await Press(w, "Updates"); await Shot("updates-offline"); await Press(w, "Store"); await Shot("offline-light"); Wall(true); await Shot("offline-dark"); await Control("online"); await Press(w, "Try again"); while (s.Loading) await Task.Delay(50); Is(s.Offline, false, "back online"); Wall(false); await Shot("back-online");
+        }
         text.AppendLine(names.Count == 0 ? "ok every control has a name" : "NO NAME " + string.Join("; ", names)); w.Close();
     }
     static async Task Until(string what, Func<bool> f) { for (var i = 0; i < 200; i++) { if (f()) return; await Task.Delay(50); } throw new Exception("Waited for: " + what); }
