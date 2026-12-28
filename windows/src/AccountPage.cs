@@ -33,7 +33,7 @@ sealed partial class MainWindow
     }
     /// <summary>Set by the program: opens the sign-in window.</summary>
     internal Action? AskSignIn;
-    internal void GoAccount() { CloseAi(); place = Place.Account; openApp = null; if (search.Text != "") search.Text = ""; Draw(true); _ = account.Refresh(); }
+    internal void GoAccount() { CloseAi(); place = Place.Account; openApp = wanted = null; ClearSearch(); Draw(true); _ = account.Refresh(); }
 
     /// <summary>One thing at a time with the account; a problem is said at the bottom.</summary>
     async void Run(Func<Task> work)

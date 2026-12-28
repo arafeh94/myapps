@@ -24,7 +24,7 @@ sealed partial class MainWindow : Window
     readonly Border message; readonly TextBlock messageText; readonly DispatcherTimer messageTime = new() { Interval = TimeSpan.FromSeconds(8) };
     readonly Dictionary<string, List<Action>> live = [];
     internal Launcher Apps => apps;
-    Place place; string group = Launcher.Everything, category = "All"; string? openApp; ScrollViewer? scroll; IInputElement? before; const double Side = 228, Details = 360;
+    Place place; string group = Launcher.Everything, category = "All"; string? openApp; ScrollViewer? scroll; IInputElement? before; string? wanted; bool clearing; const double Side = 228, Details = 360;
 
     public MainWindow(Store store, Account account, AiForApps ai, Launcher? apps = null)
     {
@@ -43,7 +43,7 @@ sealed partial class MainWindow : Window
 
         crumb = Ui.Words("", 14); var where = Ui.Row(Ui.Words("My Apps", 14, Theme.Muted), Ui.Words("/", 14, Theme.Muted).At(8, 0, 8), crumb); where.VerticalAlignment = VerticalAlignment.Center;
         var path = new Border { Height = 34, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Padding = new Thickness(15, 0, 15, 1), Child = where }.Colour(Border.BackgroundProperty, Theme.Card).Colour(Border.BorderBrushProperty, Theme.Line);
-        search = Field("Search apps and the store", out var box); search.TextChanged += (_, _) => { if (!search.IsKeyboardFocusWithin && search.Text == "") return; if (place != Place.Home) { place = Place.Home; CloseAi(); } openApp = null; Draw(true); };
+        search = Field("Search apps and the store", out var box); search.TextChanged += (_, _) => { if (clearing || !search.IsKeyboardFocusWithin && search.Text == "") return; if (place != Place.Home) { place = Place.Home; CloseAi(); } openApp = wanted = null; Draw(true); };
         search.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && search.Text.Trim() != "") { OpenFirst(); e.Handled = true; } else if (e.Key == Key.Down) { (Find(page, _ => true))?.Focus(); e.Handled = true; } };
         var line = new Grid { Margin = new Thickness(16, 12, 16, 0) }; line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(.42, GridUnitType.Star), MinWidth = 250, MaxWidth = 356 }); line.Children.Add(path); line.Children.Add(box.At(12).Cell(1));
         aside = Ui.Words("", 14, Theme.Muted); aside.VerticalAlignment = VerticalAlignment.Center; var head = Ui.Columns("* auto", commands, aside.At(16)).At(16, 0, 16); head.Height = 56; commands.HorizontalAlignment = HorizontalAlignment.Left;
@@ -72,8 +72,8 @@ sealed partial class MainWindow : Window
             maximise.Content = Ui.Line(big ? "restore" : "max", 1.2); maximise.Named(big ? "Restore" : "Maximise");
         };
         PreviewKeyDown += Keys; Activated += (_, _) => { if (store.Apps != null && !store.Loading) store.ReadInstalled(); this.apps.Look(); };
-        this.apps.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; this.apps.Said += Say; Theme.Changed += Draw; // the store's own changes come through the launcher
-        Closed += (_, _) => { this.apps.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; this.apps.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
+        store.Changed += Arrive; this.apps.Changed += Draw; account.Changed += Draw; store.Progress += Tick; store.Said += Say; this.apps.Said += Say; Theme.Changed += Draw; // the store's own changes come through the launcher
+        Closed += (_, _) => { store.Changed -= Arrive; this.apps.Changed -= Draw; account.Changed -= Draw; store.Progress -= Tick; store.Said -= Say; this.apps.Said -= Say; Theme.Changed -= Draw; messageTime.Stop(); aiPage?.Dispose(); Ui.Forget(); };
         this.apps.Look(); Draw();
 #if TEST
         Hooks.Hide(this);
@@ -133,10 +133,19 @@ sealed partial class MainWindow : Window
     }
 
     bool Searching => place == Place.Home && search.Text.Trim() != "";
-    internal void Go(Place to) { place = to; openApp = null; CloseAi(); if (search.Text != "") search.Text = ""; Draw(true); }
+    internal void Go(Place to) { place = to; openApp = wanted = null; CloseAi(); ClearSearch(); Draw(true); }
+    /// <summary>Not as if the person had emptied it, which shows Home.</summary>
+    void ClearSearch() { clearing = true; search.Text = ""; clearing = false; }
     internal void GoGroup(string to) { group = to; Go(Place.Home); }
     /// <summary>Shows an app of the store with its details, wherever the window is now.</summary>
-    internal void OpenApp(StoreApp a) { if (place is Place.Settings or Place.Account) { place = Place.Store; CloseAi(); } openApp = (a.IsPhone ? "phone " : "store ") + a.Id; Draw(); FocusDetails(); }
+    internal void OpenApp(StoreApp a) { wanted = null; if (place is Place.Settings or Place.Account) { place = Place.Store; CloseAi(); } openApp = (a.IsPhone ? "phone " : "store ") + a.Id; Draw(); FocusDetails(); }
+    /// <summary>For another program: the page of this app. When the list is not here yet, or older than the app, the page opens as soon as the list comes. An app that the store doesn't have shows the store.</summary>
+    internal void GoApp(string id) { Dismiss(); Go(Place.Store); wanted = id; _ = store.Refresh(); Arrive(); }
+    void Arrive()
+    {
+        if (wanted == null) return; var a = store.Apps?.Find(x => x.Id == wanted) ?? store.PhoneApps.Find(x => x.Id == wanted);
+        if (a != null) OpenApp(a); else if (!store.Loading && !store.Offline) wanted = null;
+    }
     void OpenDetails(Entry e) { openApp = e.Key; Draw(); FocusDetails(); }
     void CloseDetails() { var name = Current() is { } a ? a.Name : Here()?.Name; openApp = null; Draw(); if (name != null) (Find(page, c => AutomationProperties.GetName(c) is var n && (n == "Details of " + name || n == name)))?.Focus(); }
     void FocusDetails() => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => { if (openApp != null && pane.Child is DependencyObject o) Find(o, _ => true)?.Focus(); }));
@@ -163,6 +172,9 @@ sealed partial class MainWindow : Window
         live.Clear(); Notice(); if (place == Place.Account && !account.SignedIn) place = Place.Home; if (place != Place.Settings) CloseAi(); if (place is Place.Settings or Place.Account) openApp = null;
         var n = store.Updates.Count; badge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed; badgeText.Text = n > 99 ? "99" : n.ToString(); places[1].Named(n > 0 ? $"Updates, {n} ready" : "Updates");
         DrawSide(); DrawWho(); DrawHead(); DrawDetails();
+#if TEST
+        Hooks.Page = openApp ?? (store.Apps == null ? "no list" : place.ToString());
+#endif
         if (aiPage != null && !fresh && page.Content == scroll && scroll?.Content == aiPage) { aiPage.Update(); return; } // changed where it is, never drawn again
         if (place == Place.Home) { DrawHome(fresh); scroll = home; if (page.Content != home) page.Content = home; }
         else

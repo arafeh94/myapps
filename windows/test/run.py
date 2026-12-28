@@ -249,7 +249,16 @@ try:
         try: return "devices" not in json.loads(urllib.request.urlopen(f"{env['MYAPPS_TEST_CLOUD_CONTROL']}/account?who=cat").read())
         except Exception as e: return False
     wait("a new device is told, and can be signed out from there", out)
-    (root / "play.txt").unlink(); signal("Quit"); wait("My Apps is closed", lambda: not started(me)); t = ask(clip, "sign-in", "cat", "Allow"); check("the app starts My Apps when it is not running", t == "cat Lee cat@example.com UpToDate 0" and started(me), t); check("and can open it", ask(clip, "open") == "opened"); first = started(me); do("uninstall", C); tell("drop", p=C)
+    (root / "play.txt").unlink(); signal("Quit"); wait("My Apps is closed", lambda: not started(me)); t = ask(clip, "sign-in", "cat", "Allow"); check("the app starts My Apps when it is not running", t == "cat Lee cat@example.com UpToDate 0" and started(me), t); check("and can open it", ask(clip, "open") == "opened")
+    # Another app opens the page of one app, also when My Apps has to start for it
+    here = root / "page.txt"; on = lambda: here.read_text() if here.exists() else ""; X = "com.test.wanted"; signal("Quit"); wait("My Apps is closed again", lambda: not started(me)); here.unlink(missing_ok=True)
+    check("an app asks for a page while My Apps is closed", ask(clip, f"page {S}") == "opened"); wait("My Apps starts on that page", lambda: on() == f"store {S}")
+    check("the page of an app nobody has", ask(clip, "page com.test.nobody") == "opened"); wait("shows the store", lambda: on() == "Store")
+    publish(X, "Wanted", sample("Wanted", "1.0.0"), "copy", "Wanted/Wanted.exe"); ask(clip, f"page {X}"); wait("an app newer than the list is found", lambda: on() == f"store {X}"); ask(clip, f"page {S}"); wait("and another page from there", lambda: on() == f"store {S}")
+    ask(clip, "open"); wait("without an app it is the account, as before", lambda: on() == "Account"); signal("Quit"); wait("closed", lambda: not started(me)); here.unlink(); tell("offline")
+    ask(clip, f"page {X}"); wait("without a connection the last list still has it", lambda: on() == f"store {X}"); signal("Quit"); wait("closed once more", lambda: not started(me)); here.unlink(); [f.unlink() for f in (root / "Local/MyApps").glob("list-*.json")]
+    ask(clip, f"page {X}"); wait("without a connection it says so", lambda: on() == "no list"); time.sleep(1); tell("online"); ask(clip, f"page {X}"); wait("and the page comes with the connection", lambda: on() == f"store {X}"); tell("drop", p=X)
+    first = started(me); do("uninstall", C); tell("drop", p=C)
 
     start(newer, "--background"); wait("a newer download replaces it", lambda: value(r"\Uninstall\MyApps", "DisplayVersion") == "1.1" and me.read_bytes() == newer.read_bytes() and started(me) and started(me) != first)
     time.sleep(1); now = started(me); start(tests, "--background"); time.sleep(2); check("an older download does not replace it", me.read_bytes() == newer.read_bytes() and started(me) == now, (now, started(me)))
