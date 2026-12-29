@@ -109,8 +109,10 @@ static class PackageApp
     public static void Install(StoreApp a, string download)
     {
         var r = a.Latest.Proof!; using var hold = Held(download); using (var sha = SHA256.Create()) if (BitConverter.ToString(sha.ComputeHash(hold)).Replace("-", "").ToLowerInvariant() != a.Latest.Sha256) throw new Problem("The download was damaged. Try again.");
-        foreach (var n in r.Needs) if (!WindowsPart.IsHere(n)) WindowsPart.Add(a, n);
-        if (!Trusted(r)) Trust(a, r, Path.Combine(Path.GetDirectoryName(download)!, "app.cer"));
+        var folder = Path.GetDirectoryName(download)!; var parts = new List<(string File, string Arguments)>(); var asked = new List<string>();
+        foreach (var n in r.Needs) if (!WindowsPart.IsHere(n)) if (WindowsPart.Fetch(n, Path.Combine(folder, "needs-" + n)) is { } part) { parts.Add(part); asked.Add(n); } else WindowsPart.Add(a, n);
+        if (parts.Count > 0 || !Trusted(r)) Trust(a, r, Path.Combine(folder, "app.cer"), parts);
+        foreach (var n in asked) { try { Directory.Delete(Path.Combine(folder, "needs-" + n), true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write(e); } if (!WindowsPart.IsHere(n)) throw new Problem($"{a.Name} was not installed. It needs {WindowsPart.NameOf(n)} from Microsoft, and Windows could not add it."); }
         if (EventWaitHandle.TryOpenExisting(Busy(a), out var busy)) { busy.Dispose(); throw new Problem($"{a.Name} is still working. Update it when that is done."); }
         var ran = Installing.Close(a, Running(r)); Put(r, download); var now = Newest(r.Family); if (now < r.Version) throw new Problem($"{a.Name} was not installed. Try again.");
         Note(r.Family, now); if (ran) Open(r);
@@ -128,11 +130,19 @@ static class PackageApp
         using var c = new X509Certificate2(r.Cert!); using var people = new X509Store(StoreName.TrustedPeople, StoreLocation.LocalMachine); people.Open(OpenFlags.ReadOnly); return people.Certificates.Find(X509FindType.FindByThumbprint, c.Thumbprint, false).Count > 0;
 #endif
     }
-    static void Trust(StoreApp a, SignedRelease r, string file)
+    /// <summary>Everything that needs an administrator, with one question: Microsoft's installers and the certificate.</summary>
+    static void Trust(StoreApp a, SignedRelease r, string file, List<(string File, string Arguments)> parts)
     {
+        var holds = parts.Select(p => Held(p.File)).ToList();
         File.WriteAllBytes(file, r.Cert!); using var hold = Held(file); var same = new byte[hold.Length]; if (hold.Read(same, 0, same.Length) != r.Cert!.Length || !same.SequenceEqual(r.Cert)) throw new Problem($"{a.Name} was not installed. Try again.");
-        try { WindowsPart.Run(Path.Combine(Environment.SystemDirectory, "certutil.exe"), $"-f -addstore TrustedPeople \"{file}\"", true); }
+        var certutil = Path.Combine(Environment.SystemDirectory, "certutil.exe"); var add = $"-f -addstore TrustedPeople \"{file}\"";
+        try
+        {
+            if (parts.Count == 0) WindowsPart.Run(certutil, add, true);
+            else WindowsPart.Run(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /s /c \"{string.Concat(parts.Select(p => $"\"{p.File}\" {p.Arguments} & "))}\"{certutil}\" {add}\"", true);
+        }
         catch (Win32Exception e) { Log.Write(e); throw new Problem($"{a.Name} was not installed. Windows asks for permission the first time."); } // "No" to Windows' question
+        finally { holds.ForEach(h => h.Dispose()); }
         if (!Trusted(r)) throw new Problem($"{a.Name} was not installed. Windows does not trust it yet.");
     }
     /// <summary>Windows closes what is left of the app (by itself it would wait half a minute for it), puts the new version in place and keeps the person's data.</summary>
